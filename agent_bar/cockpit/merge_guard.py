@@ -13,7 +13,6 @@ Conta como merge:
 """
 from __future__ import annotations
 
-import json
 import re
 import shlex
 from collections.abc import Iterable
@@ -30,15 +29,54 @@ GH_KNOWN = frozenset({"pr", "issue", "repo", "api", "run", "workflow", "auth", "
 MAX_DEPTH = 3                                                                  # sh -c "powershell -Command '…'" etc.
 
 
+RAW_DEPTH = 6
+TOO_DEEP = "entrada aninhada além do limite: conferir à mão"
+PROGRAM_KEYS = ("cmd", "command", "program", "executable", "exe")
+ARGS_KEYS = ("args", "argv", "arguments", "argument_list")
+
+
+class _TooDeep(Exception):
+    pass
+
+
+def _cmdline(parts: list[str]) -> str:
+    """Lista de argumentos -> uma linha de comando (com aspas onde há espaço), para escanear inteira."""
+    return " ".join(f'"{p}"' if (" " in p and not p.startswith(('"', "'"))) else p for p in parts)
+
+
+def _strings(value, depth: int = 0) -> Iterable[str]:
+    """Cada string do rawInput E as linhas de comando que ele descreve (revisão do #242 @ 99f58fb): toda lista de
+    strings vira uma linha; cmd/command/program + args/argv/arguments viram uma linha. Além de RAW_DEPTH: _TooDeep
+    (o chamador falha FECHADO)."""
+    if depth > RAW_DEPTH:
+        raise _TooDeep
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, list):
+        if value and all(isinstance(v, str) for v in value):
+            yield _cmdline(value)
+        for v in value:
+            yield from _strings(v, depth + 1)
+    elif isinstance(value, dict):
+        prog = next((value[k] for k in PROGRAM_KEYS if isinstance(value.get(k), str)), None)
+        args = next((value[k] for k in ARGS_KEYS if isinstance(value.get(k), list)), None)
+        if prog is not None and args is not None and all(isinstance(a, str) for a in args):
+            yield _cmdline([prog, *args])
+        for v in value.values():
+            yield from _strings(v, depth + 1)
+
+
 def _texts(tool_call: dict) -> list[str]:
     """Tudo o que descreve o comando: título, cada string do rawInput e o texto do conteúdo (sem o escape do JSON)."""
     out = [str(tool_call.get("title", ""))]
     raw = tool_call.get("rawInput")
     if isinstance(raw, str):
         out.append(raw)
-    elif isinstance(raw, dict):
-        out += [v for v in raw.values() if isinstance(v, str)]
-        out.append(json.dumps(raw, ensure_ascii=False))
+    elif isinstance(raw, (dict, list)):
+        try:
+            out += list(_strings(raw))                                        # as strings, não o JSON (que poria aspas)
+        except _TooDeep:
+            out.append(TOO_DEEP)                                              # fail-CLOSED: vira o motivo do cartão
     for block in tool_call.get("content") or []:
         if isinstance(block, dict):
             inner = block.get("content") if block.get("type") == "content" else block
@@ -113,18 +151,21 @@ def _scan(text: str, depth: int = 0) -> str | None:
         hit = _segment(toks)
         if hit:
             return hit
-        if depth < MAX_DEPTH:
-            for t in toks:
-                if " " in t:
-                    hit = _scan(t, depth + 1)
-                    if hit:
-                        return hit
+        for t in toks:
+            if " " in t:
+                if depth >= MAX_DEPTH:                                         # fail-CLOSED: não deu para olhar dentro
+                    return "aninhamento além do limite (comando dentro de comando): conferir à mão"
+                hit = _scan(t, depth + 1)
+                if hit:
+                    return hit
     return None
 
 
 def merge_request(tool_call: dict) -> str | None:
     """O que, neste pedido, é merge de PR ou push para branch protegida; None se nada for."""
     for text in _texts(tool_call or {}):
+        if text == TOO_DEEP:
+            return TOO_DEEP
         m = REST_MERGE.search(text)
         if m:
             return f"merge pela API ({m.group(0)})"
