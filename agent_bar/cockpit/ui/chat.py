@@ -820,6 +820,14 @@ class ChatView(QWidget):
         for eid in list(self._perm_cards):                                   # nenhum cartão fica esperando um clique
             if self.broker.is_open(eid):
                 self.broker.cancel(eid, "turno parado pelo Felipe")
+        if self.pending_prompt is not None:                                  # ainda conectando: o pedido nem saiu
+            # sem sessão o cancel do agente não tem o que cancelar e o pedido guardado sairia ao conectar (flaky de
+            # test_chat_sessions; no app, "Parar" durante "conectando…" não parava). Descarta o pedido aqui.
+            self.pending_prompt = None
+            self._set_busy(False)
+            self._restore_draft()
+            self.status.setText("parado antes de enviar")
+            return
         if self.client is not None:
             self.client.cancel()
         self.status.setText("cancelando…")

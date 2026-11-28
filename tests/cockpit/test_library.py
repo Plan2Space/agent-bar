@@ -122,7 +122,10 @@ def test_tab_preview_is_exactly_the_text_sent_to_the_agent(tree, tmp_path, monke
         keys = [i.key for i in tab.library.items if i.name in ("spec-author", "testing")]
         tab.select_keys(keys)
         preview = tab.preview.toPlainText()
-        assert "spec-author" in preview and "piramide" in preview and "revisor" not in preview
+        assert "spec-author" in preview and "piramide" in preview
+        # o agente revisor NÃO foi escolhido: confere pelo item e pelo corpo, não pela palavra solta. O preview traz o
+        # caminho absoluto de cada origem, e um TMP com "revisor" no caminho fazia `"revisor" not in preview` falhar
+        assert "[agent] revisor" not in preview and "corpo agente" not in preview
         assert "2 item(ns)" in tab.count.text()
         view.send("ECHO-PROMPT revise isto")
         assert wait(app, lambda: not view.busy)

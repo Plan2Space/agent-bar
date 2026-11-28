@@ -78,16 +78,25 @@ def test_thousand_chunks_are_coalesced_and_handler_is_fast(app, tmp_path):
     view, _ = make_view(app, tmp_path)
     try:
         view.gen = 7
-        worst = 0.0
+        # "rápido" medido pelo que o handler FAZ, não pelo relógio (o `worst < 0.010` de tempo de parede quebrava com a
+        # máquina carregada: 0.012 s). O handler só acumula e arma o timer: nenhuma renderização nas 1000 chamadas.
+        # e o handler não pode ser LENTO (revisão do #233: um join O(n) a 5 ms por chunk passava): CPU gasto pelo
+        # thread da GUI nas 1000 chamadas, não relógio de parede. Outro processo carregando a máquina não conta aqui.
+        cpu = 0.0
+        wall0 = time.perf_counter()                                            # o TOTAL não oscila como o pior caso
         for i in range(1000):
             u = Update("agent_message_chunk", "s", {"content": {"type": "text", "text": f"{i},"}})
-            t0 = time.perf_counter()
+            t0 = time.thread_time()
             view._on_update(7, u)
-            worst = max(worst, time.perf_counter() - t0)
+            cpu += time.thread_time() - t0
+            assert view.flush_count == 0 and view.text_block is None, f"o handler renderizou na chamada {i}"
+        wall = time.perf_counter() - wall0
+        assert cpu < 0.5, f"o handler gastou {cpu:.3f} s de CPU em 1000 chunks (limite folgado: 0,5 s)"
+        assert wall < 2.0, f"as 1000 chamadas levaram {wall:.3f} s de relógio (limite folgado do total: 2 s)"  # espera
+        assert view.flush_timer.isActive()                                     # a renderização fica para o timer
         assert wait(app, lambda: view.text_block is not None, 2)
         assert view.flush_count <= 25
         assert view.text_block.full_text() == "".join(f"{i}," for i in range(1000))
-        assert worst < 0.010
     finally:
         dispose(view)
 
