@@ -37,6 +37,25 @@ STATE_COLOR = {"ACTION_REQUIRED": "#ffc233", "NEW": "#4aa8ff", "FAILED": "#ff9a9
 PERIODS = (("Qualquer data", None), ("Últimas 24 h", 86400), ("Últimos 7 dias", 7 * 86400), ("Últimos 30 dias", 30 * 86400))
 
 
+class OpenOnce:
+    """Abre um PR uma vez por gesto: o 2º toque de um duplo clique na MESMA origem, dentro do intervalo de duplo clique
+    do sistema, é ignorado (revisão do #232: o refresh do 1º clique recria as linhas, e o 2º toque virava outro clique
+    em vez de duplo clique). `clock` injetável para teste."""
+
+    def __init__(self, clock=time.monotonic) -> None:
+        self.clock = clock
+        self._last: tuple[str, float] | None = None
+
+    def allow(self, key: str) -> bool:
+        from PySide6.QtWidgets import QApplication
+        now = self.clock()
+        window = QApplication.doubleClickInterval() / 1000.0
+        if self._last is not None and self._last[0] == key and now - self._last[1] <= window:
+            return False
+        self._last = (key, now)
+        return True
+
+
 class BellButton(QToolButton):
     """Sino com contador: novas + que pedem acao. Amarelo quando ha acao pendente."""
 
@@ -129,6 +148,7 @@ class NotificationsTab(QWidget):
         self.open_btn.clicked.connect(self._open)
         self.read_btn.clicked.connect(self._read)
         self.all_read_btn.clicked.connect(lambda: (self.center.mark_all_read(), self.refresh()))
+        self._once = OpenOnce()                                              # o 2º toque do duplo clique não reabre
         self.tree.itemClicked.connect(self._clicked)                         # F3: um clique num PR já abre o PR
         self.tree.itemDoubleClicked.connect(self._double_clicked)           # o resto abre no duplo clique
         self.tree.currentItemChanged.connect(lambda _c, _p: self._update_actions())
@@ -225,7 +245,8 @@ class NotificationsTab(QWidget):
     def _clicked(self, item, _col) -> None:
         """Um clique ABRE só quando a origem é um PR (URL do GitHub). Permissão e o resto: um clique só seleciona
         (Permitir/Negar continuam ali); o duplo clique e "Abrir origem" seguem valendo para eles."""
-        if self._is_url(item):
+        nid = item.data(0, Qt.ItemDataRole.UserRole) if item is not None else None
+        if self._is_url(item) and self._once.allow(str(nid)):
             self.tree.setCurrentItem(item)
             self._open()
 

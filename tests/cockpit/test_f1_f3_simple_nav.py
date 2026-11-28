@@ -192,3 +192,47 @@ def test_a_double_click_still_opens_a_notification_without_url(win):
     _double_click(w.notifications.tree, w.notifications.tree.topLevelItem(0), 3)
     pump()
     assert opened == [] and w.current_page() is w.sessions
+
+
+def _real_double_click(tree, item, col):
+    """Duplo clique de verdade na viewport (QTest): press/release do 1º toque e o duplo clique do 2º. Sem emit direto:
+    o refresh do 1º clique recria as linhas e o 2º toque pode cair numa linha nova (revisão do #232)."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    tree.scrollToItem(item)
+    pos = tree.visualItemRect(item).center()
+    vp = tree.viewport()
+    QTest.mouseClick(vp, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, pos)
+    QTest.mouseDClick(vp, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, pos)
+    QTest.mouseRelease(vp, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, pos)
+
+
+def test_a_real_double_click_on_a_pr_opens_it_once_in_both_lists(win):
+    w, opened = win
+    w.center.publish("HUMAN_APPROVAL", "PR precisa de você: o/r#7", body="HIGH", state="ACTION_REQUIRED",
+                     source="human", link=PR_URL, dedupe_key="human:o/r#7@abc")
+    w.show_page(w.needs)
+    w.needs.refresh()
+    pump()
+    _real_double_click(w.needs.tree, w.needs.tree.topLevelItem(0), 1)
+    pump()
+    assert opened == [PR_URL]
+    w.show_page(w.notifications)
+    w.notifications.refresh()
+    pump()
+    tree = w.notifications.tree
+    item = next(tree.topLevelItem(i) for i in range(tree.topLevelItemCount()) if "o/r#7" in tree.topLevelItem(i).text(3))
+    _real_double_click(tree, item, 3)
+    pump()
+    assert opened == [PR_URL, PR_URL]                                            # uma vez por lista, não duas
+
+
+def test_the_open_once_gate_only_swallows_the_second_tap_of_the_same_gesture():
+    from agent_bar.cockpit.ui.notifications_tab import OpenOnce
+    t = [100.0]
+    gate = OpenOnce(clock=lambda: t[0])
+    window = QApplication.doubleClickInterval() / 1000.0
+    assert gate.allow("pr-7") and not gate.allow("pr-7")                     # 2º toque do mesmo gesto: ignorado
+    assert gate.allow("pr-8")                                                # outra notificação: abre
+    t[0] += window + 0.01
+    assert gate.allow("pr-7")                                                # depois do intervalo: abre de novo
