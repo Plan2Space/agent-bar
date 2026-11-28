@@ -49,3 +49,11 @@ def test_the_drawing_has_every_dimension_label_once():
     assert texts.count("4.00 m (400 cm)") == 1 and "Largura total interna 4.00 m (400 cm)" in texts
     assert "Porta · 0.80 m (80 cm)" in texts and any(t.startswith("Cama 0.85 × 1.60 m") for t in texts)
     assert not any(t.startswith("0.20 m") for t in texts)                       # aresta curta: sem cota
+
+
+def test_the_sheet_colors_read_on_white_paper():
+    """A folha "Medidas" não segue o tema (é um desenho em papel); as cores de texto passam 4,5:1 no papel branco."""
+    from agent_bar.cockpit.ui.theme import drawing as SHEET
+    from agent_bar.cockpit.ui.theme.tokens import contrast
+    low = {k: round(contrast(v, SHEET.PAPER), 2) for k, v in SHEET.TEXT_ON_PAPER.items() if contrast(v, SHEET.PAPER) < 4.5}
+    assert low == {}

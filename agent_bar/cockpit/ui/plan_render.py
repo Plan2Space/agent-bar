@@ -9,9 +9,11 @@ from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPen, QPolygonF
 
 from agent_bar.cockpit import plan_dims as D
+from agent_bar.cockpit.ui.theme import drawing as SHEET
 
-INK, DIM, DOOR, WINDOW = QColor("#222222"), QColor("#c0392b"), QColor("#2471a3"), QColor("#17a589")
-FLOOR, FURN, FURN_EDGE, PAPER = QColor("#f3efe6"), QColor(185, 165, 138, 110), QColor("#6e5a40"), QColor("#ffffff")
+INK, DIM, DOOR, WINDOW = QColor(SHEET.INK), QColor(SHEET.DIM), QColor(SHEET.DOOR), QColor(SHEET.WINDOW)
+FLOOR, FURN, FURN_EDGE, PAPER = (QColor(SHEET.FLOOR), QColor(*SHEET.FURN_FILL), QColor(SHEET.FURN_EDGE),
+                                 QColor(SHEET.PAPER))   # a folha técnica não segue o tema (theme/drawing.py)
 PAD_PX = 70
 
 
