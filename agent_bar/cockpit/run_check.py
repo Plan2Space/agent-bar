@@ -1,0 +1,180 @@
+"""run_check.py — conferir um run com o PDF da planta (pedido do Felipe, 2026-11-28: "pra gente ter certeza que o motor
+tá calculando tudo corretamente de acordo com o PDF da planta"). Somente leitura; sem Qt.
+
+Para o .skp de um run:
+- **Vistas**: 3D (a prévia do run), De cima (`views/top.png`) e PDF (`views/pdf_x_skp.png`, o PDF original com o modelo
+  sobreposto). Valem as cópias do MESMO run em outras pastas (o motor tem os relatórios; a evidência tem as vistas). Sem o
+  arquivo, a vista fica indisponível com o motivo.
+- **Medido**: as cotas e aberturas do `validation_report.json` (PDF esperado × SketchUp reaberto medido, desvio,
+  PASS/FAIL), como o motor gravou.
+- **Para conferir**, na ordem do coordenador: (1) paredes de drywall (`origin` com "(DRYWALL", a mesma regra do
+  overlay_run.py) lidas do `inputs/plan.json` do run, senão do `decision_registry.json` do run; nunca do fixture do repo,
+  que pode ter mudado; (2) checks que falharam; (3) avisos do `functional_report.json`; (4) a contagem do
+  `decision_registry.json`, com as suposições como número, não item por item.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from agent_bar.cockpit import latest_designs as L
+
+MEASURED_PREFIXES = ("wall.", "walls.", "opening.", "openings.", "floor.", "floors.")
+DRYWALL = "(DRYWALL"
+_DRYWALL_ID = re.compile(r"walls?\s+(\S+)\s+\(DRYWALL", re.IGNORECASE)
+STATE_WORDS = {"PDF_MEASURED": "medidos no PDF", "LEGACY_VERIFIED": "conferidos no legado",
+               "HUMAN_APPROVED": "aprovados pelo Felipe", "DERIVED": "derivados", "UNKNOWN": "de origem desconhecida"}
+
+
+@dataclass(frozen=True)
+class View:
+    path: Path | None
+    why: str = ""
+
+
+@dataclass(frozen=True)
+class Row:
+    id: str
+    expected: str
+    measured: str
+    deviation: str
+    tolerance: str
+    ok: bool
+
+
+@dataclass
+class RunCheck:
+    run_id: str
+    dirs: list[Path] = field(default_factory=list)
+    views: dict[str, View] = field(default_factory=dict)
+    verdict: str = ""
+    report_source: Path | None = None
+    report_why: str = ""
+    measured: list[Row] = field(default_factory=list)
+    to_check: list[tuple[str, str]] = field(default_factory=list)
+
+
+def _read(p: Path) -> dict | None:
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def run_dirs(skp: Path, roots: Iterable[Path]) -> list[Path]:
+    """A pasta do run e as cópias dele (mesmo nome de pasta) sob as raízes. Não desce dentro de um run achado."""
+    run_id = skp.parent.name
+    found = [skp.parent]
+    seen = {os.path.normcase(str(skp.parent.resolve()))}
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for dirpath, dirnames, _files in os.walk(root):
+            keep = []
+            for d in dirnames:
+                if d.lower() in L.SKIP_DIRS:
+                    continue
+                if d == run_id:
+                    p = Path(dirpath) / d
+                    key = os.path.normcase(str(p.resolve()))
+                    if key not in seen:
+                        seen.add(key)
+                        found.append(p)
+                    continue
+                keep.append(d)
+            dirnames[:] = keep
+    return found
+
+
+def _first(dirs: list[Path], rel: str) -> Path | None:
+    return next((d / rel for d in dirs if (d / rel).is_file()), None)
+
+
+def _views(skp: Path, dirs: list[Path]) -> dict[str, View]:
+    own = next((p for d in dirs for p in sorted(d.glob("preview*.png")) if p.is_file()), None)
+    three_d = own or L.plant_preview(skp)
+    top, pdf = _first(dirs, "views/top.png"), _first(dirs, "views/pdf_x_skp.png")
+    return {
+        "3d": View(three_d, "" if three_d else "o run não tem prévia 3D (preview*.png)"),
+        "top": View(top, "" if top else "o run não tem vista de cima (views/top.png)"),
+        "pdf": View(pdf, "" if pdf else "o run não tem a sobreposição do PDF (views/pdf_x_skp.png)"),
+    }
+
+
+def _num(v) -> str:
+    if isinstance(v, bool) or v is None:
+        return "" if v is None else str(v)
+    if isinstance(v, (int, float)):
+        return f"{round(float(v), 6):g}"
+    if isinstance(v, list):
+        return "[" + ", ".join(_num(x) for x in v) + "]"
+    return str(v)
+
+
+def _deviation(exp, meas) -> str:
+    if isinstance(exp, bool) or isinstance(meas, bool):
+        return ""
+    if isinstance(exp, (int, float)) and isinstance(meas, (int, float)):
+        return _num(abs(float(meas) - float(exp)))
+    if isinstance(exp, list) and isinstance(meas, list) and len(exp) == len(meas) and all(
+            isinstance(x, (int, float)) and not isinstance(x, bool) for x in exp + meas):
+        return _num(max((abs(float(a) - float(b)) for a, b in zip(meas, exp)), default=0.0))
+    return ""
+
+
+def _drywall(dirs: list[Path]) -> list[tuple[str, str]]:
+    text = "parede {} de drywall (hachura do PDF) em volta do shaft: conferir este canto · fonte: {}"
+    plan = _first(dirs, "inputs/plan.json")
+    if plan is not None:
+        data = _read(plan) or {}
+        walls = [w for w in data.get("walls") or [] if isinstance(w, dict) and DRYWALL in str(w.get("origin", ""))]
+        return [("drywall", text.format(w.get("id", "?"), "inputs/plan.json")) for w in walls]
+    registry = _first(dirs, "decision_registry.json")
+    if registry is not None:
+        out = []
+        for e in (_read(registry) or {}).get("entries") or []:
+            origin = str(e.get("origin", "")) if isinstance(e, dict) else ""
+            if DRYWALL in origin:
+                m = _DRYWALL_ID.search(origin)
+                out.append(("drywall", text.format(m.group(1) if m else e.get("pointer", "?"), "decision_registry.json")))
+        return out
+    return [("drywall", "paredes de drywall: não disponível (sem inputs/plan.json nem decision_registry no run)")]
+
+
+def load(skp: Path, roots: Iterable[Path] | None = None) -> RunCheck:
+    dirs = run_dirs(skp, roots if roots is not None else L.default_roots())
+    out = RunCheck(skp.parent.name, dirs, _views(skp, dirs))
+    out.to_check += _drywall(dirs)
+    report = _first(dirs, "validation_report.json")
+    data = _read(report) if report is not None else None
+    if data is None:
+        out.report_why = "o run não tem validation_report.json: nada medido para mostrar"
+    else:
+        out.verdict, out.report_source = str(data.get("verdict", "")), report
+        checks = {str(c.get("id")): c for c in data.get("checks") or [] if isinstance(c, dict)}
+        for cid, c in checks.items():
+            if cid.startswith(MEASURED_PREFIXES):
+                out.measured.append(Row(cid, _num(c.get("expected")), _num(c.get("measured")),
+                                        _deviation(c.get("expected"), c.get("measured")), _num(c.get("tolerance")),
+                                        bool(c.get("pass"))))
+        for cid in data.get("failed") or []:
+            c = checks.get(str(cid), {})
+            out.to_check.append(("falhou", f"{cid}: esperado {_num(c.get('expected'))}, medido {_num(c.get('measured'))}"))
+    functional = _first(dirs, "functional_report.json")
+    for w in ((_read(functional) or {}).get("warnings") or []) if functional is not None else []:
+        out.to_check.append(("aviso", str(w)))
+    registry = _first(dirs, "decision_registry.json")
+    counts = ((_read(registry) or {}).get("counts") or {}) if registry is not None else {}
+    if counts:
+        parts = [f"{counts.get('COORDINATOR_ASSUMPTION', 0)} valores assumidos, não medidos no PDF"]
+        parts += [f"{n} {STATE_WORDS[k]}" for k, n in counts.items() if k in STATE_WORDS and n]
+        out.to_check.append(("registro", " · ".join(parts)))
+    return out
+
+
+__all__ = ["Row", "RunCheck", "View", "load", "run_dirs"]

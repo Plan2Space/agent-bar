@@ -117,13 +117,15 @@ class LatestGallery(QWidget):
     def __init__(self, scan_fn: Callable[[], L.LatestDesigns] = L.scan,
                  open_file: Callable[[Path], None] = _open_file,
                  open_folder: Callable[[Path], None] = _open_folder,
-                 copies_dir: Path | None = None) -> None:
+                 copies_dir: Path | None = None,
+                 open_check: Callable[[Path], None] | None = None) -> None:
         super().__init__()
         self.setObjectName("latestGallery")                                  # fundo do tema: o texto do tema sobre ele
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         theme_style(self, "QWidget#latestGallery{background:@bg}")
         self.scan_fn, self.open_file, self.open_folder = scan_fn, open_file, open_folder
         self.copies_dir = copies_dir
+        self.open_check = open_check or self._open_check                     # "Conferir com o PDF" (3D / De cima / PDF)
         self._loaded = False
         self._gen = 0
         self._items: dict[str, QListWidgetItem] = {}
@@ -146,11 +148,19 @@ class LatestGallery(QWidget):
         self.plants, self.open_plant_btn, self.plant_folder_btn = self._section(
             lay, "Últimas plantas", "Abrir no SketchUp", self._open_plant_copy)
         self.open_plant_btn.setToolTip("Abre uma cópia no SketchUp; o arquivo original não é alterado")
+        self.check_btn = theme_style(QPushButton("Conferir com o PDF"), BTN_CSS)
+        self.check_btn.setToolTip("Vistas 3D, de cima e do PDF, com o que o motor mediu contra o PDF da planta")
+        self.check_btn.setEnabled(False)
+        self.check_btn.clicked.connect(lambda: self._act(self.plants, self.open_check))
+        self.plants.currentItemChanged.connect(lambda cur, _p: self.check_btn.setEnabled(cur is not None))
+        self._plant_row.insertWidget(self._plant_row.count() - 2, self.check_btn)
         self.renders, self.open_render_btn, self.render_folder_btn = self._section(
             lay, "Últimos renders", "Abrir imagem", lambda p: self.open_file(p))
 
     def _section(self, lay: QVBoxLayout, title: str, open_text: str, open_fn: Callable[[Path], None]):
         row = QHBoxLayout()
+        if not hasattr(self, "_plant_row"):
+            self._plant_row = row                                            # a 1ª seção (plantas) ganha o "Conferir"
         row.addWidget(theme_style(QLabel(title), TITLE_CSS))
         row.addStretch(1)
         open_btn = theme_style(QPushButton(open_text), BTN_CSS)
@@ -182,6 +192,10 @@ class LatestGallery(QWidget):
         it = lst.currentItem()
         if it is not None:
             fn(Path(it.data(L.PATH_ROLE)))
+
+    def _open_check(self, path: Path) -> None:
+        from agent_bar.cockpit.ui.plant_check import open_plant_check
+        open_plant_check(path, self.window())
 
     def _open_plant_copy(self, path: Path) -> None:
         self.open_file(L.working_copy(path, self.copies_dir))

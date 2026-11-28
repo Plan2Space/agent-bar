@@ -1,0 +1,218 @@
+"""plant_check.py — "Conferir com o PDF": a pré-visualização de uma planta com o alternador 3D / De cima / PDF e, no
+PDF, o que o motor mediu ao lado da imagem (pedido do Felipe, 2026-11-28: "pra gente ter certeza que o motor tá
+calculando tudo corretamente de acordo com o PDF da planta").
+
+Somente leitura (run_check.load). A leitura roda fora do thread da GUI. Vista sem arquivo fica indisponível com o
+motivo na dica; run sem relatório diz isso em vez de mostrar uma tabela vazia. O resultado de cada item é a PALAVRA
+PASS/FAIL (a cor só reforça). O veredito visual continua sendo do Felipe.
+"""
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+
+from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal
+from PySide6.QtGui import QBrush, QColor, QImageReader, QPixmap
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QDialog,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QListWidget,
+    QPushButton,
+    QSizePolicy,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from agent_bar.cockpit import run_check as RC
+from agent_bar.cockpit.ui.theme import qt as Q
+from agent_bar.cockpit.ui.theme.qt import style as theme_style
+
+VIEWS = (("3d", "3D"), ("top", "De cima"), ("pdf", "PDF"))
+HEADER = ("Item", "PDF", "SketchUp", "Desvio", "Tolerância", "Resultado")
+PART_WORD = {"wall": "parede", "walls": "paredes", "opening": "abertura", "openings": "aberturas", "floor": "piso",
+             "floors": "pisos"}
+
+
+def item_name(check_id: str) -> str:
+    """"opening.door_o002.width" -> "abertura · door_o002 · width" (sem o id do cômodo, que se repete em todas)."""
+    head, *rest = check_id.split(".")
+    rest = [r for r in rest if not r.startswith("planta_")]
+    return " · ".join([PART_WORD.get(head, head), *rest])
+
+
+KIND_WORD = {"drywall": "Drywall", "falhou": "Falhou", "aviso": "Aviso", "registro": "Origem dos valores"}
+BTN_CSS = ("QPushButton{color:@text;background:@surface_alt;border:1px solid @border;padding:4px 14px}"
+           "QPushButton:checked{background:@selection;border:2px solid @accent;font-weight:600}"
+           "QPushButton:disabled{color:@disabled_text}")
+
+
+class _Loaded(QObject):
+    done = Signal(object)
+
+
+class _LoadJob(QRunnable):
+    def __init__(self, sink: _Loaded, fn: Callable[[], RC.RunCheck]) -> None:
+        super().__init__()
+        self.sink, self.fn = sink, fn
+
+    def run(self) -> None:
+        try:
+            result = self.fn()
+        except Exception as exc:                                             # noqa: BLE001 - vira aviso na tela
+            result = exc
+        try:
+            self.sink.done.emit(result)
+        except RuntimeError:                                                 # o diálogo já foi fechado
+            pass
+
+
+class PlantCheckDialog(QDialog):
+    def __init__(self, skp: Path, check_fn: Callable[[], RC.RunCheck] | None = None, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setWindowTitle(f"Conferir com o PDF — {skp.parent.name}")
+        self.resize(1280, 760)
+        self.check: RC.RunCheck | None = None
+        self.current = "3d"
+        theme_style(self, "QDialog{background:@bg}QLabel{color:@text}")
+        lay = QVBoxLayout(self)
+        bar = QHBoxLayout()
+        self.title = QLabel(skp.parent.name)
+        self.title.setStyleSheet("font-size:14px;font-weight:600")
+        bar.addWidget(self.title, 1)
+        self.view_buttons: dict[str, QPushButton] = {}
+        group = QButtonGroup(self)
+        group.setExclusive(True)
+        for key, text in VIEWS:
+            b = theme_style(QPushButton(text), BTN_CSS)
+            b.setCheckable(True)
+            b.setEnabled(False)
+            b.clicked.connect(lambda _c=False, k=key: self.show_view(k))
+            group.addButton(b)
+            bar.addWidget(b)
+            self.view_buttons[key] = b
+        lay.addLayout(bar)
+        body = QHBoxLayout()
+        self.image = QLabel("Lendo o run…")
+        self.image.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.image.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.image.setMinimumSize(480, 360)
+        body.addWidget(self.image, 3)
+        self.side = QWidget()
+        sl = QVBoxLayout(self.side)
+        sl.setContentsMargins(0, 0, 0, 0)
+        self.verdict = QLabel("")
+        self.verdict.setWordWrap(True)
+        sl.addWidget(self.verdict)
+        self.table = QTableWidget(0, len(HEADER))
+        self.table.setHorizontalHeaderLabels(list(HEADER))
+        self.table.verticalHeader().setVisible(False)
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        hdr = self.table.horizontalHeader()                                  # números com largura fixa (o valor longo, como
+        for c, width in enumerate((0, 84, 84, 70, 78, 78)):                   # a lista de paredes, é cortado; inteiro na dica)
+            if c:
+                hdr.setSectionResizeMode(c, QHeaderView.ResizeMode.Fixed)
+                self.table.setColumnWidth(c, width)
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.table.setAccessibleName("Medido: PDF × SketchUp")
+        sl.addWidget(self.table, 3)
+        sl.addWidget(QLabel("Para conferir"))
+        self.to_check = QListWidget()
+        self.to_check.setWordWrap(True)
+        self.to_check.setAccessibleName("Para conferir")
+        sl.addWidget(self.to_check, 1)
+        body.addWidget(self.side, 2)
+        self.side.setVisible(False)
+        lay.addLayout(body, 1)
+        self.pool = QThreadPool(self)
+        self._sink = _Loaded(self)
+        self._sink.done.connect(self._loaded, Qt.ConnectionType.QueuedConnection)
+        self.pool.start(_LoadJob(self._sink, check_fn or (lambda: RC.load(skp))))
+
+    # ------------------------------------------------------------------------------------------------ dados
+    def _loaded(self, result) -> None:
+        if isinstance(result, Exception):
+            self.image.setText(f"Não foi possível ler o run: {result}")
+            return
+        self.check = result
+        for key, b in self.view_buttons.items():
+            view = result.views.get(key, RC.View(None, "vista desconhecida"))
+            b.setEnabled(view.path is not None)
+            b.setToolTip(str(view.path) if view.path else view.why)
+        self._fill_side(result)
+        first = next((k for k, _t in VIEWS if result.views.get(k, RC.View(None)).path), None)
+        if first is None:
+            self.image.setText("Este run não tem nenhuma imagem (3D, de cima ou do PDF).")
+            return
+        self.show_view(first)
+
+    def _fill_side(self, check: RC.RunCheck) -> None:
+        theme = Q.manager().current
+        rows = sorted(check.measured, key=lambda r: (r.ok, r.id))              # o que falhou primeiro
+        failed = sum(not r.ok for r in rows)
+        if check.measured:
+            self.verdict.setText(f"Medido no SketchUp reaberto × PDF: {check.verdict or '?'} · {failed} de {len(rows)} "
+                                 f"itens fora da tolerância · fonte: {check.report_source}")
+        else:
+            self.verdict.setText(check.report_why or "Nada medido para mostrar.")
+        self.table.setRowCount(len(rows))
+        for r, row in enumerate(rows):
+            word = "PASS" if row.ok else "FAIL"
+            for c, text in enumerate((item_name(row.id), row.expected, row.measured, row.deviation, row.tolerance, word)):
+                it = QTableWidgetItem(text)
+                it.setToolTip(row.id if c == 0 else text)                     # o id completo na dica
+                if c == 5:
+                    it.setForeground(QBrush(QColor(theme.success if row.ok else theme.danger)))
+                self.table.setItem(r, c, it)
+        self.to_check.clear()
+        for kind, text in check.to_check:
+            self.to_check.addItem(f"{KIND_WORD.get(kind, kind)}: {text}")
+
+    # ------------------------------------------------------------------------------------------------ vistas
+    def show_view(self, key: str) -> None:
+        if self.check is None:
+            return
+        view = self.check.views.get(key, RC.View(None))
+        if view.path is None:
+            return
+        self.current = key
+        self.view_buttons[key].setChecked(True)
+        self.side.setVisible(key == "pdf")                                    # o medido fica ao lado do PDF
+        img = QImageReader(str(view.path)).read()
+        self._pixmap = QPixmap.fromImage(img) if not img.isNull() else QPixmap()
+        self._fit()
+
+    def _fit(self) -> None:
+        pm = getattr(self, "_pixmap", None)
+        if pm is None or pm.isNull():
+            self.image.setText("imagem ilegível")
+            return
+        self.image.setPixmap(pm.scaled(self.image.size(), Qt.AspectRatioMode.KeepAspectRatio,
+                                       Qt.TransformationMode.SmoothTransformation))
+
+    def resizeEvent(self, event) -> None:                                     # noqa: N802 - API do Qt
+        super().resizeEvent(event)
+        self._fit()
+
+    def shutdown(self) -> None:
+        self.pool.clear()
+        self.pool.waitForDone(5000)
+
+    def closeEvent(self, event) -> None:                                      # noqa: N802 - API do Qt
+        self.shutdown()
+        super().closeEvent(event)
+
+
+def open_plant_check(skp: Path, parent: QWidget | None = None) -> PlantCheckDialog:
+    dlg = PlantCheckDialog(skp, parent=parent)
+    dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+    dlg.show()
+    return dlg
+
+
+__all__ = ["PlantCheckDialog", "open_plant_check"]
