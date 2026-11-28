@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMainWindow,
     QMenu,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -94,6 +95,31 @@ class ScrollTabs(QTabWidget):
             self.setCurrentIndex(i)
 
 
+def _merge_assess(core):
+    """F4: os candidatos do quadro de aprovações da última coleta (o mesmo do "Precisa de você"), com a base relida."""
+    from agent_bar import merge_ready as MR
+    from agent_bar.collectors import run_gh
+    board = getattr(getattr(core, "snap", None), "approvals", None)
+    if board is None or not getattr(board, "rows", None):
+        raise RuntimeError("o quadro de PRs ainda não foi lido (aguarde a coleta do GitHub)")
+    return MR.assess(run_gh, board.rows)
+
+
+def _merge_execute(confirmed):
+    from agent_bar import merge_ready as MR
+    from agent_bar.collectors import run_gh
+    return MR.execute(run_gh, confirmed, MR.runtime_gate, gate_ready=MR.runtime_gate_ready)
+
+
+def _confirm_merge(text: str, parent) -> bool:
+    """A lista exata, e o padrão do diálogo é Cancelar (Enter não mergeia)."""
+    box = QMessageBox(QMessageBox.Icon.Warning, "Claude, mergeia os prontos", text,
+                      QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel, parent)
+    box.button(QMessageBox.StandardButton.Ok).setText("Mergear/aprovar estes")
+    box.setDefaultButton(QMessageBox.StandardButton.Cancel)
+    return box.exec() == QMessageBox.StandardButton.Ok
+
+
 class CockpitWindow(QMainWindow):
     def __init__(self, gh: GhClient | None = None, repos: list[str] | None = None, discover_fn=None, specs_root=None,
                  dev_kwargs: dict | None = None, review_kwargs: dict | None = None, runtime_pin=None, core=None,
@@ -138,6 +164,9 @@ class CockpitWindow(QMainWindow):
         # UX-08: Permissões e "Precisa de você" dentro de Notificações (uma área só para o que pede o Felipe)
         self.needs = NeedsYouPanel(self.center, reading_fn=lambda: github_reading(core),   # FR-06: sem garantia falsa
                                    retry_fn=lambda: getattr(getattr(core, "worker", None), "refresh", lambda **_k: None)(force=True))
+        if core is not None:                                                  # F4: "Claude, mergeia os prontos"
+            self.needs.set_merge_flow(assess=lambda: _merge_assess(core), execute=_merge_execute,
+                                      confirm=lambda text: _confirm_merge(text, self))
         self.notifications_area = NotificationsArea(self.notifications, self.needs, self.permissions)
         self.sessions.permission_listeners += [lambda _id: self.permissions.refresh(), lambda _id: self.notifications.refresh(),
                                                lambda _id: self.notifications_area.update_counts()]
@@ -476,6 +505,7 @@ class CockpitWindow(QMainWindow):
         self._closed = True
         self.notifications.shutdown()
         self.notifications_area.shutdown()
+        self.needs.shutdown_merge()                                          # F4: nenhum merge pela metade ao fechar
         self.permissions.shutdown()
         self.workflows.shutdown()
         self.review.shutdown()
