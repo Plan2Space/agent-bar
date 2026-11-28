@@ -99,6 +99,7 @@ def test_open_in_sketchup_and_open_folder_use_the_selected_plant(gallery, tree):
     g, opened = gallery
     g.plants.setCurrentRow(1)
     g.open_plant_btn.click()
+    wait_thumbs(g)                                                            # a cópia roda no pool
     g.plant_folder_btn.click()
     (kind, copy), folder = opened
     assert kind == "arquivo" and Path(copy) != tree[1] and Path(copy).read_bytes() == tree[1].read_bytes()
@@ -254,6 +255,7 @@ def test_open_in_sketchup_never_opens_the_original(tree, tmp_path):
         before = (original.stat().st_mtime_ns, original.read_bytes())
         g.plants.setCurrentRow(0)
         g.plants.itemDoubleClicked.emit(g.plants.item(0))
+        wait_thumbs(g)
         assert len(opened) == 1 and opened[0] != original and opened[0].parent == tmp_path / "copias"
         assert (original.stat().st_mtime_ns, original.read_bytes()) == before
     finally:
@@ -274,6 +276,44 @@ def test_renders_of_one_run_do_not_get_an_origin_tag(tmp_path):
         wait_thumbs(g)
         texts = [g.renders.item(i).text() for i in range(g.renders.count())]
         assert len(texts) == 3 and not any("(motor)" in t for t in texts)
+    finally:
+        g.shutdown()
+        g.deleteLater()
+
+
+def test_opening_the_same_plant_twice_reuses_one_copy(tmp_path):
+    """SHOULD (a) do revisor no #231: as cópias se acumulavam. A cópia leva o sha256 do original no nome; o mesmo
+    arquivo reabre a MESMA cópia (nada é apagado: a cópia pode ter alterações do Felipe)."""
+    a = _skp(tmp_path / "eng" / "20261123-planta_74_suite_01-rc7b" / "planta.skp", 1_800_000_000)
+    first = L.working_copy(a, tmp_path / "copias")
+    again = L.working_copy(a, tmp_path / "copias")
+    assert first == again and len(list((tmp_path / "copias").iterdir())) == 1
+    b = _file(tmp_path / "eng" / "20261123-planta_74_suite_01-rc6b" / "planta.skp", 1_800_000_000, b"outro")
+    assert L.working_copy(b, tmp_path / "copias") != first                     # outro conteúdo: outra cópia
+
+
+def test_the_copy_runs_off_the_gui_thread_and_then_opens(tree, tmp_path, monkeypatch):
+    """SHOULD (b) do revisor no #231: o copy2 rodava no thread da GUI (um .skp tem MBs)."""
+    import threading
+
+    from agent_bar.cockpit.ui.latest_gallery import LatestGallery
+    copied_in: list[bool] = []
+    real = L.working_copy
+
+    def spy(path, base=None):
+        copied_in.append(threading.current_thread() is threading.main_thread())
+        return real(path, base)
+    monkeypatch.setattr(L, "working_copy", spy)
+    opened: list[Path] = []
+    g = LatestGallery(scan_fn=lambda: L.scan([tree[0]]), open_file=opened.append, open_folder=lambda p: None,
+                      copies_dir=tmp_path / "copias")
+    try:
+        g.refresh()
+        wait_thumbs(g)
+        g.plants.setCurrentRow(0)
+        g.open_plant_btn.click()
+        wait_thumbs(g)
+        assert copied_in == [False] and len(opened) == 1 and opened[0].parent == tmp_path / "copias"
     finally:
         g.shutdown()
         g.deleteLater()
