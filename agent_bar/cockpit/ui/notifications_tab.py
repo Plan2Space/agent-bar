@@ -42,14 +42,28 @@ class BellButton(QToolButton):
 
     def __init__(self) -> None:
         super().__init__()
+        from agent_bar.cockpit.ui.theme import qt as Q
         self.setAccessibleName("Notificações")
+        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self._badge = self._actions = 0
+        Q.manager().on_change(lambda _t: self._paint())                     # o ícone acompanha o tema
         self.set_count(0, 0)
 
     def set_count(self, badge: int, actions: int) -> None:
-        self.setText(f"🔔 {badge}" if badge else "🔔")
+        """Ícone SVG (não o emoji, que a fonte pode não ter) + só o número. A cor diz o estado, e a dica diz em
+        palavras: nunca só a cor."""
+        self._badge, self._actions = badge, actions
+        self.setText(str(badge) if badge else "")
         self.setToolTip(f"{actions} pedem ação · {badge - actions} novas" if badge else "Nenhuma notificação nova")
-        color = "#ffc233" if actions else ("#4aa8ff" if badge else "#8f8f98")
-        self.setStyleSheet(f"QToolButton{{color:{color};font-weight:bold;padding:4px 10px;border:0}}")
+        self._paint()
+
+    def _paint(self) -> None:
+        from agent_bar.cockpit.ui.icons import BELL_SVG, svg_icon
+        from agent_bar.cockpit.ui.theme import qt as Q
+        theme = Q.manager().current
+        role = "warning" if self._actions else ("accent" if self._badge else "text_muted")
+        self.setIcon(svg_icon(BELL_SVG, theme, role))
+        self.setStyleSheet(f"QToolButton{{color:{theme.color(role)};font-weight:bold;padding:4px 8px;border:0}}")
 
 
 class NotificationsTab(QWidget):
