@@ -61,7 +61,8 @@ def test_the_switch_offers_only_the_views_the_run_has_and_says_why_otherwise(tmp
     dlg = PlantCheckDialog(Path("x.skp"), check_fn=lambda: check)
     try:
         _wait(dlg)
-        assert [b.text() for b in dlg.view_buttons.values()] == ["3D", "De cima", "PDF"]
+        assert [b.text() for b in dlg.view_buttons.values()] == ["3D", "De cima", "PDF", "Medidas"]
+        assert not dlg.view_buttons["medidas"].isEnabled()                    # sem geometry_report: sem cotas
         assert dlg.view_buttons["3d"].isEnabled() and dlg.view_buttons["pdf"].isEnabled()
         top = dlg.view_buttons["top"]
         assert not top.isEnabled() and "views/top.png" in top.toolTip()           # sem arquivo: indisponível, com motivo

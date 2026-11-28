@@ -56,6 +56,7 @@ class RunCheck:
     report_why: str = ""
     measured: list[Row] = field(default_factory=list)
     to_check: list[tuple[str, str]] = field(default_factory=list)
+    plan: object = None                                                      # plan_dims.Plan (as cotas internas)
 
 
 def _read(p: Path) -> dict | None:
@@ -149,6 +150,9 @@ def _drywall(dirs: list[Path]) -> list[tuple[str, str]]:
 def load(skp: Path, roots: Iterable[Path] | None = None) -> RunCheck:
     dirs = run_dirs(skp, roots if roots is not None else L.default_roots())
     out = RunCheck(skp.parent.name, dirs, _views(skp, dirs))
+    from agent_bar.cockpit.plan_dims import load_plan
+    out.plan, plan_why = load_plan(dirs)                                      # "Medidas": cotas de parede a parede
+    out.views["medidas"] = View(out.plan.source if out.plan else None, plan_why)
     out.to_check += _drywall(dirs)
     report = _first(dirs, "validation_report.json")
     data = _read(report) if report is not None else None

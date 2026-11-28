@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal
+from PySide6.QtCore import QObject, QRunnable, QSize, Qt, QThreadPool, Signal
 from PySide6.QtGui import QBrush, QColor, QImageReader, QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -32,7 +32,7 @@ from agent_bar.cockpit import run_check as RC
 from agent_bar.cockpit.ui.theme import qt as Q
 from agent_bar.cockpit.ui.theme.qt import style as theme_style
 
-VIEWS = (("3d", "3D"), ("top", "De cima"), ("pdf", "PDF"))
+VIEWS = (("3d", "3D"), ("top", "De cima"), ("pdf", "PDF"), ("medidas", "Medidas"))
 HEADER = ("Item", "PDF", "SketchUp", "Desvio", "Tolerância", "Resultado")
 PART_WORD = {"wall": "parede", "walls": "paredes", "opening": "abertura", "openings": "aberturas", "floor": "piso",
              "floors": "pisos"}
@@ -183,7 +183,12 @@ class PlantCheckDialog(QDialog):
         self.current = key
         self.view_buttons[key].setChecked(True)
         self.side.setVisible(key == "pdf")                                    # o medido fica ao lado do PDF
-        img = QImageReader(str(view.path)).read()
+        if key == "medidas":                                                  # desenhada aqui, dos JSONs do run
+            from agent_bar.cockpit.ui.plan_render import render
+            size = self.image.size()
+            img = render(self.check.plan, size.expandedTo(QSize(640, 480)))
+        else:
+            img = QImageReader(str(view.path)).read()
         self._pixmap = QPixmap.fromImage(img) if not img.isNull() else QPixmap()
         self._fit()
 
