@@ -12,7 +12,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QObject, QRunnable, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -69,6 +69,16 @@ class NeedsYouPanel(QWidget):
         self.tree.header().setStretchLastSection(True)
         lay.addWidget(self.tree, 1)
         row = QHBoxLayout()
+        # F4 (Felipe, 2026-11-28): "um botão para o próprio Claude fazer o merge de todos". Só aparece com o fluxo ligado
+        self.merge_btn = QPushButton("Claude, mergeia os prontos")
+        self.merge_btn.setToolTip("Mostra a lista exata (repo#PR @ sha, risco, revisão, CI) e pede confirmação. LOW/MEDIUM: "
+                                  "merge pelo merge_gate do runtime. HIGH: aprovação registrada; o coordenador faz o merge.")
+        self.merge_btn.setVisible(False)
+        self.merge_btn.clicked.connect(self._merge_clicked)
+        self.merge_status = QLabel("")
+        self.merge_status.setWordWrap(True)
+        row.addWidget(self.merge_btn)
+        row.addWidget(self.merge_status, 1)
         row.addStretch(1)
         self.open_btn = QPushButton("Abrir PR")
         self.open_btn.setEnabled(False)
@@ -81,6 +91,59 @@ class NeedsYouPanel(QWidget):
         from agent_bar.cockpit.ui.notifications_tab import OpenOnce
         self._once = OpenOnce()                                              # o 2º toque do duplo clique não reabre
         self.tree.itemClicked.connect(self._clicked)
+
+    # ------------------------------------------------------------------------------------------ F4: mergear os prontos
+    def set_merge_flow(self, assess, execute, confirm) -> None:
+        """Liga o botão. `assess()` -> candidatos (roda no pool); `confirm(texto)` -> bool (o padrão do diálogo é
+        Cancelar); `execute(confirmados)` -> resultados (roda no pool). Só a lista confirmada vai para `execute`."""
+        from PySide6.QtCore import QThreadPool
+        self._assess, self._execute, self._confirm = assess, execute, confirm
+        if not hasattr(self, "_pool"):
+            self._pool = QThreadPool(self)
+            self._pool.setMaxThreadCount(1)
+            self._merge_sink = _MergeSink(self)
+            self._merge_sink.assessed.connect(self._merge_assessed, Qt.ConnectionType.QueuedConnection)
+            self._merge_sink.executed.connect(self._merge_executed, Qt.ConnectionType.QueuedConnection)
+        self.merge_btn.setVisible(True)
+        self.merge_btn.setEnabled(True)
+
+    def _merge_clicked(self) -> None:
+        self.merge_btn.setEnabled(False)
+        self.merge_status.setText("Lendo os PRs: revisão no HEAD, CI e base…")
+        self._pool.start(_Job(lambda: self._assess(), self._merge_sink.assessed))
+
+    def _merge_assessed(self, result) -> None:
+        if isinstance(result, Exception):
+            self.merge_status.setText(f"Não foi possível ler os PRs: {result}")
+            self.merge_btn.setEnabled(True)
+            return
+        ready = [c for c in result if c.ready]
+        if not ready:
+            self.merge_status.setText("Nenhum PR pronto agora (RECOMENDO no HEAD, CI verde, 0 atrás). Nada foi feito.")
+            self.merge_btn.setEnabled(True)
+            return
+        from agent_bar.merge_ready import confirmation_text
+        if not self._confirm(confirmation_text(result)):
+            self.merge_status.setText("Cancelado: nada foi mergeado nem aprovado.")
+            self.merge_btn.setEnabled(True)
+            return
+        self.merge_status.setText(f"Executando {len(ready)} PR(s), um por vez…")
+        self._pool.start(_Job(lambda: self._execute(ready), self._merge_sink.executed))
+
+    def _merge_executed(self, result) -> None:
+        self.merge_btn.setEnabled(True)
+        if isinstance(result, Exception):
+            self.merge_status.setText(f"Falhou: {result}")
+            return
+        merged = sum(o.merged for o in result)
+        lines = [f"{o.repo}#{o.number}: {o.text}" for o in result]
+        self.merge_status.setText(f"{merged} mergeado(s) de {len(result)}. " + " · ".join(lines))
+        self.refresh()
+
+    def shutdown_merge(self) -> None:
+        pool = getattr(self, "_pool", None)
+        if pool is not None:
+            pool.waitForDone(10000)
 
     def _clicked(self, item: QTreeWidgetItem, _col: int) -> None:
         if self._once.allow(self._url(item)):
@@ -133,6 +196,29 @@ class NeedsYouPanel(QWidget):
         url = self._url(self.tree.currentItem())
         if url.startswith(("http://", "https://")):
             ctl.open_url(url)
+
+
+class _MergeSink(QObject):
+    assessed = Signal(object)
+    executed = Signal(object)
+
+
+class _Job(QRunnable):
+    """Leitura/execução do F4 fora do thread da GUI (rede: gh api, merge)."""
+
+    def __init__(self, fn, signal) -> None:
+        super().__init__()
+        self.fn, self.signal = fn, signal
+
+    def run(self) -> None:
+        try:
+            out = self.fn()
+        except Exception as exc:                                             # noqa: BLE001 - vira aviso na tela
+            out = exc
+        try:
+            self.signal.emit(out)
+        except RuntimeError:                                                 # o painel já foi fechado
+            pass
 
 
 class NotificationsArea(QWidget):
