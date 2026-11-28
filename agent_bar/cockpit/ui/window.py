@@ -143,15 +143,19 @@ class CockpitWindow(QMainWindow):
                                                lambda _id: self.notifications_area.update_counts()]
         # F1 (Felipe, 2026-11-28: "vamos começar no básico: o chat, o design e as notificações"): 3 áreas principais.
         # PRs saiu da navegação principal (substitui o D-UX-2 de 4 áreas) e foi para o menu Avançado, sem apagar nada.
+        from agent_bar.cockpit.ui.latest_gallery import LatestGallery
         from agent_bar.cockpit.ui.theme.qt import style as theme_style
-        for page, title in ((self.sessions, "Chat"), (self.review, "Design"), (self.notifications_area, "Notificações")):
+        # F2 (revisão do #231): o Design É a galeria das últimas plantas e renders. A Revisão visual (cômodo, galeria
+        # de revisão, detalhes técnicos) vai inteira para o Avançado, sem apagar nada
+        self.latest = LatestGallery()
+        for page, title in ((self.sessions, "Chat"), (self.latest, "Design"), (self.notifications_area, "Notificações")):
             self.tabs.addTab(page, title)
         theme_style(self.tabs, TAB_TOKENS)                                    # o estilo da tela de Temas/Visão geral
         # Avançado (menu no canto e Configurações → Avançado): o que saiu da navegação principal continua a um clique
         self.advanced = ScrollTabs()
         theme_style(self.advanced, TAB_TOKENS)
-        self.advanced_pages = [(self.prs, "PRs"), (self.workflows, "Fluxos"), (self.dev, "Dev"),
-                               (self.library, "Biblioteca"), (self.actions, "Actions")]
+        self.advanced_pages = [(self.review, "Revisão visual"), (self.prs, "PRs"), (self.workflows, "Fluxos"),
+                               (self.dev, "Dev"), (self.library, "Biblioteca"), (self.actions, "Actions")]
         for page, title in self.advanced_pages:
             self.advanced.addTab(page, title)
         corner = QWidget()                                                     # sino + engrenagem no canto das abas
@@ -225,12 +229,29 @@ class CockpitWindow(QMainWindow):
         self.status_sources.setStyleSheet("color:#8f8f98;font-size:11px;padding:0 6px")
         self.statusBar().setStyleSheet("QStatusBar{background:#141417;border-top:1px solid #26262c}")
         self.statusBar().addWidget(self.status_sources, 1)
+        self.statusBar().setVisible(False)                                     # só com a Revisão visual na tela (_page_shown)
         self.review.sources_changed.connect(self._sources_changed)
         # UX-06: Configurações (Saúde do sistema, Diagnóstico) dentro da janela principal; a Central da barra não abre
         self.core = core
         self.settings = SettingsTab(core, chat_fn=lambda: self.chat, review=self.review)   # a sessão aberta AGORA
-        self.settings.add_section("Avançado", self.advanced)
+        # Avançado tem página PRÓPRIA, na largura toda (revisão do #231: dentro de Configurações a lista lateral comia
+        # ~220 px e a Revisão visual rolava de lado). Em Configurações fica um atalho para ela.
+        stub = QWidget()
+        sl = QVBoxLayout(stub)
+        note = QLabel("Revisão visual, PRs, Fluxos, Dev, Biblioteca e Actions ficam numa página própria.")
+        note.setWordWrap(True)
+        self.open_advanced_btn = QPushButton("Abrir Avançado")
+        self.open_advanced_btn.clicked.connect(lambda: self.show_page(self.advanced.currentWidget()))
+        sl.addWidget(note)
+        sl.addWidget(self.open_advanced_btn)
+        sl.addStretch(1)
+        self.settings.add_section("Avançado", stub)
         self.settings.sections.currentRowChanged.connect(lambda _r: self._page_shown(self.current_page()))
+        self.advanced_page = self._titled_page("Avançado", self.advanced)
+        self.advanced_back = self.advanced_page.back
+        self.stack.addWidget(self.advanced_page)
+        self.advanced_back.clicked.connect(lambda: (self.stack.setCurrentWidget(self.tabs),
+                                                    self._page_shown(self.current_page())))
         page = QWidget()                                                       # Configurações: página da janela
         pl = QVBoxLayout(page)
         pl.setContentsMargins(0, 0, 0, 0)
@@ -287,12 +308,30 @@ class CockpitWindow(QMainWindow):
         elif obj is self.settings:
             self.stack.setCurrentWidget(self.settings_page)
         elif self.advanced.indexOf(obj) >= 0:
-            self.stack.setCurrentWidget(self.settings_page)
-            self.settings.show_section("Avançado")
+            self.stack.setCurrentWidget(self.advanced_page)
             self.advanced.setCurrentWidget(obj)
         else:
             raise ValueError(f"objeto sem destino na navegação: {obj!r}")
         self._page_shown(self.current_page())
+
+    @staticmethod
+    def _titled_page(title: str, body: QWidget) -> QWidget:
+        """Página da janela com "← Voltar" e título (o mesmo cabeçalho de Configurações)."""
+        from agent_bar.cockpit.ui.theme.qt import style as theme_style
+        page = QWidget()
+        pl = QVBoxLayout(page)
+        pl.setContentsMargins(0, 0, 0, 0)
+        pl.setSpacing(0)
+        head = QHBoxLayout()
+        head.setContentsMargins(10, 6, 10, 0)
+        page.back = theme_style(QPushButton("← Voltar"), "QPushButton{background:@surface_alt;color:@text;"
+                                "border:1px solid @border;border-radius:5px;padding:4px 12px}QPushButton:hover{background:@hover}")
+        head.addWidget(page.back)
+        head.addWidget(theme_style(QLabel(title), "QLabel{color:@text;font-size:15px;font-weight:600;padding-left:8px}"))
+        head.addStretch(1)
+        pl.addLayout(head)
+        pl.addWidget(body, 1)
+        return page
 
     def _advanced_menu_button(self, theme_style) -> QToolButton:
         """F1: "Avançado" no canto abre um menu com tudo o que saiu das 3 áreas (PRs, Fluxos, Dev, Biblioteca, Actions)
@@ -358,7 +397,7 @@ class CockpitWindow(QMainWindow):
         if self.stack.currentWidget() is self.tabs:
             page = self.tabs.currentWidget()
             return page.sections.currentWidget() if page is self.notifications_area else page
-        if self.settings.pages.currentWidget() is self.advanced:
+        if self.stack.currentWidget() is self.advanced_page:
             return self.advanced.currentWidget()
         return self.settings
 
@@ -401,6 +440,7 @@ class CockpitWindow(QMainWindow):
         if tab is getattr(self, "_last_page", None):
             return
         self._last_page = tab
+        self.statusBar().setVisible(tab is self.review)                        # "fontes…" só diz respeito à Revisão visual
         if isinstance(tab, (PrsTab, ActionsTab)) and tab.req == 0:            # primeira visita: carrega
             tab.refresh()
         elif tab is self.library:                                            # workspace pode ter mudado no Chat
@@ -436,6 +476,7 @@ class CockpitWindow(QMainWindow):
         self.permissions.shutdown()
         self.workflows.shutdown()
         self.review.shutdown()
+        self.latest.shutdown()                                               # pool das miniaturas do Design
         self.dev.shutdown()
         self.prs.shutdown()
         self.library.shutdown()
