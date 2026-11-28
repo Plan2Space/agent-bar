@@ -76,9 +76,16 @@ class NeedsYouPanel(QWidget):
         lay.addLayout(row)
         self.open_btn.clicked.connect(self._open)
         self.tree.currentItemChanged.connect(lambda cur, _p: self.open_btn.setEnabled(bool(self._url(cur))))
-        self.tree.itemDoubleClicked.connect(lambda _it, _c: self._open())
-        # F3 (Felipe: "quando eu clico não me leva pro PR"): um clique numa linha já abre o PR dela no navegador
-        self.tree.itemClicked.connect(lambda it, _c: (self.tree.setCurrentItem(it), self._open()))
+        # F3 (Felipe: "quando eu clico não me leva pro PR"): um clique numa linha já abre o PR dela no navegador. Só
+        # esse sinal: com o duplo clique ligado também, o PR abria duas vezes (revisão do #230)
+        from agent_bar.cockpit.ui.notifications_tab import OpenOnce
+        self._once = OpenOnce()                                              # o 2º toque do duplo clique não reabre
+        self.tree.itemClicked.connect(self._clicked)
+
+    def _clicked(self, item: QTreeWidgetItem, _col: int) -> None:
+        if self._once.allow(self._url(item)):
+            self.tree.setCurrentItem(item)
+            self._open()
 
     def items(self) -> list:
         return self.center.list(categories=["HUMAN_APPROVAL"], states=list(NEEDS_STATES))

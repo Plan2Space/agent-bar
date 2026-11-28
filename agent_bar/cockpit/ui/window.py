@@ -162,12 +162,15 @@ class CockpitWindow(QMainWindow):
         cl = QHBoxLayout(corner)
         cl.setContentsMargins(0, 0, 6, 0)
         cl.setSpacing(4)
-        self.gear = QToolButton()
-        self.gear.setText("⚙")
+        from agent_bar.cockpit.ui.icons import GEAR_SVG, svg_icon
+        from agent_bar.cockpit.ui.theme import qt as _theme_qt
+        self.gear = QToolButton()                                              # ícone SVG: o "⚙" virava "▯" sem a fonte
+        self.gear.setIcon(svg_icon(GEAR_SVG, _theme_qt.manager().current))
+        _theme_qt.manager().on_change(lambda t: self.gear.setIcon(svg_icon(GEAR_SVG, t)))
         self.gear.setToolTip("Configurações: Geral, Saúde do sistema, Diagnóstico e Avançado")
         self.gear.setAccessibleName("Configurações")
-        self.gear.setStyleSheet("QToolButton{color:#cfcfd4;font-size:16px;border:0;padding:2px 6px}"
-                                "QToolButton:hover{color:#ffffff;background:#2a2a30;border-radius:4px}")
+        theme_style(self.gear, "QToolButton{border:0;padding:2px 6px}"
+                               "QToolButton:hover{background:@hover;border-radius:4px}")
         # Felipe (2026-11-28): a Central de acompanhamento (Frente D) estava no main sem nenhum botão que a abrisse.
         # "Visão geral" abre numa janela própria, não-modal: nada de 5ª área (§6 do pedido de 2026-11-27).
         self.overview_btn = QToolButton()
