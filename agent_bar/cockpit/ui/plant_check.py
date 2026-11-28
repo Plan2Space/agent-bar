@@ -64,7 +64,12 @@ def human_values(row: RC.Row) -> tuple[str, str, str, str]:
     else:
         dev = f"{_br(abs(row.meas_m - row.exp_m), 3)} m²"
     try:
-        tol = f"± {_br(float(row.tolerance) * 1000, 0)} mm" if unit == "m" and row.tolerance else row.tolerance
+        if not row.tolerance:
+            tol = ""
+        elif unit == "m":
+            tol = f"± {_br(float(row.tolerance) * 1000, 0)} mm"
+        else:
+            tol = f"± {_br(float(row.tolerance), 3)} m²"
     except ValueError:
         tol = row.tolerance
     return exp, meas, dev, tol
