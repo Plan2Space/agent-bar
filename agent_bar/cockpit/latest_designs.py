@@ -35,6 +35,17 @@ class DesignFile:
     path: Path
     mtime: float
     root: Path
+    size: int = 0
+
+    @property
+    def origin(self) -> str:
+        """De onde vem, em palavras: o motor, a evidência (imutável) ou o sketchup-mcp."""
+        parts = [x.lower() for x in self.root.parts]
+        if "evidence" in parts:
+            return "evidência"
+        if "sketchup-mcp-next" in parts:
+            return "motor"
+        return self.root.name if self.root.name.lower() != "artifacts" else self.root.parent.name
 
     @property
     def name(self) -> str:
@@ -95,15 +106,50 @@ def scan(roots: Iterable[Path] | None = None, limit: int = LIMIT) -> LatestDesig
             if key in seen:
                 continue
             try:
-                mtime = p.stat().st_mtime
+                st = p.stat()
             except OSError:
                 continue
             seen.add(key)
-            (out.plants if kind == "planta" else out.renders).append(DesignFile(kind, p, mtime, root))
-    for items in (out.plants, out.renders):
-        items.sort(key=lambda d: (-d.mtime, str(d.path).lower()))
-        del items[limit:]
+            (out.plants if kind == "planta" else out.renders).append(DesignFile(kind, p, st.st_mtime, root, st.st_size))
+    out.plants, out.renders = (_unique(sorted(items, key=lambda d: (-d.mtime, str(d.path).lower())))[:limit]
+                               for items in (out.plants, out.renders))
     return out
+
+
+def _unique(items: list[DesignFile]) -> list[DesignFile]:
+    """O mesmo arquivo do MESMO run copiado para duas pastas (motor e evidência) aparece uma vez só (revisão do #231):
+    mesma pasta de run, mesmo nome e mesmo conteúdo (sha256, calculado só entre os de mesmo run, nome e tamanho). Runs
+    diferentes nunca se fundem, mesmo com bytes iguais. Fica o primeiro da ordem (o mais recente)."""
+    from agent_bar.cockpit.gallery import file_sha256
+
+    def key(d: DesignFile) -> tuple[str, str, int]:
+        return d.run.lower(), d.name.lower(), d.size
+    groups: dict[tuple[str, str, int], int] = {}
+    for d in items:
+        groups[key(d)] = groups.get(key(d), 0) + 1
+    out, hashes = [], set()
+    for d in items:
+        if groups[key(d)] > 1:
+            ident = (*key(d), file_sha256(d.path) or str(d.path))
+            if ident in hashes:
+                continue
+            hashes.add(ident)
+        out.append(d)
+    return out
+
+
+def working_copy(path: Path, base: Path | None = None) -> Path:
+    """Cópia para abrir no SketchUp (revisão do #231: o original, inclusive o da evidência, é imutável). Fica na pasta
+    de dados do Cockpit; o original não é tocado."""
+    import shutil
+    import time
+
+    from agent_bar.cockpit.store import data_dir
+    folder = base or (data_dir() / "abertos-no-sketchup")
+    folder.mkdir(parents=True, exist_ok=True)
+    dest = folder / f"{time.strftime('%Y%m%d-%H%M%S')}-{path.parent.name}-{path.name}"
+    shutil.copy2(path, dest)
+    return dest
 
 
 VIEW_PREFERENCE = ("frente", "perspectiva", "cama_3q", "iso", "topo")
@@ -178,5 +224,5 @@ def skp_thumbnail(path: Path) -> bytes | None:
     return None
 
 
-__all__ = ["DesignFile", "LatestDesigns", "default_roots", "is_plant", "is_render", "plant_preview", "scan", "short_label",
+__all__ = ["DesignFile", "LatestDesigns", "default_roots", "is_plant", "is_render", "plant_preview", "scan", "short_label", "working_copy",
            "skp_thumbnail"]

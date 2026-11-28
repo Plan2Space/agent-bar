@@ -476,6 +476,7 @@ class CockpitWindow(QMainWindow):
         self.permissions.shutdown()
         self.workflows.shutdown()
         self.review.shutdown()
+        self.latest.shutdown()                                               # pool das miniaturas do Design
         self.dev.shutdown()
         self.prs.shutdown()
         self.library.shutdown()

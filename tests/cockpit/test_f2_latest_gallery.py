@@ -57,15 +57,29 @@ def tree(tmp_path):
     return r, old, new, frente
 
 
+def wait_thumbs(g, timeout: float = 10.0) -> None:
+    """As miniaturas chegam por sinal, de outro thread: espera o pool e entrega os sinais pendentes."""
+    import time
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        g.pool.waitForDone(50)
+        _APP.processEvents()
+        if g.pending == 0:
+            return
+    raise AssertionError(f"miniaturas pendentes: {g.pending}")
+
+
 @pytest.fixture
-def gallery(tree):
+def gallery(tree, tmp_path):
     from agent_bar.cockpit.ui.latest_gallery import LatestGallery
     root = tree[0]
     opened: list[tuple[str, str]] = []
     g = LatestGallery(scan_fn=lambda: L.scan([root]), open_file=lambda p: opened.append(("arquivo", str(p))),
-                      open_folder=lambda p: opened.append(("pasta", str(p))))
+                      open_folder=lambda p: opened.append(("pasta", str(p))), copies_dir=tmp_path / "copias")
     g.refresh()
+    wait_thumbs(g)
     yield g, opened
+    g.shutdown()
     g.deleteLater()
 
 
@@ -86,7 +100,9 @@ def test_open_in_sketchup_and_open_folder_use_the_selected_plant(gallery, tree):
     g.plants.setCurrentRow(1)
     g.open_plant_btn.click()
     g.plant_folder_btn.click()
-    assert opened == [("arquivo", str(tree[1])), ("pasta", str(tree[1]))]
+    (kind, copy), folder = opened
+    assert kind == "arquivo" and Path(copy) != tree[1] and Path(copy).read_bytes() == tree[1].read_bytes()
+    assert "copias" in copy and folder == ("pasta", str(tree[1]))              # a pasta mostrada é a do original
 
 
 def test_a_double_click_opens_the_render(gallery, tree):
@@ -99,10 +115,12 @@ def test_nothing_found_says_so_and_names_the_folders(tmp_path):
     from agent_bar.cockpit.ui.latest_gallery import LatestGallery
     g = LatestGallery(scan_fn=lambda: L.scan([tmp_path / "vazio"]), open_file=lambda p: None, open_folder=lambda p: None)
     g.refresh()
+    wait_thumbs(g)
     try:
         assert g.plants.count() == 0 and "Nenhuma planta" in g.summary.text() and "vazio" in g.summary.text()
         assert not g.open_plant_btn.isEnabled()
     finally:
+        g.shutdown()
         g.deleteLater()
 
 
@@ -160,3 +178,84 @@ def test_titles_and_summary_are_readable_on_the_gallery_background(gallery):
     theme = Q.manager().current
     assert f"background:{theme.bg}" in g.styleSheet().replace(" ", "")
     assert contrast(theme.text, theme.bg) >= 4.5 and contrast(theme.text_muted, theme.bg) >= 4.5
+
+
+def test_the_gui_thread_never_decodes_an_image_and_the_list_comes_first(tree, tmp_path, monkeypatch):
+    """NÃO APROVAR do #231 (MUST 2): as 120 miniaturas eram decodificadas no thread da GUI (8,6 s com disco frio)."""
+    import threading
+
+    from agent_bar.cockpit.ui import latest_gallery as LG
+    decoded_in: list[bool] = []
+    real = LG.load_thumb
+
+    def spy(kind, path):
+        decoded_in.append(threading.current_thread() is threading.main_thread())
+        return real(kind, path)
+    monkeypatch.setattr(LG, "load_thumb", spy)
+    g = LG.LatestGallery(scan_fn=lambda: L.scan([tree[0]]), open_file=lambda p: None, open_folder=lambda p: None,
+                         copies_dir=tmp_path / "copias")
+    scanned_in: list[bool] = []
+    g.scan_fn = lambda: (scanned_in.append(threading.current_thread() is threading.main_thread()), L.scan([tree[0]]))[1]
+    try:
+        g.refresh()
+        assert "Lendo" in g.summary.text()                                     # refresh volta na hora
+        wait_thumbs(g)
+        assert g.plants.count() == 2 and g.renders.count() == 1
+        assert scanned_in == [False]                                           # a varredura também fica fora da GUI
+        assert decoded_in and not any(decoded_in)                              # nenhuma decodificação no thread da GUI
+        assert all(not g.plants.item(i).icon().isNull() for i in range(g.plants.count()))
+    finally:
+        g.shutdown()
+        g.deleteLater()
+
+
+def test_the_same_skp_under_two_folders_appears_once(tmp_path):
+    """SHOULD 1: o mesmo .skp no motor e na evidência aparecia 2x com o mesmo rótulo."""
+    engine, evidence = tmp_path / "engine", tmp_path / "evidence"
+    a = _skp(engine / "20261123-planta_74_suite_01-rc6b" / "planta.skp", 1_800_000_000)
+    b = evidence / "RC6" / "20261123-planta_74_suite_01-rc6b" / "planta.skp"
+    b.parent.mkdir(parents=True)
+    b.write_bytes(a.read_bytes())
+    os.utime(b, (1_800_000_100, 1_800_000_100))
+    got = L.scan([engine, evidence])
+    assert len(got.plants) == 1
+
+
+def test_different_files_with_the_same_label_say_where_they_come_from(tmp_path):
+    from agent_bar.cockpit.ui.latest_gallery import LatestGallery
+    engine, evidence = tmp_path / "sketchup-mcp-next" / "artifacts", tmp_path / "evidence"
+    _skp(engine / "20261123-planta_74_suite_01-rc6b" / "planta.skp", 1_800_000_000)
+    other = evidence / "RC6" / "20261123-planta_74_suite_01-rc6b" / "planta.skp"
+    other.parent.mkdir(parents=True)
+    with zipfile.ZipFile(other, "w") as z:
+        z.writestr("meta/preview_thumbnail.png", _png("#00aa00"))             # conteúdo diferente
+    g = LatestGallery(scan_fn=lambda: L.scan([engine, evidence]), open_file=lambda p: None,
+                      open_folder=lambda p: None, copies_dir=tmp_path / "copias")
+    try:
+        g.refresh()
+        wait_thumbs(g)
+        labels = sorted(g.plants.item(i).text().split("\n")[1] for i in range(g.plants.count()))
+        assert labels == ["Suíte 01 · RC6b (evidência)", "Suíte 01 · RC6b (motor)"]
+    finally:
+        g.shutdown()
+        g.deleteLater()
+
+
+def test_open_in_sketchup_never_opens_the_original(tree, tmp_path):
+    """SHOULD 2: a evidência é imutável. Abrir no SketchUp abre uma CÓPIA numa pasta de trabalho; o original não muda."""
+    opened = []
+    from agent_bar.cockpit.ui.latest_gallery import LatestGallery
+    g = LatestGallery(scan_fn=lambda: L.scan([tree[0]]), open_file=opened.append, open_folder=lambda p: None,
+                      copies_dir=tmp_path / "copias")
+    try:
+        g.refresh()
+        wait_thumbs(g)
+        original = tree[2]
+        before = (original.stat().st_mtime_ns, original.read_bytes())
+        g.plants.setCurrentRow(0)
+        g.plants.itemDoubleClicked.emit(g.plants.item(0))
+        assert len(opened) == 1 and opened[0] != original and opened[0].parent == tmp_path / "copias"
+        assert (original.stat().st_mtime_ns, original.read_bytes()) == before
+    finally:
+        g.shutdown()
+        g.deleteLater()
