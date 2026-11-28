@@ -61,6 +61,22 @@ def test_the_plan_is_read_from_the_runs_own_reports_and_says_why_when_missing(tm
     plan, why = D.load_plan([run])
     assert why == "" and plan.area == pytest.approx(6.92) and len(plan.openings) == 2
     assert [(f.name, round(f.w, 2), round(f.h, 2)) for f in plan.furniture] == [("Cama", 1.4, 1.6)]
-    assert plan.openings[0].text == "Porta o00 · 0.80 m (80 cm)" and plan.openings[1].text.startswith("Janela o01")
+    assert plan.openings[0].text == "Porta · 0.80 m (80 cm)" and plan.openings[1].text == "Janela · 1.60 m (160 cm)"
+    assert all("o0" not in o.text for o in plan.openings)                     # o id cru nunca aparece
     assert plan.furniture[0].text == "Cama 1.40 × 1.60 m · 2.24 m²"
     assert plan.source == run / "geometry_report.json"
+
+
+def test_openings_get_names_from_the_plan_by_kind_and_width_and_never_the_raw_id():
+    """O run não guarda "porta de entrada"/"porta do banho": as portas são numeradas pela ordem do id do plano, e cada
+    abertura medida recebe o nome da abertura do plano de mesmo tipo e largura (±1 mm). Caso real da Suíte 01: o00
+    mede 0,811 m (= door_o010) e o02 mede 0,709 m (= door_o002)."""
+    measured = [D.Opening("o00", "door", (0, 1.8), (0, 2.6), 0.81125), D.Opening("o01", "window", (1.7, 0), (3.4, 0), 1.60683),
+                D.Opening("o02", "door", (4.1, 2.5), (4.9, 2.5), 0.70946)]
+    names = {"o002": "Porta 1", "o010": "Porta 2", "o005": "Janela"}
+    widths = {"o002": ("door", 0.709461), "o010": ("door", 0.811253), "o005": ("window", 1.606826)}
+    D.number_openings(measured, names, widths)
+    assert [o.name for o in measured] == ["Porta 2", "Janela", "Porta 1"]
+    fallback = [D.Opening("a", "door", (0, 0), (0, 1), 0.8), D.Opening("b", "door", (0, 0), (0, 1), 0.7)]
+    D.number_openings(fallback)
+    assert [o.name for o in fallback] == ["Porta 1", "Porta 2"]                   # sem plano: na ordem medida

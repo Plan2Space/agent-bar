@@ -58,9 +58,25 @@ _OPENING_ID = re.compile(r"^opening\.(door|window)_(\w+)\.(\w+)$")
 _WALL_ID = re.compile(r"^wall\.(w\d+)\.(\w+)$")
 
 
-def human_name(cid: str) -> str:
+def opening_names(ids: Iterable[str]) -> dict[str, str]:
+    """Nome de cada abertura do plano, sem o id: as portas numeradas na ordem do id ("Porta 1", "Porta 2"); um tipo
+    só com uma abertura fica sem número ("Janela"). O run não guarda "porta de entrada"/"porta do banho"."""
+    found: dict[str, str] = {}
+    for cid in ids:
+        m = _OPENING_ID.match(cid)
+        if m:
+            found[m.group(2)] = m.group(1)
+    out: dict[str, str] = {}
+    for kind in sorted(set(found.values())):
+        same = sorted(oid for oid, k in found.items() if k == kind)
+        for n, oid in enumerate(same, 1):
+            out[oid] = OPENING_WORD[kind] if len(same) == 1 else f"{OPENING_WORD[kind]} {n}"
+    return out
+
+
+def human_name(cid: str, names: dict[str, str] | None = None) -> str:
     """O nome que o Felipe entende, só para as linhas em metros (o resto é técnico): área, espessura e altura de
-    parede, largura/altura/peitoril de porta e janela."""
+    parede, largura/altura/peitoril de porta e janela. Abertura: pelo nome de `opening_names` (o id fica na dica)."""
     if cid.startswith("floor.") and cid.endswith(".area"):
         return "Área do piso"
     if cid == "walls.height":
@@ -70,7 +86,8 @@ def human_name(cid: str) -> str:
         return f"Parede {m.group(1)} · espessura"
     m = _OPENING_ID.match(cid)
     if m and m.group(3) in OPENING_PART:
-        return f"{OPENING_WORD[m.group(1)]} {m.group(2)} · {OPENING_PART[m.group(3)]}"
+        name = (names or opening_names([cid])).get(m.group(2), OPENING_WORD[m.group(1)])
+        return f"{name} · {OPENING_PART[m.group(3)]}"
     return ""
 
 
@@ -224,12 +241,22 @@ def load(skp: Path, roots: Iterable[Path] | None = None) -> RunCheck:
         out.verdict, out.report_source = str(data.get("verdict", "")), report
         checks = {str(c.get("id")): c for c in data.get("checks") or [] if isinstance(c, dict)}
         origins = _origins(dirs)
+        names = opening_names(checks)
+        if out.plan is not None:                                             # "Medidas" usa os MESMOS nomes da tabela
+            from dataclasses import replace as _replace
+
+            from agent_bar.cockpit.plan_dims import number_openings
+            widths = {m.group(2): (m.group(1), float(c["expected"])) for cid, c in checks.items()
+                      if (m := _OPENING_ID.match(cid)) and m.group(3) == "width"
+                      and isinstance(c.get("expected"), (int, float))}
+            out.plan.openings[:] = [_replace(o, name="") for o in out.plan.openings]
+            number_openings(out.plan.openings, names, widths)
         for cid, c in checks.items():
             if cid.startswith(MEASURED_PREFIXES):
                 exp, meas = c.get("expected"), c.get("measured")
                 metric = all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (exp, meas))
                 out.measured.append(Row(cid, _num(exp), _num(meas), _deviation(exp, meas), _num(c.get("tolerance")),
-                                        bool(c.get("pass")), human_name(cid) if metric else "",
+                                        bool(c.get("pass")), human_name(cid, names) if metric else "",
                                         _origin_of(cid, origins), float(exp) if metric else None,
                                         float(meas) if metric else None))
         for cid in data.get("failed") or []:
@@ -247,4 +274,4 @@ def load(skp: Path, roots: Iterable[Path] | None = None) -> RunCheck:
     return out
 
 
-__all__ = ["Row", "RunCheck", "View", "human_name", "load", "run_dirs"]
+__all__ = ["Row", "RunCheck", "View", "human_name", "load", "opening_names", "run_dirs"]

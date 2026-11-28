@@ -47,5 +47,5 @@ def test_the_drawing_has_every_dimension_label_once():
     assert not img.isNull() and img.size() == QSize(900, 700)
     texts = [t for _b, t, _c in label_boxes(_plan(), QSize(900, 700), QFont())]
     assert texts.count("4.00 m (400 cm)") == 1 and "Largura total interna 4.00 m (400 cm)" in texts
-    assert "Porta o00 · 0.80 m (80 cm)" in texts and any(t.startswith("Cama 0.85 × 1.60 m") for t in texts)
+    assert "Porta · 0.80 m (80 cm)" in texts and any(t.startswith("Cama 0.85 × 1.60 m") for t in texts)
     assert not any(t.startswith("0.20 m") for t in texts)                       # aresta curta: sem cota

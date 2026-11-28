@@ -44,10 +44,11 @@ class Opening:
     a: tuple[float, float]
     b: tuple[float, float]
     width: float
+    name: str = ""                                                           # "Porta 1", "Janela"… (nunca o id cru)
 
     @property
     def text(self) -> str:
-        return f"{OPENING.get(self.kind, self.kind)} {self.id} · {label(self.width)}"
+        return f"{self.name or OPENING.get(self.kind, self.kind)} · {label(self.width)}"
 
 
 @dataclass(frozen=True)
@@ -172,8 +173,29 @@ def load_plan(dirs: Iterable[Path]) -> tuple[Plan | None, str]:
             continue
         x0, x1, y0, y1 = (float(v) for v in rect)
         plan.furniture.append(Furniture(name, x0, y0, x1 - x0, y1 - y0))
+    number_openings(plan.openings)
     return plan, ""
 
 
-__all__ = ["Box", "Dim", "Furniture", "Opening", "Plan", "edge_dims", "inside", "label", "load_plan", "overall",
-           "spread"]
+def number_openings(openings: list[Opening], names: dict[str, str] | None = None,
+                    widths: dict[str, tuple[str, float]] | None = None) -> None:
+    """Dá nome às aberturas sem mostrar o id (o run não guarda "porta de entrada"/"porta do banho"). Com `names`
+    (id do plano -> nome) e `widths` (id do plano -> (tipo, largura esperada)), cada abertura medida recebe o nome da
+    abertura do plano de mesmo tipo e largura (±1 mm, a tolerância do validation_report); sem isso, numera na ordem."""
+    used: set[str] = set()
+    for i, o in enumerate(openings):
+        hit = next((pid for pid, (kind, w) in (widths or {}).items()
+                    if pid not in used and kind == o.kind and abs(w - o.width) <= 0.001), None)
+        if hit is not None and names and hit in names:
+            used.add(hit)
+            openings[i] = replace(o, name=names[hit])
+    rest = [i for i, o in enumerate(openings) if not o.name]
+    for kind in {openings[i].kind for i in rest}:
+        same = [i for i in rest if openings[i].kind == kind]
+        word = OPENING.get(kind, kind)
+        for n, i in enumerate(same, 1):
+            openings[i] = replace(openings[i], name=word if len(same) == 1 else f"{word} {n}")
+
+
+__all__ = ["Box", "Dim", "Furniture", "Opening", "Plan", "edge_dims", "inside", "label", "load_plan",
+           "number_openings", "overall", "spread"]

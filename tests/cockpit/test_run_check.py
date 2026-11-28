@@ -139,9 +139,12 @@ def test_readable_names_and_where_each_expected_value_came_from(tmp_path):
     (engine / "decision_registry.json").write_text(json.dumps(reg), encoding="utf-8")
     rows = {r.id: r for r in RC.load(engine / "planta_74_suite_01.skp", [tmp_path]).measured}
     assert (rows["wall.w00.thickness"].name, rows["wall.w00.thickness"].origin) == ("Parede w00 · espessura", "do PDF")
-    assert (rows["opening.door_o002.width"].name, rows["opening.door_o002.width"].origin) == ("Porta o002 · largura",
+    assert (rows["opening.door_o002.width"].name, rows["opening.door_o002.width"].origin) == ("Porta · largura",
                                                                                             "do PDF")
     assert rows["walls.footprint_area"].name == ""                                  # técnico: fica nos detalhes
-    assert RC.human_name("opening.window_o005.sill") == "Janela o005 · peitoril"
+    assert RC.human_name("opening.window_o005.sill") == "Janela · peitoril"
+    names = RC.opening_names(["opening.door_o010.width", "opening.door_o002.width", "opening.window_o005.width"])
+    assert names == {"o002": "Porta 1", "o010": "Porta 2", "o005": "Janela"}       # nunca o id cru
+    assert RC.human_name("opening.door_o010.sill", names) == "Porta 2 · peitoril"
     assert RC.human_name("floor.planta_74_suite_01.area") == "Área do piso"
     assert RC.human_name("opening.door_o002.span0") == "" and RC.human_name("floors.count") == ""
