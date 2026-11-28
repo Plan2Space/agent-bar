@@ -215,6 +215,7 @@ class AcpAdapter(ProviderAdapter):
                 client.close().result(30)
             except Exception:                                                 # noqa: BLE001 - encerrar e o melhor esforco
                 pass
+            client.wait_stopped(15)                                          # A8: só volta com o loop parado e fechado
 
     def get_status(self) -> AdapterStatus:
         return AdapterStatus("CONNECTED" if self._connected else "DISCONNECTED", tuple(self._sessions),

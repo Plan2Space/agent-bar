@@ -469,9 +469,26 @@ class AcpClient:
 
     def close(self, grace_s: float = CLOSE_GRACE_S) -> cf.Future:
         fut = self.rt.submit(self._close(grace_s))
-        if self._own_runtime:
-            fut.add_done_callback(lambda _f: threading.Thread(target=self.rt.stop, daemon=True).start())
+        if self._own_runtime:                                                # o loop não pode parar a si mesmo: outra
+            def _stop(_f) -> None:                                           # thread para; quem precisa esperar usa
+                stopper = threading.Thread(target=self.rt.stop, daemon=True)          # wait_stopped (A8)
+                stopper.start()
+                self._stopper = stopper                                      # só visível depois do start (join seguro)
+            fut.add_done_callback(_stop)
         return fut
+
+    def wait_stopped(self, timeout: float = 15.0) -> bool:
+        """Espera o loop do PRÓPRIO runtime parar e fechar depois do close() (A8: sem isso, quem encerrava o processo
+        logo depois derrubava a thread do loop no meio do I/O do subprocesso: access violation no Windows)."""
+        if not self._own_runtime:
+            return True
+        end = time.monotonic() + timeout
+        while getattr(self, "_stopper", None) is None and time.monotonic() < end:
+            time.sleep(0.01)                                                 # o callback do close ainda não rodou
+        stopper = getattr(self, "_stopper", None)
+        if stopper is not None:
+            stopper.join(max(0.0, end - time.monotonic()))
+        return self.rt.loop.is_closed()
 
     # ------------------------------------------------------------------------------------------------- internos
     def _sid(self) -> str:
