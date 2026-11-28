@@ -124,16 +124,19 @@ def handle_prompt(rid: int, params: dict) -> None:
         chunk(sid, json.dumps(_mcp, sort_keys=True))
     elif word == "caps":
         chunk(sid, json.dumps(_caps, sort_keys=True))
-    elif word in ("perm", "permrm") and _mode.get(sid) == "bypassPermissions":
+    elif word in ("perm", "permrm", "permmerge") and _mode.get(sid) == "bypassPermissions":
         # como o Claude Code: no bypassPermissions do PROPRIO agente a ferramenta roda sem session/request_permission
         tc = {"toolCallId": "t1", "title": "Run rm", "kind": "execute", "status": "pending"}
         update(sid, {"sessionUpdate": "tool_call", **tc})
         chunk(sid, "outcome=ran-without-request")
         update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed"})
-    elif word in ("perm", "permrm"):
+    elif word in ("perm", "permrm", "permmerge"):
         tc = {"toolCallId": "t1", "title": "Run rm", "kind": "execute", "status": "pending"}
         if word == "permrm":                                 # pedido irreversivel de verdade (rm -rf)
             tc["rawInput"] = {"command": "rm -rf build"}
+        if word == "permmerge":                              # merge de PR pelo terminal do agente
+            tc["title"] = "Run gh pr merge"
+            tc["rawInput"] = {"command": "gh pr merge 7 --repo o/r --merge"}
         update(sid, {"sessionUpdate": "tool_call", **tc})
         res = ask("session/request_permission", {"sessionId": sid, "toolCall": tc, "options": [
             {"optionId": "allow", "name": "Allow", "kind": "allow_once"},

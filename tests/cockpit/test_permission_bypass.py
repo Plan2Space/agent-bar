@@ -232,3 +232,27 @@ def test_if_recording_an_irreversible_bypass_fails_it_also_goes_to_felipe(view, 
     assert not any("selected:allow" in t for t in agent_texts(v))
     v.stop()
     wait(lambda: not v.busy)
+
+
+@pytest.mark.parametrize("command", ["gh pr merge 7 --repo o/r --merge",
+                                     "gh api -X PUT repos/o/r/pulls/7/merge",
+                                     "gh api repos/o/r/pulls/7/merge --method PUT"])
+def test_a_merge_always_asks_even_in_bypass(command):
+    """Incidente R-24 (2026-11-28): em bypass, o merge pelo terminal do agente passava sem clique ("IRREVERSÍVEL
+    executada sem confirmação"). Merge de PR é sempre do Felipe: pede o clique mesmo em bypass."""
+    from agent_bar.cockpit import devmode as D
+    assert D.merge_request({"title": "Run", "rawInput": {"command": command}})
+    assert D.merge_request({"title": "Run", "rawInput": {"command": "gh pr view 7 --repo o/r"}}) is None
+    assert D.merge_request({"title": "Run", "rawInput": {"command": "git merge origin/main"}}) is None   # local, não PR
+
+
+def test_in_bypass_a_pr_merge_from_the_agent_waits_for_felipe(view):
+    v, _asked, _ = view
+    v.send("permmerge")
+    assert wait(lambda: bool(v.transcript.findChildren(W.PermissionCard)))         # cartão: precisa do clique
+    e = v.inbox.history()[0]
+    assert e.status == "PENDING" and e.decided_by is None
+    assert not any("selected:allow" in t for t in agent_texts(v))                  # nada foi liberado sozinho
+    assert any("merge de PR" in n.text() for n in v.transcript.findChildren(W.Notice))
+    v.stop()
+    wait(lambda: not v.busy)
