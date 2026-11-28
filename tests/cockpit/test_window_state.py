@@ -284,7 +284,7 @@ def test_when_the_current_page_grows_the_window_refits_without_a_resize(tmp_path
     try:
         win.show()
         win.resize(WS.MIN_W, WS.MIN_H)
-        win.tabs.setCurrentWidget(win.review)
+        win.show_page(win.review)                                              # F2: a Revisão visual mora no Avançado
         for _ in range(5):
             _APP.processEvents()
         tall = QWidget()
@@ -292,8 +292,8 @@ def test_when_the_current_page_grows_the_window_refits_without_a_resize(tmp_path
         win.review.layout().addWidget(tall)
         for _ in range(10):
             _APP.processEvents()
-        page = win.tabs.currentWidget()
-        assert page.height() >= page.minimumSizeHint().height()
+        page = win.current_page()
+        assert page is win.review and page.height() >= page.minimumSizeHint().height()
     finally:
         win.shutdown()
         dispose(win)

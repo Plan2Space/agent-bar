@@ -122,7 +122,7 @@ def studio(tmp_path, monkeypatch):
                                        "gallery_fn": lambda cat: G.build_gallery(cat, engine, dl, rooms=[(PLANT, ROOM)]),
                                        "comment_store": RC.CommentStore(tmp_path / "data")})
     try:
-        win.tabs.setCurrentWidget(win.review)
+        win.show_page(win.review)                                               # F2: Revisão visual no Avançado
         win.review.reload()
         assert wait(lambda: win.review.design.history.count() > 0)
         yield win, engine, tmp_path
@@ -166,7 +166,7 @@ def test_comment_without_a_selected_render_does_not_open_the_chat(studio):
     d.comment.setText(FELIPE)
     d.comment_btn.click()
     _APP.processEvents()
-    assert win.tabs.currentWidget() is win.review and "escolha um render" in d.comment_status.text()
+    assert win.current_page() is win.review and "escolha um render" in d.comment_status.text()
     assert win.review.comment_store.list(PLANT, ROOM) == []
 
 
@@ -177,7 +177,7 @@ def test_empty_comment_does_not_open_the_chat(studio):
     d.comment.setText("  ")
     d.comment_btn.click()
     _APP.processEvents()
-    assert win.tabs.currentWidget() is win.review and "comentário vazio" in d.comment_status.text()
+    assert win.current_page() is win.review and "comentário vazio" in d.comment_status.text()
 
 
 def test_chat_context_never_states_an_unverified_pass_and_carries_the_vs_r1a_text(tmp_path):
