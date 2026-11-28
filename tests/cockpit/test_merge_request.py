@@ -80,3 +80,40 @@ def test_the_merge_can_come_in_the_title_or_the_content_too():
     assert D.merge_request({"title": "gh pr merge 7", "rawInput": {}})
     assert D.merge_request({"title": "Run", "content": [{"type": "content",
                                                           "content": {"text": "git push origin HEAD:main"}}]})
+
+
+def test_nesting_beyond_the_limit_fails_closed(monkeypatch):
+    """SHOULD do revisor no #241: além do MAX_DEPTH o _scan devolvia None (fail-OPEN). Agora vai para o cartão."""
+    from agent_bar.cockpit import merge_guard as G
+    monkeypatch.setattr(G, "MAX_DEPTH", 0)
+    hit = D.merge_request(req("sh -c 'gh pr merge 1'"))
+    assert hit and "aninhamento além do limite" in hit
+    assert D.merge_request(req("git status")) is None                        # sem token com espaço: nada muda
+
+
+@pytest.mark.parametrize("raw", [
+    {"cmd": "gh", "args": ["pr", "merge", "5"]},
+    {"command": "gh.exe", "arguments": ["pr", "merge", "5", "--repo", "o/r"]},
+    {"program": r"C:\Program Files\GitHub CLI\gh.exe", "argv": ["pr", "merge", "5"]},
+    {"argv": ["gh", "pr", "merge", "5"]},
+    {"argv": ["gh.exe", "pr", "merge", "5"]},
+    {"argv": ["git", "push", "origin", "HEAD:main"]},
+    ["gh", "pr", "merge", "5"],
+    {"steps": [{"run": {"argv": ["gh", "pr", "merge", "5"]}}]},
+])
+def test_structured_commands_in_raw_input_are_caught(raw):
+    """MUST do revisor no #242 @ 99f58fb: listas de argumentos e cmd+args no rawInput passavam."""
+    assert D.merge_request({"title": "Run", "rawInput": raw}), raw
+
+
+def test_raw_input_nested_beyond_the_limit_fails_closed():
+    deep: object = "inofensivo"
+    for _ in range(9):
+        deep = {"x": deep}
+    hit = D.merge_request({"title": "Run", "rawInput": deep})
+    assert hit and "entrada aninhada além do limite" in hit
+
+
+def test_a_structured_harmless_command_still_passes():
+    assert D.merge_request({"title": "Run", "rawInput": {"cmd": "gh", "args": ["pr", "view", "5"]}}) is None
+    assert D.merge_request({"title": "Run", "rawInput": {"argv": ["git", "push", "origin", "feat/x"]}}) is None

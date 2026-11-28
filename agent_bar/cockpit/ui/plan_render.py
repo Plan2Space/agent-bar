@@ -104,7 +104,7 @@ def render(plan: D.Plan, size: QSize, title: str = "") -> QImage:
     p.setFont(head)
     p.setPen(INK)
     p.drawText(QRectF(10, 8, size.width() - 20, 26), Qt.AlignmentFlag.AlignLeft,
-               title or f"Medidas internas medidas no SketchUp reaberto · área {plan.area:.2f} m²")
+               title or f"Medidas internas medidas no SketchUp reaberto · área {D.br(plan.area)} m²")
     p.end()
     return img
 
