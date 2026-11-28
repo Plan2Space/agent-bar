@@ -259,3 +259,21 @@ def test_open_in_sketchup_never_opens_the_original(tree, tmp_path):
     finally:
         g.shutdown()
         g.deleteLater()
+
+
+def test_renders_of_one_run_do_not_get_an_origin_tag(tmp_path):
+    """Captura da revisão do #231: todos os renders do mesmo run ganhavam "(motor)" porque dividiam o rótulo do run."""
+    from agent_bar.cockpit.ui.latest_gallery import LatestGallery
+    root = tmp_path / "sketchup-mcp-next" / "artifacts"
+    for i, view in enumerate(("frente", "cama", "painel")):
+        _file(root / "20261123-planta_74_suite_01-rc7b-render" / "renders" / f"{view}.png", 1_800_000_000 + i, _png("#884422"))
+    g = LatestGallery(scan_fn=lambda: L.scan([root]), open_file=lambda p: None, open_folder=lambda p: None,
+                      copies_dir=tmp_path / "copias")
+    try:
+        g.refresh()
+        wait_thumbs(g)
+        texts = [g.renders.item(i).text() for i in range(g.renders.count())]
+        assert len(texts) == 3 and not any("(motor)" in t for t in texts)
+    finally:
+        g.shutdown()
+        g.deleteLater()

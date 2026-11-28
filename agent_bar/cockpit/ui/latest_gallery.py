@@ -207,9 +207,9 @@ class LatestGallery(QWidget):
         self.pending = 0
         for lst, items in ((self.plants, found.plants), (self.renders, found.renders)):
             lst.clear()
-            labels = [L.short_label(d.run) for d in items]
-            for d, label in zip(items, labels):
-                if labels.count(label) > 1:                                  # mesmo rótulo, arquivos diferentes: a origem
+            seen = [(L.short_label(d.run), d.name.lower()) for d in items]
+            for d, (label, name) in zip(items, seen):
+                if seen.count((label, name)) > 1:                            # mesmo rótulo E mesmo arquivo: a origem
                     label = f"{label} ({d.origin})"
                 text = f"{_when(d.mtime)}\n{label}" if d.kind == "planta" else f"{_when(d.mtime)}\n{label}\n{d.path.stem}"
                 it = QListWidgetItem(text)
