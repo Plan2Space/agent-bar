@@ -37,19 +37,52 @@ STATE_COLOR = {"ACTION_REQUIRED": "#ffc233", "NEW": "#4aa8ff", "FAILED": "#ff9a9
 PERIODS = (("Qualquer data", None), ("Últimas 24 h", 86400), ("Últimos 7 dias", 7 * 86400), ("Últimos 30 dias", 30 * 86400))
 
 
+class OpenOnce:
+    """Abre um PR uma vez por gesto: o 2º toque de um duplo clique na MESMA origem, dentro do intervalo de duplo clique
+    do sistema, é ignorado (revisão do #232: o refresh do 1º clique recria as linhas, e o 2º toque virava outro clique
+    em vez de duplo clique). `clock` injetável para teste."""
+
+    def __init__(self, clock=time.monotonic) -> None:
+        self.clock = clock
+        self._last: tuple[str, float] | None = None
+
+    def allow(self, key: str) -> bool:
+        from PySide6.QtWidgets import QApplication
+        now = self.clock()
+        window = QApplication.doubleClickInterval() / 1000.0
+        if self._last is not None and self._last[0] == key and now - self._last[1] <= window:
+            return False
+        self._last = (key, now)
+        return True
+
+
 class BellButton(QToolButton):
     """Sino com contador: novas + que pedem acao. Amarelo quando ha acao pendente."""
 
     def __init__(self) -> None:
         super().__init__()
+        from agent_bar.cockpit.ui.theme import qt as Q
         self.setAccessibleName("Notificações")
+        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self._badge = self._actions = 0
+        Q.manager().on_change(lambda _t: self._paint())                     # o ícone acompanha o tema
         self.set_count(0, 0)
 
     def set_count(self, badge: int, actions: int) -> None:
-        self.setText(f"🔔 {badge}" if badge else "🔔")
+        """Ícone SVG (não o emoji, que a fonte pode não ter) + só o número. A cor diz o estado, e a dica diz em
+        palavras: nunca só a cor."""
+        self._badge, self._actions = badge, actions
+        self.setText(str(badge) if badge else "")
         self.setToolTip(f"{actions} pedem ação · {badge - actions} novas" if badge else "Nenhuma notificação nova")
-        color = "#ffc233" if actions else ("#4aa8ff" if badge else "#8f8f98")
-        self.setStyleSheet(f"QToolButton{{color:{color};font-weight:bold;padding:4px 10px;border:0}}")
+        self._paint()
+
+    def _paint(self) -> None:
+        from agent_bar.cockpit.ui.icons import BELL_SVG, svg_icon
+        from agent_bar.cockpit.ui.theme import qt as Q
+        theme = Q.manager().current
+        role = "warning" if self._actions else ("accent" if self._badge else "text_muted")
+        self.setIcon(svg_icon(BELL_SVG, theme, role))
+        self.setStyleSheet(f"QToolButton{{color:{theme.color(role)};font-weight:bold;padding:4px 8px;border:0}}")
 
 
 class NotificationsTab(QWidget):
@@ -115,8 +148,9 @@ class NotificationsTab(QWidget):
         self.open_btn.clicked.connect(self._open)
         self.read_btn.clicked.connect(self._read)
         self.all_read_btn.clicked.connect(lambda: (self.center.mark_all_read(), self.refresh()))
-        self.tree.itemDoubleClicked.connect(lambda _it, _c: self._open())
+        self._once = OpenOnce()                                              # o 2º toque do duplo clique não reabre
         self.tree.itemClicked.connect(self._clicked)                         # F3: um clique num PR já abre o PR
+        self.tree.itemDoubleClicked.connect(self._double_clicked)           # o resto abre no duplo clique
         self.tree.currentItemChanged.connect(lambda _c, _p: self._update_actions())
         self.allow_btn.clicked.connect(lambda: self._answer("allow_once"))
         self.deny_btn.clicked.connect(lambda: self._answer("deny"))
@@ -203,13 +237,23 @@ class NotificationsTab(QWidget):
             self.center.mark_read(nid)
             self.refresh()
 
-    def _clicked(self, item, _col) -> None:
-        """Um clique ABRE só quando a origem é um PR (URL do GitHub). Permissão e o resto: um clique só seleciona
-        (Permitir/Negar continuam ali); o duplo clique e "Abrir origem" seguem valendo para tudo."""
+    def _is_url(self, item) -> bool:
         nid = item.data(0, Qt.ItemDataRole.UserRole) if item is not None else None
         n = self.center.get(nid) if nid else None
-        if n is not None and str(n.link or "").startswith(("http://", "https://")):
+        return n is not None and str(n.link or "").startswith(("http://", "https://"))
+
+    def _clicked(self, item, _col) -> None:
+        """Um clique ABRE só quando a origem é um PR (URL do GitHub). Permissão e o resto: um clique só seleciona
+        (Permitir/Negar continuam ali); o duplo clique e "Abrir origem" seguem valendo para eles."""
+        nid = item.data(0, Qt.ItemDataRole.UserRole) if item is not None else None
+        if self._is_url(item) and self._once.allow(str(nid)):
             self.tree.setCurrentItem(item)
+            self._open()
+
+    def _double_clicked(self, _item, _col) -> None:
+        """O 1º toque do duplo clique já abriu o PR (`_clicked`): abrir de novo seria a 2ª aba (revisão do #230). Vale a
+        notificação ATUAL (o clique recria as linhas no refresh; a atual é mantida pelo id)."""
+        if not self._is_url(self.tree.currentItem()):
             self._open()
 
     def _open(self) -> None:
