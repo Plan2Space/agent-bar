@@ -75,7 +75,7 @@ def pump(n=5):
 def test_the_window_opens_with_three_areas_chat_design_notifications(win):
     w, _ = win
     assert [w.tabs.tabText(i) for i in range(w.tabs.count())] == ["Chat", "Design", "Notificações"]
-    assert [w.tabs.widget(i) for i in range(w.tabs.count())] == [w.sessions, w.review, w.notifications_area]
+    assert [w.tabs.widget(i) for i in range(w.tabs.count())] == [w.sessions, w.latest, w.notifications_area]
 
 
 def test_everything_else_is_one_click_away_in_the_advanced_menu(win):
@@ -83,7 +83,7 @@ def test_everything_else_is_one_click_away_in_the_advanced_menu(win):
     menu = w.advanced_btn.menu()
     assert w.advanced_btn.text() == "Avançado" and menu is not None
     assert [a.text() for a in menu.actions() if not a.isSeparator()] == [
-        "PRs", "Fluxos", "Dev", "Biblioteca", "Actions", "Configurações"]
+        "Revisão visual", "PRs", "Fluxos", "Dev", "Biblioteca", "Actions", "Configurações"]
     for action in menu.actions():
         if action.isSeparator():
             continue
