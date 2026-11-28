@@ -13,7 +13,6 @@ Conta como merge:
 """
 from __future__ import annotations
 
-import json
 import re
 import shlex
 from collections.abc import Iterable
@@ -30,15 +29,25 @@ GH_KNOWN = frozenset({"pr", "issue", "repo", "api", "run", "workflow", "auth", "
 MAX_DEPTH = 3                                                                  # sh -c "powershell -Command '…'" etc.
 
 
+def _strings(value, depth: int = 0) -> Iterable[str]:
+    if isinstance(value, str):
+        yield value
+    elif depth < 6 and isinstance(value, dict):
+        for v in value.values():
+            yield from _strings(v, depth + 1)
+    elif depth < 6 and isinstance(value, list):
+        for v in value:
+            yield from _strings(v, depth + 1)
+
+
 def _texts(tool_call: dict) -> list[str]:
     """Tudo o que descreve o comando: título, cada string do rawInput e o texto do conteúdo (sem o escape do JSON)."""
     out = [str(tool_call.get("title", ""))]
     raw = tool_call.get("rawInput")
     if isinstance(raw, str):
         out.append(raw)
-    elif isinstance(raw, dict):
-        out += [v for v in raw.values() if isinstance(v, str)]
-        out.append(json.dumps(raw, ensure_ascii=False))
+    elif isinstance(raw, (dict, list)):
+        out += list(_strings(raw))                                            # as strings, não o JSON (que poria aspas)
     for block in tool_call.get("content") or []:
         if isinstance(block, dict):
             inner = block.get("content") if block.get("type") == "content" else block
@@ -113,12 +122,13 @@ def _scan(text: str, depth: int = 0) -> str | None:
         hit = _segment(toks)
         if hit:
             return hit
-        if depth < MAX_DEPTH:
-            for t in toks:
-                if " " in t:
-                    hit = _scan(t, depth + 1)
-                    if hit:
-                        return hit
+        for t in toks:
+            if " " in t:
+                if depth >= MAX_DEPTH:                                         # fail-CLOSED: não deu para olhar dentro
+                    return "aninhamento além do limite (comando dentro de comando): conferir à mão"
+                hit = _scan(t, depth + 1)
+                if hit:
+                    return hit
     return None
 
 

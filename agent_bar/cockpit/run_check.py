@@ -98,9 +98,15 @@ def _origins(dirs: list[Path]) -> dict[str, str]:
     - /rooms/0/origin -> a área do piso."""
     registry = _first(dirs, "decision_registry.json")
     out: dict[str, str] = {}
-    for e in (_read(registry) or {}).get("entries") or [] if registry is not None else []:
-        if not isinstance(e, dict) or "/plans/" not in "/" + str(e.get("file", "")):
-            continue
+    entries = [e for e in ((_read(registry) or {}).get("entries") or [] if registry is not None else [])
+               if isinstance(e, dict) and "/plans/" in "/" + str(e.get("file", ""))]
+    index_to_oid: dict[str, str] = {}                                        # /openings/k -> oNNN (da origem dela)
+    for e in entries:
+        m = re.fullmatch(r"/openings/(\d+)/origin", str(e.get("pointer", "")))
+        oid = re.search(r"opening (o\d+)\b", str(e.get("origin", "")))
+        if m and oid:
+            index_to_oid[m.group(1)] = oid.group(1)
+    for e in entries:
         ptr, state, origin = str(e.get("pointer", "")), str(e.get("state", "")), str(e.get("origin", ""))
         m = re.fullmatch(r"/walls/(\d+)/origin", ptr)
         if m:
@@ -108,6 +114,9 @@ def _origins(dirs: list[Path]) -> dict[str, str]:
         m = re.fullmatch(r"/openings/\d+/origin", ptr) and re.search(r"opening (o\d+)\b.*width", origin)
         if m:
             out[f"opening:{m.group(1)}.width"] = state
+        m = re.fullmatch(r"/openings/(\d+)/(height|sill)/origin", ptr)    # revisão do #240: só com ponteiro próprio
+        if m and m.group(1) in index_to_oid:
+            out[f"opening:{index_to_oid[m.group(1)]}.{'top' if m.group(2) == 'height' else 'sill'}"] = state
         if ptr == "/rooms/0/origin":
             out["floor.area"] = state
     return out
@@ -118,8 +127,8 @@ def _origin_of(cid: str, origins: dict[str, str]) -> str:
     if m:
         return ORIGIN_WORD.get(origins.get(f"wall.{m.group(1)}", ""), "")
     m = _OPENING_ID.match(cid)
-    if m and m.group(3) == "width":
-        return ORIGIN_WORD.get(origins.get(f"opening:{m.group(2)}.width", ""), "")
+    if m and m.group(3) in ("width", "top", "sill"):
+        return ORIGIN_WORD.get(origins.get(f"opening:{m.group(2)}.{m.group(3)}", ""), "")
     if cid.startswith("floor.") and cid.endswith(".area"):
         return ORIGIN_WORD.get(origins.get("floor.area", ""), "")
     return ""

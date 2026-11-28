@@ -184,3 +184,25 @@ def test_a_skipped_pdf_sheet_says_the_engines_reason(tmp_path):
     _w(run / "run_manifest.json", {"views": {"top": "top.png", "pdf_x_skp_skipped": "plano sem PDF de origem"}})
     c = RC.load(run / "planta_74_suite_01.skp", [tmp_path])
     assert c.views["pdf"].path is None and "plano sem PDF de origem" in c.views["pdf"].why
+
+
+def test_height_and_sill_get_their_origin_when_the_registry_points_to_them(tmp_path):
+    """SHOULD do revisor no #240: altura e peitoril também mostram a origem, quando o decision_registry tem ponteiro
+    para eles (/openings/k/height|sill/origin). Sem ponteiro, "—" (não se supõe que vieram do PDF)."""
+    engine = _engine_run(tmp_path)
+    v = json.loads((engine / "validation_report.json").read_text(encoding="utf-8"))
+    v["checks"] += [{"id": "opening.door_o002.top", "expected": 2.1, "measured": 2.1, "tolerance": 0.001, "pass": True},
+                    {"id": "opening.door_o002.sill", "expected": 0.0, "measured": 0.0, "tolerance": 0.001,
+                     "pass": True}]
+    (engine / "validation_report.json").write_text(json.dumps(v), encoding="utf-8")
+    reg = json.loads((engine / "decision_registry.json").read_text(encoding="utf-8"))
+    plan = "tests/fixtures/plans/x.json"
+    reg["entries"] = [{"file": plan, "pointer": "/openings/0/origin", "state": "PDF_MEASURED",
+                       "origin": "pdf:planta_74.pdf opening o002 (door_arc); width wall to wall; height/sill human"},
+                      {"file": plan, "pointer": "/openings/0/height/origin", "state": "HUMAN_APPROVED",
+                       "origin": "human:Felipe/2026-11-22"}]
+    (engine / "decision_registry.json").write_text(json.dumps(reg), encoding="utf-8")
+    rows = {r.id: r for r in RC.load(engine / "planta_74_suite_01.skp", [tmp_path]).measured}
+    assert rows["opening.door_o002.width"].origin == "do PDF"
+    assert rows["opening.door_o002.top"].origin == "aprovado pelo Felipe"           # tem ponteiro próprio
+    assert rows["opening.door_o002.sill"].origin == ""                              # sem ponteiro: não se supõe

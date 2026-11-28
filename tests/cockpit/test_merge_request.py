@@ -80,3 +80,12 @@ def test_the_merge_can_come_in_the_title_or_the_content_too():
     assert D.merge_request({"title": "gh pr merge 7", "rawInput": {}})
     assert D.merge_request({"title": "Run", "content": [{"type": "content",
                                                           "content": {"text": "git push origin HEAD:main"}}]})
+
+
+def test_nesting_beyond_the_limit_fails_closed(monkeypatch):
+    """SHOULD do revisor no #241: além do MAX_DEPTH o _scan devolvia None (fail-OPEN). Agora vai para o cartão."""
+    from agent_bar.cockpit import merge_guard as G
+    monkeypatch.setattr(G, "MAX_DEPTH", 0)
+    hit = D.merge_request(req("sh -c 'gh pr merge 1'"))
+    assert hit and "aninhamento além do limite" in hit
+    assert D.merge_request(req("git status")) is None                        # sem token com espaço: nada muda

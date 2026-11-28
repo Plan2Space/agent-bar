@@ -24,8 +24,13 @@ FURNITURE = {"bed": "Cama", "wardrobe": "Guarda-roupa", "nightstand": "Criado-mu
 OPENING = {"door": "Porta", "window": "Janela"}
 
 
+def br(v: float, digits: int = 2) -> str:
+    """Número com vírgula decimal (pt-BR): 2.45 -> "2,45"."""
+    return f"{v:.{digits}f}".replace(".", ",")
+
+
 def label(meters: float) -> str:
-    return f"{meters:.2f} m ({meters * 100:.0f} cm)"
+    return f"{br(meters)} m ({meters * 100:.0f} cm)"
 
 
 @dataclass(frozen=True)
@@ -61,7 +66,7 @@ class Furniture:
 
     @property
     def text(self) -> str:
-        return f"{self.name} {self.w:.2f} × {self.h:.2f} m · {self.w * self.h:.2f} m²"
+        return f"{self.name} {br(self.w)} × {br(self.h)} m · {br(self.w * self.h)} m²"
 
 
 @dataclass

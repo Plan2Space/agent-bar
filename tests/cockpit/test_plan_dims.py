@@ -13,7 +13,7 @@ L_SHAPE = [(0.0, 0.0), (4.0, 0.0), (4.0, 1.0), (1.2, 1.0), (1.2, 1.2), (1.0, 1.2
 
 
 def test_the_label_says_meters_and_centimeters():
-    assert D.label(2.45) == "2.45 m (245 cm)" and D.label(0.709) == "0.71 m (71 cm)"
+    assert D.label(2.45) == "2,45 m (245 cm)" and D.label(0.709) == "0,71 m (71 cm)"     # vírgula (pt-BR)
 
 
 def test_every_edge_of_at_least_25_cm_gets_a_dimension_and_short_ones_do_not():
@@ -32,7 +32,7 @@ def test_dimension_lines_sit_inside_the_room():
 def test_overall_width_and_depth():
     w, h = D.overall(L_SHAPE)
     assert (round(w.length, 2), round(h.length, 2)) == (4.0, 3.0)
-    assert w.text.startswith("Largura total interna 4.00 m (400 cm)") and "Profundidade" in h.text
+    assert w.text.startswith("Largura total interna 4,00 m (400 cm)") and "Profundidade" in h.text
 
 
 def test_labels_are_spread_until_none_overlaps():
@@ -61,9 +61,9 @@ def test_the_plan_is_read_from_the_runs_own_reports_and_says_why_when_missing(tm
     plan, why = D.load_plan([run])
     assert why == "" and plan.area == pytest.approx(6.92) and len(plan.openings) == 2
     assert [(f.name, round(f.w, 2), round(f.h, 2)) for f in plan.furniture] == [("Cama", 1.4, 1.6)]
-    assert plan.openings[0].text == "Porta · 0.80 m (80 cm)" and plan.openings[1].text == "Janela · 1.60 m (160 cm)"
+    assert plan.openings[0].text == "Porta · 0,80 m (80 cm)" and plan.openings[1].text == "Janela · 1,60 m (160 cm)"
     assert all("o0" not in o.text for o in plan.openings)                     # o id cru nunca aparece
-    assert plan.furniture[0].text == "Cama 1.40 × 1.60 m · 2.24 m²"
+    assert plan.furniture[0].text == "Cama 1,40 × 1,60 m · 2,24 m²"
     assert plan.source == run / "geometry_report.json"
 
 
