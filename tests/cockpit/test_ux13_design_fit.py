@@ -110,7 +110,7 @@ def in_window(w, widget) -> QRect:
 @pytest.mark.parametrize("width", [WS.MIN_W, 1100])
 def test_the_design_page_fits_and_the_attach_control_clears_the_sources_footer(win, width):
     win.resize(width, 640)
-    win.tabs.setCurrentWidget(win.review)
+    win.show_page(win.review)                                                      # F2: a Revisão visual mora no Avançado
     d = win.review.design
     d.attach_box.setChecked(True)                                                  # com o preview aberto
     pump(1.0)
