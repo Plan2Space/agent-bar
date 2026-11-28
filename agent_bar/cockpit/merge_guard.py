@@ -23,6 +23,11 @@ REST_MERGE = re.compile(r"/pulls/\d+/merge(?![A-Za-z0-9_])")
 GRAPHQL_MERGE = re.compile(r"(?<![A-Za-z0-9_])(mergePullRequest|enablePullRequestAutoMerge|mergeBranch)(?![A-Za-z0-9_])")
 SEPARATORS = re.compile(r"\r?\n|;|&&|\|\||\|")
 GH_VALUE_FLAGS = frozenset({"-R", "--repo", "--hostname"})
+# subcomandos do gh que o guard conhece; qualquer outro pode ser um ALIAS do usuário (que o guard não enxerga): cartão
+GH_KNOWN = frozenset({"pr", "issue", "repo", "api", "run", "workflow", "auth", "release", "gist", "search", "browse",
+                      "project", "label", "secret", "variable", "cache", "codespace", "extension", "config", "ssh-key",
+                      "gpg-key", "ruleset", "attestation", "org", "status", "completion", "help", "version", "alias"})
+MAX_DEPTH = 3                                                                  # sh -c "powershell -Command '…'" etc.
 
 
 def _texts(tool_call: dict) -> list[str]:
@@ -82,6 +87,10 @@ def _segment(tokens: list[str]) -> str | None:
             pos = _positional(rest, GH_VALUE_FLAGS)
             if pos[:1] == ["pr"] and "merge" in pos[1:2]:
                 return "gh pr merge"
+            if pos[:1] == ["alias"] and pos[1:2] in (["set"], ["import"]):
+                return "gh alias (pode virar um atalho de merge)"
+            if pos and pos[0] not in GH_KNOWN:
+                return f"gh {pos[0]} (comando ou alias desconhecido)"
             return None
         if name in ("git", "git.exe"):
             pos = _positional(rest, {"-C", "-c"})
@@ -90,7 +99,26 @@ def _segment(tokens: list[str]) -> str | None:
                 hit = next((r for r in refspecs if _dest(r) in PROTECTED), None)
                 if hit:
                     return f"git push para {_dest(hit)}"
+                if not refspecs or all(r in ("HEAD", "@") for r in refspecs):     # o guard não sabe a branch atual
+                    return "git push sem destino explícito (a branch atual pode ser main/master/develop)"
             return None
+    return None
+
+
+def _scan(text: str, depth: int = 0) -> str | None:
+    """Cada comando da linha; e, recursivamente, todo token com espaço (o argumento de `sh -c '…'`,
+    `powershell -Command "…"`, `bash -lc`, `cmd /c "…"`), já sem as aspas, até MAX_DEPTH níveis."""
+    for seg in SEPARATORS.split(text):
+        toks = _tokens(seg)
+        hit = _segment(toks)
+        if hit:
+            return hit
+        if depth < MAX_DEPTH:
+            for t in toks:
+                if " " in t:
+                    hit = _scan(t, depth + 1)
+                    if hit:
+                        return hit
     return None
 
 
@@ -103,10 +131,9 @@ def merge_request(tool_call: dict) -> str | None:
         m = GRAPHQL_MERGE.search(text)
         if m:
             return f"mutation GraphQL {m.group(1)}"
-        for seg in SEPARATORS.split(text):
-            hit = _segment(_tokens(seg))
-            if hit:
-                return hit
+        hit = _scan(text)
+        if hit:
+            return hit
     return None
 
 

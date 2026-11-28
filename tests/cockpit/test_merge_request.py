@@ -36,6 +36,19 @@ MERGES = [
     "git push -f origin develop",
     "git push origin +HEAD:refs/heads/main",
     r'"C:\Program Files\Git\cmd\git.exe" push origin HEAD:main',
+    # revisão @ ef9739b: shells aninhados, aliases e push sem refspec
+    "powershell -Command 'gh pr merge 1'",
+    'powershell.exe -NoProfile -Command "gh pr merge 1 --repo o/r"',
+    "sh -c 'gh pr merge 1'",
+    "bash -lc \"cd x && gh pr merge 1\"",
+    "cmd /c gh pr merge 1",
+    "sh -c \"powershell -Command 'gh pr merge 1'\"",
+    "gh alias set mm 'pr merge'",
+    "gh alias import aliases.yml",
+    "gh mm 1",
+    "git push",
+    "git push origin HEAD",
+    "git push origin",
 ]
 
 NOT_MERGES = [
@@ -44,9 +57,12 @@ NOT_MERGES = [
     "git merge origin/main",                     # merge LOCAL de branch, não de PR
     "git push origin feat/x",                    # branch de feature segue no bypass
     "git push -u origin HEAD:feat/x",
-    "git push",                                  # sem refspec: empurra a branch atual (feature)
     "gh api repos/o/r/pulls/7/files",
     "echo mergePullRequestStats",                # palavra parecida, não a mutation
+    "gh auth status",
+    "gh run list --repo o/r",
+    "sh -c 'gh pr view 1'",
+    "git push origin HEAD:feat/x",
 ]
 
 
