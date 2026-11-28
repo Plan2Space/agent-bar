@@ -129,8 +129,8 @@ class NotificationsTab(QWidget):
         self.open_btn.clicked.connect(self._open)
         self.read_btn.clicked.connect(self._read)
         self.all_read_btn.clicked.connect(lambda: (self.center.mark_all_read(), self.refresh()))
-        self.tree.itemDoubleClicked.connect(lambda _it, _c: self._open())
         self.tree.itemClicked.connect(self._clicked)                         # F3: um clique num PR já abre o PR
+        self.tree.itemDoubleClicked.connect(self._double_clicked)           # o resto abre no duplo clique
         self.tree.currentItemChanged.connect(lambda _c, _p: self._update_actions())
         self.allow_btn.clicked.connect(lambda: self._answer("allow_once"))
         self.deny_btn.clicked.connect(lambda: self._answer("deny"))
@@ -217,13 +217,22 @@ class NotificationsTab(QWidget):
             self.center.mark_read(nid)
             self.refresh()
 
-    def _clicked(self, item, _col) -> None:
-        """Um clique ABRE só quando a origem é um PR (URL do GitHub). Permissão e o resto: um clique só seleciona
-        (Permitir/Negar continuam ali); o duplo clique e "Abrir origem" seguem valendo para tudo."""
+    def _is_url(self, item) -> bool:
         nid = item.data(0, Qt.ItemDataRole.UserRole) if item is not None else None
         n = self.center.get(nid) if nid else None
-        if n is not None and str(n.link or "").startswith(("http://", "https://")):
+        return n is not None and str(n.link or "").startswith(("http://", "https://"))
+
+    def _clicked(self, item, _col) -> None:
+        """Um clique ABRE só quando a origem é um PR (URL do GitHub). Permissão e o resto: um clique só seleciona
+        (Permitir/Negar continuam ali); o duplo clique e "Abrir origem" seguem valendo para eles."""
+        if self._is_url(item):
             self.tree.setCurrentItem(item)
+            self._open()
+
+    def _double_clicked(self, _item, _col) -> None:
+        """O 1º toque do duplo clique já abriu o PR (`_clicked`): abrir de novo seria a 2ª aba (revisão do #230). Vale a
+        notificação ATUAL (o clique recria as linhas no refresh; a atual é mantida pelo id)."""
+        if not self._is_url(self.tree.currentItem()):
             self._open()
 
     def _open(self) -> None:

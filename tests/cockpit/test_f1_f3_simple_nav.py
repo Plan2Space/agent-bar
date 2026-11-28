@@ -154,3 +154,41 @@ def test_one_click_on_a_permission_only_selects_it(win):
     w.notifications.tree.itemClicked.emit(item, 3)
     pump()
     assert opened == [] and w.current_page() is w.notifications
+
+
+def _double_click(tree, item, col):
+    """O que o Qt faz num duplo clique de verdade: o 1º toque torna a linha atual e emite o clique; depois vem o
+    duplo clique."""
+    tree.setCurrentItem(item)
+    tree.itemClicked.emit(item, col)
+    tree.itemDoubleClicked.emit(item, col)
+
+
+def test_a_double_click_on_a_pr_opens_it_once_in_both_lists(win):
+    """SHOULD do revisor no #230: o duplo clique abria o PR 2 vezes (itemClicked + itemDoubleClicked)."""
+    w, opened = win
+    w.center.publish("HUMAN_APPROVAL", "PR precisa de você: o/r#7", body="HIGH", state="ACTION_REQUIRED",
+                     source="human", link=PR_URL, dedupe_key="human:o/r#7@abc")
+    w.show_page(w.needs)
+    w.needs.refresh()
+    _double_click(w.needs.tree, w.needs.tree.topLevelItem(0), 1)
+    pump()
+    assert opened == [PR_URL]
+    w.show_page(w.notifications)
+    w.notifications.refresh()
+    item = next(w.notifications.tree.topLevelItem(i) for i in range(w.notifications.tree.topLevelItemCount())
+                if "o/r#7" in w.notifications.tree.topLevelItem(i).text(3))
+    _double_click(w.notifications.tree, item, 3)
+    pump()
+    assert opened == [PR_URL, PR_URL]                                            # uma vez por lista, não duas
+
+
+def test_a_double_click_still_opens_a_notification_without_url(win):
+    """Notificação sem URL (ex.: turno terminado → Chat) não abre no clique; o duplo clique segue abrindo."""
+    w, opened = win
+    w.center.publish("AGENT", "turno terminou", state="NEW", link="chat")
+    w.show_page(w.notifications)
+    w.notifications.refresh()
+    _double_click(w.notifications.tree, w.notifications.tree.topLevelItem(0), 3)
+    pump()
+    assert opened == [] and w.current_page() is w.sessions

@@ -76,8 +76,8 @@ class NeedsYouPanel(QWidget):
         lay.addLayout(row)
         self.open_btn.clicked.connect(self._open)
         self.tree.currentItemChanged.connect(lambda cur, _p: self.open_btn.setEnabled(bool(self._url(cur))))
-        self.tree.itemDoubleClicked.connect(lambda _it, _c: self._open())
-        # F3 (Felipe: "quando eu clico não me leva pro PR"): um clique numa linha já abre o PR dela no navegador
+        # F3 (Felipe: "quando eu clico não me leva pro PR"): um clique numa linha já abre o PR dela no navegador. Só
+        # esse sinal: com o duplo clique ligado também, o PR abria duas vezes (revisão do #230)
         self.tree.itemClicked.connect(lambda it, _c: (self.tree.setCurrentItem(it), self._open()))
 
     def items(self) -> list:
