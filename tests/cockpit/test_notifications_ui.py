@@ -45,7 +45,7 @@ def test_the_bell_counts_pending_actions_and_new_items(env):
     inbox.record(tc(), provider="claude-acp", session_id="s1")
     nc.publish("AGENT", "Claude terminou (end_turn)")
     tab.refresh()
-    assert tab.bell.text() == "🔔 2" and "1 pedem ação" in tab.bell.toolTip()
+    assert tab.bell.text() == "2" and "1 pedem ação" in tab.bell.toolTip()
     assert titles(tab)[0].startswith("Permissão pedida")                    # acao pendente primeiro
     assert native == ["Permissão pedida: Write a.py"]                       # nativo DEPOIS da linha existir, uma vez
     tab.refresh()
@@ -58,7 +58,7 @@ def test_marking_read_never_hides_a_pending_action(env):
     nc.publish("AGENT", "terminou")
     tab.refresh()
     tab.all_read_btn.click()
-    assert tab.bell.text() == "🔔 1" and titles(tab) == ["Permissão pedida: Write a.py"]
+    assert tab.bell.text() == "1" and titles(tab) == ["Permissão pedida: Write a.py"]
 
 
 def test_the_decision_resolves_the_notification(env):
@@ -67,7 +67,7 @@ def test_the_decision_resolves_the_notification(env):
     tab.refresh()
     inbox.decide(e.id, "allow_once")
     tab.refresh()
-    assert tab.bell.text() == "🔔" and titles(tab) == []                    # filtro "Abertas"
+    assert tab.bell.text() == "" and titles(tab) == []                    # filtro "Abertas"
     tab.state_box.setCurrentIndex(tab.state_box.findData("RESOLVED"))
     assert titles(tab) == ["Permissão decidida: Write a.py"]
 
@@ -150,7 +150,7 @@ def test_a_pending_permission_is_answered_from_the_notifications_panel(tmp_path)
             time.sleep(0.01)
         assert not win.chat.busy
         assert any(m["text"] == "outcome=selected:allow" for m in win.chat.chat.messages)
-        assert nt.bell.text() in ("🔔", "🔔 1")                               # a acao pendente sumiu do contador
+        assert nt.bell.text() in ("", "1")                               # a acao pendente sumiu do contador
         card = next(iter(win.chat._perm_cards.values()))
         assert "permitido" in card.result.text()
     finally:
