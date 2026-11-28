@@ -67,6 +67,9 @@ def irreversible_request(tool_call: dict) -> str | None:
     return irreversible(permission_text(tool_call or {}))
 
 
+from agent_bar.cockpit.merge_guard import merge_request  # noqa: E402,F401 - R-24: o detector tokenizado
+
+
 def check_path(rel: str, allowed: Sequence[str] = ALLOWED) -> str | None:
     """Motivo da recusa de um caminho relativo da proposta, ou None se ele pode entrar."""
     if not rel or "\0" in rel:
