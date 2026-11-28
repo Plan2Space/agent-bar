@@ -1043,8 +1043,9 @@ class ChatView(QWidget):
         from agent_bar.cockpit.devmode import merge_request
         merge = merge_request(req.tool_call or {})
         if mode == PM.BYPASS and merge:                                     # R-24: merge de PR nunca passa sozinho
+            from agent_bar.cockpit.ui.theme import qt as _theme
             self._add(Notice(f"merge de PR pedido pelo agente ({merge}): precisa do seu clique, mesmo em bypass",
-                             "#ffb347"))
+                             _theme.manager().current.warning))
         if mode == PM.BYPASS and not merge:                                 # Felipe: bypass sempre, com registro
             choice = req.strongest_once() or next((str(o["optionId"]) for o in req.options
                                                    if str(o.get("kind", "")).startswith("allow")), None)
