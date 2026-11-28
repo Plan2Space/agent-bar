@@ -140,15 +140,18 @@ def _unique(items: list[DesignFile]) -> list[DesignFile]:
 
 def working_copy(path: Path, base: Path | None = None) -> Path:
     """Cópia para abrir no SketchUp (revisão do #231: o original, inclusive o da evidência, é imutável). Fica na pasta
-    de dados do Cockpit; o original não é tocado."""
+    de dados do Cockpit; o original não é tocado. O nome leva o sha256 do original: o mesmo arquivo reabre a MESMA cópia
+    (não se acumulam). Nada é apagado: a cópia pode ter alterações que o Felipe salvou nela."""
     import shutil
-    import time
 
+    from agent_bar.cockpit.gallery import file_sha256
     from agent_bar.cockpit.store import data_dir
     folder = base or (data_dir() / "abertos-no-sketchup")
     folder.mkdir(parents=True, exist_ok=True)
-    dest = folder / f"{time.strftime('%Y%m%d-%H%M%S')}-{path.parent.name}-{path.name}"
-    shutil.copy2(path, dest)
+    digest = (file_sha256(path) or "sem-hash")[:12]
+    dest = folder / f"{path.parent.name}-{digest}-{path.name}"
+    if not dest.exists():
+        shutil.copy2(path, dest)
     return dest
 
 

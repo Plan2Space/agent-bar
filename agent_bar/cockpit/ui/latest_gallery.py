@@ -80,6 +80,25 @@ def load_thumb(kind: str, path: Path) -> QImage:
 class _Results(QObject):
     ready = Signal(int, str, QImage)                                         # geração, caminho, miniatura
     scanned = Signal(int, object)                                            # geração, LatestDesigns
+    copied = Signal(object)                                                  # cópia pronta (Path) ou erro (Exception)
+
+
+class _CopyJob(QRunnable):
+    """A cópia do .skp (MBs) para abrir no SketchUp roda no pool, não no thread da GUI (revisão do #231)."""
+
+    def __init__(self, results: _Results, path: Path, base: Path | None) -> None:
+        super().__init__()
+        self.results, self.path, self.base = results, path, base
+
+    def run(self) -> None:
+        try:
+            out: object = L.working_copy(self.path, self.base)
+        except OSError as exc:
+            out = exc
+        try:
+            self.results.copied.emit(out)
+        except RuntimeError:                                                 # a galeria já foi fechada
+            pass
 
 
 class _ScanJob(QRunnable):
@@ -135,6 +154,7 @@ class LatestGallery(QWidget):
         self._results = _Results(self)
         self._results.ready.connect(self._thumb_ready, Qt.ConnectionType.QueuedConnection)
         self._results.scanned.connect(self._scanned, Qt.ConnectionType.QueuedConnection)
+        self._results.copied.connect(self._copied, Qt.ConnectionType.QueuedConnection)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(10, 8, 10, 8)
         head = QHBoxLayout()
@@ -198,7 +218,17 @@ class LatestGallery(QWidget):
         open_plant_check(path, self.window())
 
     def _open_plant_copy(self, path: Path) -> None:
-        self.open_file(L.working_copy(path, self.copies_dir))
+        self.pending += 1
+        self.summary.setText(f"Preparando uma cópia de {path.name} para abrir no SketchUp…")
+        self.pool.start(_CopyJob(self._results, path, self.copies_dir))
+
+    def _copied(self, result) -> None:
+        self.pending = max(0, self.pending - 1)
+        if isinstance(result, Exception):
+            self.summary.setText(f"Não foi possível copiar o arquivo para abrir: {result}")
+            return
+        self.summary.setText(f"Aberto no SketchUp: uma cópia em {result.parent} (o original não muda).")
+        self.open_file(result)
 
     def showEvent(self, event) -> None:                                      # noqa: N802 - API do Qt
         super().showEvent(event)
