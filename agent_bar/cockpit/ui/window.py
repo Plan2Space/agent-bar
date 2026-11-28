@@ -108,7 +108,7 @@ def _merge_assess(core):
 def _merge_execute(confirmed):
     from agent_bar import merge_ready as MR
     from agent_bar.collectors import run_gh
-    return MR.execute(run_gh, confirmed, MR.runtime_gate)
+    return MR.execute(run_gh, confirmed, MR.runtime_gate, gate_ready=MR.runtime_gate_ready)
 
 
 def _confirm_merge(text: str, parent) -> bool:
