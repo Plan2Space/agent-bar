@@ -80,10 +80,16 @@ def test_thousand_chunks_are_coalesced_and_handler_is_fast(app, tmp_path):
         view.gen = 7
         # "rápido" medido pelo que o handler FAZ, não pelo relógio (o `worst < 0.010` de tempo de parede quebrava com a
         # máquina carregada: 0.012 s). O handler só acumula e arma o timer: nenhuma renderização nas 1000 chamadas.
+        # e o handler não pode ser LENTO (revisão do #233: um join O(n) a 5 ms por chunk passava): CPU gasto pelo
+        # thread da GUI nas 1000 chamadas, não relógio de parede. Outro processo carregando a máquina não conta aqui.
+        cpu = 0.0
         for i in range(1000):
             u = Update("agent_message_chunk", "s", {"content": {"type": "text", "text": f"{i},"}})
+            t0 = time.thread_time()
             view._on_update(7, u)
+            cpu += time.thread_time() - t0
             assert view.flush_count == 0 and view.text_block is None, f"o handler renderizou na chamada {i}"
+        assert cpu < 0.5, f"o handler gastou {cpu:.3f} s de CPU em 1000 chunks (limite folgado: 0,5 s)"
         assert view.flush_timer.isActive()                                     # a renderização fica para o timer
         assert wait(app, lambda: view.text_block is not None, 2)
         assert view.flush_count <= 25
