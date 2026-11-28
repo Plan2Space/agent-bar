@@ -78,16 +78,16 @@ def test_thousand_chunks_are_coalesced_and_handler_is_fast(app, tmp_path):
     view, _ = make_view(app, tmp_path)
     try:
         view.gen = 7
-        worst = 0.0
+        # "rápido" medido pelo que o handler FAZ, não pelo relógio (o `worst < 0.010` de tempo de parede quebrava com a
+        # máquina carregada: 0.012 s). O handler só acumula e arma o timer: nenhuma renderização nas 1000 chamadas.
         for i in range(1000):
             u = Update("agent_message_chunk", "s", {"content": {"type": "text", "text": f"{i},"}})
-            t0 = time.perf_counter()
             view._on_update(7, u)
-            worst = max(worst, time.perf_counter() - t0)
+            assert view.flush_count == 0 and view.text_block is None, f"o handler renderizou na chamada {i}"
+        assert view.flush_timer.isActive()                                     # a renderização fica para o timer
         assert wait(app, lambda: view.text_block is not None, 2)
         assert view.flush_count <= 25
         assert view.text_block.full_text() == "".join(f"{i}," for i in range(1000))
-        assert worst < 0.010
     finally:
         dispose(view)
 
