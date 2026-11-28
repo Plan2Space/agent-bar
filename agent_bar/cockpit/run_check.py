@@ -175,14 +175,48 @@ def _first(dirs: list[Path], rel: str) -> Path | None:
     return next((d / rel for d in dirs if (d / rel).is_file()), None)
 
 
+def _manifest_path(entry) -> str:
+    if isinstance(entry, str):
+        return entry
+    return str(entry.get("path", "")) if isinstance(entry, dict) else ""
+
+
+def _find_view(dirs: list[Path], key: str) -> tuple[Path | None, str]:
+    """Onde está a vista `key` ("top" / "pdf_x_skp") do run, na ordem do motor (sketchup-mcp-next#83):
+    1. `run_manifest.json` → `views[key]` (o build novo grava na raiz do run; sem PDF, o motivo em `<key>_skipped`);
+    2. `views_manifest.json` (vistas acrescentadas depois a um run antigo e imutável) → `views[].path`;
+    3. `views/<key>.png` (o formato antigo da evidência). Devolve (caminho, "") ou (None, motivo)."""
+    skipped = ""
+    for d in dirs:
+        views = ((_read(d / "run_manifest.json") or {}).get("views") or {})
+        if isinstance(views, dict):
+            rel = _manifest_path(views.get(key))
+            if rel and (d / rel).is_file():
+                return d / rel, ""
+            skipped = skipped or str(views.get(f"{key}_skipped") or "")
+    for d in dirs:
+        for entry in ((_read(d / "views_manifest.json") or {}).get("views") or []):
+            rel = _manifest_path(entry)
+            if rel and Path(rel).stem == key and (d / rel).is_file():
+                return d / rel, ""
+    old = _first(dirs, f"views/{key}.png")
+    if old is not None:
+        return old, ""
+    if skipped:
+        return None, f"o motor não gerou {key}.png neste run: {skipped}"
+    return None, (f"o run não tem {key}.png (nem no run_manifest.json, nem no views_manifest.json, nem em "
+                  f"views/{key}.png)")
+
+
 def _views(skp: Path, dirs: list[Path]) -> dict[str, View]:
     own = next((p for d in dirs for p in sorted(d.glob("preview*.png")) if p.is_file()), None)
     three_d = own or L.plant_preview(skp)
-    top, pdf = _first(dirs, "views/top.png"), _first(dirs, "views/pdf_x_skp.png")
+    top, top_why = _find_view(dirs, "top")
+    pdf, pdf_why = _find_view(dirs, "pdf_x_skp")
     return {
         "3d": View(three_d, "" if three_d else "o run não tem prévia 3D (preview*.png)"),
-        "top": View(top, "" if top else "o run não tem vista de cima (views/top.png)"),
-        "pdf": View(pdf, "" if pdf else "o run não tem a sobreposição do PDF (views/pdf_x_skp.png)"),
+        "top": View(top, top_why),
+        "pdf": View(pdf, pdf_why),
     }
 
 

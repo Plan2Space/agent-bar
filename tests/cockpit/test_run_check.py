@@ -148,3 +148,39 @@ def test_readable_names_and_where_each_expected_value_came_from(tmp_path):
     assert RC.human_name("opening.door_o010.sill", names) == "Porta 2 · peitoril"
     assert RC.human_name("floor.planta_74_suite_01.area") == "Área do piso"
     assert RC.human_name("opening.door_o002.span0") == "" and RC.human_name("floors.count") == ""
+
+
+def test_views_follow_the_engines_order_run_manifest_then_views_manifest_then_old_folder(tmp_path):
+    """sketchup-mcp-next#83: o build novo grava top.png/pdf_x_skp.png na raiz e lista em run_manifest.views; run antigo
+    imutável ganha views_manifest.json; a evidência antiga tem views/*.png. Busca nessa ordem."""
+    new = tmp_path / "new" / RUN
+    _w(new / "planta_74_suite_01.skp", b"skp")
+    _w(new / "top.png", b"png")
+    _w(new / "pdf_x_skp.png", b"png")
+    _w(new / "views" / "top.png", b"old")                                     # existe, mas o manifest vem primeiro
+    _w(new / "run_manifest.json", {"views": {"top": "top.png", "pdf_x_skp": "pdf_x_skp.png"}})
+    c = RC.load(new / "planta_74_suite_01.skp", [tmp_path / "new"])
+    assert c.views["top"].path == new / "top.png" and c.views["pdf"].path == new / "pdf_x_skp.png"
+
+    old = tmp_path / "old" / RUN
+    _w(old / "planta_74_suite_01.skp", b"skp")
+    _w(old / "run_manifest.json", {"views": None})
+    _w(old / "top.png", b"png")
+    _w(old / "views_manifest.json", {"schema": "p2s.views_manifest.v1",
+                                     "views": [{"path": "top.png", "sha256": "x"}, {"path": "pdf_x_skp.png"}]})
+    c = RC.load(old / "planta_74_suite_01.skp", [tmp_path / "old"])
+    assert c.views["top"].path == old / "top.png"
+    assert c.views["pdf"].path is None and "pdf_x_skp.png" in c.views["pdf"].why     # listado, mas o arquivo não está
+
+    ev = _evidence_run(tmp_path / "ev")
+    c = RC.load(ev / "planta_74_suite_01.skp", [tmp_path / "ev"])
+    assert c.views["top"].path == ev / "views" / "top.png" and c.views["pdf"].path == ev / "views" / "pdf_x_skp.png"
+
+
+def test_a_skipped_pdf_sheet_says_the_engines_reason(tmp_path):
+    run = tmp_path / RUN
+    _w(run / "planta_74_suite_01.skp", b"skp")
+    _w(run / "top.png", b"png")
+    _w(run / "run_manifest.json", {"views": {"top": "top.png", "pdf_x_skp_skipped": "plano sem PDF de origem"}})
+    c = RC.load(run / "planta_74_suite_01.skp", [tmp_path])
+    assert c.views["pdf"].path is None and "plano sem PDF de origem" in c.views["pdf"].why
