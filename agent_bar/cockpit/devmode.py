@@ -67,18 +67,7 @@ def irreversible_request(tool_call: dict) -> str | None:
     return irreversible(permission_text(tool_call or {}))
 
 
-# Merge de PR: sempre do Felipe, mesmo em bypass (incidente R-24, 2026-11-28). `git merge` local não é merge de PR.
-PR_MERGE = [re.compile(p, re.I) for p in (r"\bgh\s+pr\s+merge\b", r"\bgh\s+api\b[^\n]*/pulls/\d+/merge\b")]
-
-
-def merge_request(tool_call: dict) -> str | None:
-    """O trecho que pede merge de PR (gh pr merge / gh api …/pulls/N/merge), ou None."""
-    text = permission_text(tool_call or {})
-    for pat in PR_MERGE:
-        m = pat.search(text)
-        if m:
-            return m.group(0)
-    return None
+from agent_bar.cockpit.merge_guard import merge_request  # noqa: E402,F401 - R-24: o detector tokenizado
 
 
 def check_path(rel: str, allowed: Sequence[str] = ALLOWED) -> str | None:

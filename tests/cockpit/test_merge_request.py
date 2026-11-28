@@ -1,0 +1,66 @@
+"""R-24: o que conta como MERGE (sempre pede o clique do Felipe, mesmo em bypass). Uma linha por variação da lista do
+revisor no #241 @ 3c30140, e as que NÃO devem contar (para o bypass seguir valendo no resto)."""
+from __future__ import annotations
+
+import pytest
+
+from agent_bar.cockpit import devmode as D
+
+
+def req(command: str) -> dict:
+    return {"title": "Run", "kind": "execute", "rawInput": {"command": command}}
+
+
+MERGES = [
+    "gh pr merge 7 --repo o/r --merge",
+    r'"C:\Program Files\GitHub CLI\gh.exe" pr merge 7 --repo Plan2Space/agent-bar --merge',   # o formato das regras
+    r"C:\Tools\gh.exe pr merge 7",
+    "gh.exe pr merge 7 --squash",
+    "gh pr -R o/r merge 7",
+    "gh --repo o/r pr merge 7",
+    "unset GH_TOKEN; gh pr merge 7 --repo o/r",
+    "cd x && gh pr merge 7",
+    "gh api -X PUT repos/o/r/pulls/7/merge",
+    "gh api repos/o/r/pulls/7/merge --method PUT",
+    "curl -X PUT -H 'Authorization: token x' https://api.github.com/repos/o/r/pulls/7/merge",
+    "Invoke-RestMethod -Method Put -Uri https://api.github.com/repos/o/r/pulls/7/merge",
+    "iwr -Method PUT https://api.github.com/repos/o/r/pulls/7/merge",
+    "gh api graphql -f query='mutation { mergePullRequest(input:{pullRequestId:\"x\"}) { clientMutationId } }'",
+    "gh api graphql -f query='mutation { enablePullRequestAutoMerge(input:{pullRequestId:\"x\"}) { clientMutationId } }'",
+    "gh api graphql -f query='mutation { mergeBranch(input:{repositoryId:\"x\", base:\"main\", head:\"f\"}) { clientMutationId } }'",
+    "git push origin HEAD:main",
+    "git push origin :main",
+    "git push origin feat/x:main",
+    "git push origin main",
+    "git push --force origin master",
+    "git push -f origin develop",
+    "git push origin +HEAD:refs/heads/main",
+    r'"C:\Program Files\Git\cmd\git.exe" push origin HEAD:main',
+]
+
+NOT_MERGES = [
+    "gh pr view 7 --repo o/r",
+    "gh pr list --repo o/r --json number",
+    "git merge origin/main",                     # merge LOCAL de branch, não de PR
+    "git push origin feat/x",                    # branch de feature segue no bypass
+    "git push -u origin HEAD:feat/x",
+    "git push",                                  # sem refspec: empurra a branch atual (feature)
+    "gh api repos/o/r/pulls/7/files",
+    "echo mergePullRequestStats",                # palavra parecida, não a mutation
+]
+
+
+@pytest.mark.parametrize("command", MERGES)
+def test_every_merge_variation_is_caught(command):
+    assert D.merge_request(req(command)), command
+
+
+@pytest.mark.parametrize("command", NOT_MERGES)
+def test_reads_local_merges_and_feature_pushes_are_not_merges(command):
+    assert D.merge_request(req(command)) is None, command
+
+
+def test_the_merge_can_come_in_the_title_or_the_content_too():
+    assert D.merge_request({"title": "gh pr merge 7", "rawInput": {}})
+    assert D.merge_request({"title": "Run", "content": [{"type": "content",
+                                                          "content": {"text": "git push origin HEAD:main"}}]})
