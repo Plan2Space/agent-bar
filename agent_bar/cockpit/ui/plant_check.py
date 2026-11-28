@@ -33,7 +33,10 @@ from agent_bar.cockpit.ui.theme import qt as Q
 from agent_bar.cockpit.ui.theme.qt import style as theme_style
 
 VIEWS = (("3d", "3D"), ("top", "De cima"), ("pdf", "PDF"), ("medidas", "Medidas"))
-HEADER = ("Item", "PDF", "SketchUp", "Desvio", "Tolerância", "Resultado")
+HEADER = ("Item", "Esperado", "SketchUp", "Desvio", "Tolerância", "Origem", "Resultado")
+TECH_HEADER = ("Item", "Esperado", "SketchUp", "Desvio", "Tolerância", "Resultado")
+EXPECTED_TIP = ("Valor do plano que o motor seguiu: veio do PDF ou foi assumido. Ver a coluna Origem (decision_registry "
+                "do run); vazia = o registro não diz.")
 PART_WORD = {"wall": "parede", "walls": "paredes", "opening": "abertura", "openings": "aberturas", "floor": "piso",
              "floors": "pisos"}
 
@@ -43,6 +46,28 @@ def item_name(check_id: str) -> str:
     head, *rest = check_id.split(".")
     rest = [r for r in rest if not r.startswith("planta_")]
     return " · ".join([PART_WORD.get(head, head), *rest])
+
+
+def _br(v: float, digits: int = 2) -> str:
+    return f"{v:.{digits}f}".replace(".", ",")
+
+
+def human_values(row: RC.Row) -> tuple[str, str, str, str]:
+    """Esperado, medido, desvio e tolerância para quem lê: metros com vírgula (área em m²), desvio em mm."""
+    unit = "m²" if row.name.startswith("Área") else "m"
+    exp = f"{_br(row.exp_m)} {unit}" if row.exp_m is not None else row.expected
+    meas = f"{_br(row.meas_m)} {unit}" if row.meas_m is not None else row.measured
+    if row.exp_m is None or row.meas_m is None:
+        dev = row.deviation
+    elif unit == "m":
+        dev = f"{_br(abs(row.meas_m - row.exp_m) * 1000, 1)} mm"
+    else:
+        dev = f"{_br(abs(row.meas_m - row.exp_m), 3)} m²"
+    try:
+        tol = f"± {_br(float(row.tolerance) * 1000, 0)} mm" if unit == "m" and row.tolerance else row.tolerance
+    except ValueError:
+        tol = row.tolerance
+    return exp, meas, dev, tol
 
 
 KIND_WORD = {"drywall": "Drywall", "falhou": "Falhou", "aviso": "Aviso", "registro": "Origem dos valores"}
@@ -108,19 +133,17 @@ class PlantCheckDialog(QDialog):
         self.verdict = QLabel("")
         self.verdict.setWordWrap(True)
         sl.addWidget(self.verdict)
-        self.table = QTableWidget(0, len(HEADER))
-        self.table.setHorizontalHeaderLabels(list(HEADER))
-        self.table.verticalHeader().setVisible(False)
-        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        hdr = self.table.horizontalHeader()                                  # números com largura fixa (o valor longo, como
-        for c, width in enumerate((0, 84, 84, 70, 78, 78)):                   # a lista de paredes, é cortado; inteiro na dica)
-            if c:
-                hdr.setSectionResizeMode(c, QHeaderView.ResizeMode.Fixed)
-                self.table.setColumnWidth(c, width)
-        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.table.setAccessibleName("Medido: PDF × SketchUp")
+        self.table = self._make_table(HEADER, (0, 74, 74, 62, 66, 62, 62), "Medido: esperado × SketchUp")
+        self.table.horizontalHeaderItem(1).setToolTip(EXPECTED_TIP)
         sl.addWidget(self.table, 3)
+        self.tech_btn = QPushButton("Detalhes técnicos")                      # o resto, recolhido
+        self.tech_btn.setCheckable(True)
+        self.tech_table = self._make_table(TECH_HEADER, (0, 84, 84, 70, 70, 62), "Detalhes técnicos")
+        self.tech_table.horizontalHeaderItem(1).setToolTip(EXPECTED_TIP)
+        self.tech_table.setVisible(False)
+        self.tech_btn.toggled.connect(self.tech_table.setVisible)
+        sl.addWidget(self.tech_btn)
+        sl.addWidget(self.tech_table, 2)
         sl.addWidget(QLabel("Para conferir"))
         self.to_check = QListWidget()
         self.to_check.setWordWrap(True)
@@ -156,22 +179,49 @@ class PlantCheckDialog(QDialog):
         rows = sorted(check.measured, key=lambda r: (r.ok, r.id))              # o que falhou primeiro
         failed = sum(not r.ok for r in rows)
         if check.measured:
-            self.verdict.setText(f"Medido no SketchUp reaberto × PDF: {check.verdict or '?'} · {failed} de {len(rows)} "
-                                 f"itens fora da tolerância · fonte: {check.report_source}")
+            self.verdict.setText(f"SketchUp reaberto × valor esperado do plano: {check.verdict or '?'} · {failed} de "
+                                 f"{len(rows)} itens fora da tolerância · fonte: {check.report_source}")
         else:
             self.verdict.setText(check.report_why or "Nada medido para mostrar.")
-        self.table.setRowCount(len(rows))
-        for r, row in enumerate(rows):
-            word = "PASS" if row.ok else "FAIL"
-            for c, text in enumerate((item_name(row.id), row.expected, row.measured, row.deviation, row.tolerance, word)):
+        human = [r for r in rows if r.name or not r.ok]                       # o que falhou aparece mesmo se técnico
+        tech = [r for r in rows if not r.name]
+
+        def put(table: QTableWidget, r: int, cells: tuple[str, ...], tip0: str, ok: bool) -> None:
+            for c, text in enumerate(cells):
                 it = QTableWidgetItem(text)
-                it.setToolTip(row.id if c == 0 else text)                     # o id completo na dica
-                if c == 5:
-                    it.setForeground(QBrush(QColor(theme.success if row.ok else theme.danger)))
-                self.table.setItem(r, c, it)
+                it.setToolTip(tip0 if c == 0 else text)
+                if c == len(cells) - 1:
+                    it.setForeground(QBrush(QColor(theme.success if ok else theme.danger)))
+                table.setItem(r, c, it)
+        self.table.setRowCount(len(human))
+        for r, row in enumerate(human):
+            exp, meas, dev, tol = human_values(row)
+            put(self.table, r, (row.name or item_name(row.id), exp, meas, dev, tol, row.origin or "—",
+                                "PASS" if row.ok else "FAIL"), row.id, row.ok)
+        self.tech_table.setRowCount(len(tech))
+        for r, row in enumerate(tech):
+            put(self.tech_table, r, (item_name(row.id), row.expected, row.measured, row.deviation, row.tolerance,
+                                     "PASS" if row.ok else "FAIL"), row.id, row.ok)
+        self.tech_btn.setText(f"Detalhes técnicos ({len(tech)})")
         self.to_check.clear()
         for kind, text in check.to_check:
             self.to_check.addItem(f"{KIND_WORD.get(kind, kind)}: {text}")
+
+    @staticmethod
+    def _make_table(header: tuple[str, ...], widths: tuple[int, ...], name: str) -> QTableWidget:
+        t = QTableWidget(0, len(header))
+        t.setHorizontalHeaderLabels(list(header))
+        t.verticalHeader().setVisible(False)
+        t.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        hdr = t.horizontalHeader()                                           # números com largura fixa; o longo é
+        for c, width in enumerate(widths):                                   # cortado e fica inteiro na dica
+            if c:
+                hdr.setSectionResizeMode(c, QHeaderView.ResizeMode.Fixed)
+                t.setColumnWidth(c, width)
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        t.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        t.setAccessibleName(name)
+        return t
 
     # ------------------------------------------------------------------------------------------------ vistas
     def show_view(self, key: str) -> None:

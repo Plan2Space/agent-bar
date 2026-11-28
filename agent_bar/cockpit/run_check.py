@@ -44,6 +44,68 @@ class Row:
     deviation: str
     tolerance: str
     ok: bool
+    name: str = ""                                                           # nome para humano ("" = linha técnica)
+    origin: str = ""                                                         # "do PDF", "assumido"… (decision_registry)
+    exp_m: float | None = None                                               # em metros, para a tabela legível
+    meas_m: float | None = None
+
+
+OPENING_WORD = {"door": "Porta", "window": "Janela"}
+OPENING_PART = {"width": "largura", "top": "altura", "sill": "peitoril"}
+ORIGIN_WORD = {"PDF_MEASURED": "do PDF", "COORDINATOR_ASSUMPTION": "assumido", "HUMAN_APPROVED": "aprovado pelo Felipe",
+               "LEGACY_VERIFIED": "do legado", "DERIVED": "derivado", "UNKNOWN": "origem desconhecida"}
+_OPENING_ID = re.compile(r"^opening\.(door|window)_(\w+)\.(\w+)$")
+_WALL_ID = re.compile(r"^wall\.(w\d+)\.(\w+)$")
+
+
+def human_name(cid: str) -> str:
+    """O nome que o Felipe entende, só para as linhas em metros (o resto é técnico): área, espessura e altura de
+    parede, largura/altura/peitoril de porta e janela."""
+    if cid.startswith("floor.") and cid.endswith(".area"):
+        return "Área do piso"
+    if cid == "walls.height":
+        return "Paredes · altura"
+    m = _WALL_ID.match(cid)
+    if m and m.group(2) == "thickness":
+        return f"Parede {m.group(1)} · espessura"
+    m = _OPENING_ID.match(cid)
+    if m and m.group(3) in OPENING_PART:
+        return f"{OPENING_WORD[m.group(1)]} {m.group(2)} · {OPENING_PART[m.group(3)]}"
+    return ""
+
+
+def _origins(dirs: list[Path]) -> dict[str, str]:
+    """De onde veio o valor ESPERADO de cada check, segundo o decision_registry do run (só o que ele diz):
+    - /walls/k/origin -> wall.w{k:02d}.* (o motor numera as paredes do plano assim: extract/normalize.py);
+    - /openings/k/origin "opening oNNN ... width wall to wall" -> só a LARGURA dessa abertura;
+    - /rooms/0/origin -> a área do piso."""
+    registry = _first(dirs, "decision_registry.json")
+    out: dict[str, str] = {}
+    for e in (_read(registry) or {}).get("entries") or [] if registry is not None else []:
+        if not isinstance(e, dict) or "/plans/" not in "/" + str(e.get("file", "")):
+            continue
+        ptr, state, origin = str(e.get("pointer", "")), str(e.get("state", "")), str(e.get("origin", ""))
+        m = re.fullmatch(r"/walls/(\d+)/origin", ptr)
+        if m:
+            out[f"wall.w{int(m.group(1)):02d}"] = state
+        m = re.fullmatch(r"/openings/\d+/origin", ptr) and re.search(r"opening (o\d+)\b.*width", origin)
+        if m:
+            out[f"opening:{m.group(1)}.width"] = state
+        if ptr == "/rooms/0/origin":
+            out["floor.area"] = state
+    return out
+
+
+def _origin_of(cid: str, origins: dict[str, str]) -> str:
+    m = _WALL_ID.match(cid)
+    if m:
+        return ORIGIN_WORD.get(origins.get(f"wall.{m.group(1)}", ""), "")
+    m = _OPENING_ID.match(cid)
+    if m and m.group(3) == "width":
+        return ORIGIN_WORD.get(origins.get(f"opening:{m.group(2)}.width", ""), "")
+    if cid.startswith("floor.") and cid.endswith(".area"):
+        return ORIGIN_WORD.get(origins.get("floor.area", ""), "")
+    return ""
 
 
 @dataclass
@@ -161,11 +223,15 @@ def load(skp: Path, roots: Iterable[Path] | None = None) -> RunCheck:
     else:
         out.verdict, out.report_source = str(data.get("verdict", "")), report
         checks = {str(c.get("id")): c for c in data.get("checks") or [] if isinstance(c, dict)}
+        origins = _origins(dirs)
         for cid, c in checks.items():
             if cid.startswith(MEASURED_PREFIXES):
-                out.measured.append(Row(cid, _num(c.get("expected")), _num(c.get("measured")),
-                                        _deviation(c.get("expected"), c.get("measured")), _num(c.get("tolerance")),
-                                        bool(c.get("pass"))))
+                exp, meas = c.get("expected"), c.get("measured")
+                metric = all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (exp, meas))
+                out.measured.append(Row(cid, _num(exp), _num(meas), _deviation(exp, meas), _num(c.get("tolerance")),
+                                        bool(c.get("pass")), human_name(cid) if metric else "",
+                                        _origin_of(cid, origins), float(exp) if metric else None,
+                                        float(meas) if metric else None))
         for cid in data.get("failed") or []:
             c = checks.get(str(cid), {})
             out.to_check.append(("falhou", f"{cid}: esperado {_num(c.get('expected'))}, medido {_num(c.get('measured'))}"))
@@ -181,4 +247,4 @@ def load(skp: Path, roots: Iterable[Path] | None = None) -> RunCheck:
     return out
 
 
-__all__ = ["Row", "RunCheck", "View", "load", "run_dirs"]
+__all__ = ["Row", "RunCheck", "View", "human_name", "load", "run_dirs"]

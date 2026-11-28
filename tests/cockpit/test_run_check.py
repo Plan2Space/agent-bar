@@ -123,3 +123,25 @@ def test_loading_writes_nothing(tmp_path):
     before = sorted((str(p), p.stat().st_mtime_ns) for p in tmp_path.rglob("*") if p.is_file())
     RC.load(tmp_path / "evidence" / "planta_74" / "suite_01" / "RC6" / RUN / "planta_74_suite_01.skp", [tmp_path])
     assert sorted((str(p), p.stat().st_mtime_ns) for p in tmp_path.rglob("*") if p.is_file()) == before
+
+
+
+def test_readable_names_and_where_each_expected_value_came_from(tmp_path):
+    """Revisão do coordenador: o esperado é o valor do PLANO (do PDF ou assumido); a origem vem do decision_registry,
+    e o motor numera as paredes do plano como w{k:02d} (walls[k])."""
+    engine = _engine_run(tmp_path)
+    reg = json.loads((engine / "decision_registry.json").read_text(encoding="utf-8"))
+    reg["entries"] = [{"file": "tests/fixtures/plans/x.json", "pointer": "/walls/0/origin",
+                       "origin": "pdf:planta_74.pdf walls w004 (ALVENARIA)", "state": "PDF_MEASURED"},
+                      {"file": "tests/fixtures/plans/x.json", "pointer": "/openings/0/origin",
+                       "origin": "pdf:planta_74.pdf opening o002 (door_arc); width wall to wall; height/sill human",
+                       "state": "PDF_MEASURED"}]
+    (engine / "decision_registry.json").write_text(json.dumps(reg), encoding="utf-8")
+    rows = {r.id: r for r in RC.load(engine / "planta_74_suite_01.skp", [tmp_path]).measured}
+    assert (rows["wall.w00.thickness"].name, rows["wall.w00.thickness"].origin) == ("Parede w00 · espessura", "do PDF")
+    assert (rows["opening.door_o002.width"].name, rows["opening.door_o002.width"].origin) == ("Porta o002 · largura",
+                                                                                            "do PDF")
+    assert rows["walls.footprint_area"].name == ""                                  # técnico: fica nos detalhes
+    assert RC.human_name("opening.window_o005.sill") == "Janela o005 · peitoril"
+    assert RC.human_name("floor.planta_74_suite_01.area") == "Área do piso"
+    assert RC.human_name("opening.door_o002.span0") == "" and RC.human_name("floors.count") == ""

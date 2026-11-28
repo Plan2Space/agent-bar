@@ -41,8 +41,11 @@ def _check(tmp_path, with_top=True) -> RC.RunCheck:
         {"3d": RC.View(three_d), "top": RC.View(top, "" if top else "o run não tem vista de cima (views/top.png)"),
          "pdf": RC.View(pdf)},
         verdict="FAIL", report_source=tmp_path / "validation_report.json",
-        measured=[RC.Row("wall.w00.thickness", "0.15", "0.1504", "0.0004", "0.001", True),
-                  RC.Row("opening.door_o002.width", "0.8", "0.78", "0.02", "0.001", False)],
+        measured=[RC.Row("wall.w00.thickness", "0.15", "0.1504", "0.0004", "0.001", True, "Parede w00 · espessura",
+                         "do PDF", 0.15, 0.1504),
+                  RC.Row("opening.door_o002.width", "0.8", "0.78", "0.02", "0.001", False, "Porta o002 · largura",
+                         "do PDF", 0.8, 0.78),
+                  RC.Row("opening.door_o002.present", "True", "True", "", "", True)],
         to_check=[("drywall", "parede w030 de drywall (hachura do PDF) em volta do shaft: conferir este canto"),
                   ("registro", "242 valores assumidos, não medidos no PDF")])
 
@@ -83,11 +86,15 @@ def test_the_pdf_view_shows_the_measured_table_and_what_to_check_beside_the_imag
         assert dlg.current == "pdf" and dlg.side.isVisibleTo(dlg)
         t = dlg.table
         header = [t.horizontalHeaderItem(c).text() for c in range(t.columnCount())]
-        assert header == ["Item", "PDF", "SketchUp", "Desvio", "Tolerância", "Resultado"]
+        assert header == ["Item", "Esperado", "SketchUp", "Desvio", "Tolerância", "Origem", "Resultado"]
+        assert "veio do PDF ou foi assumido" in t.horizontalHeaderItem(1).toolTip()   # não é o PDF direto
         rows = [[t.item(r, c).text() for c in range(t.columnCount())] for r in range(t.rowCount())]
-        assert ["abertura · door_o002 · width", "0.8", "0.78", "0.02", "0.001", "FAIL"] in rows   # palavra, não só cor
-        assert rows[0][0] == "abertura · door_o002 · width" and t.item(0, 0).toolTip() == "opening.door_o002.width"
-        assert "FAIL" in dlg.verdict.text() and "1 de 2" in dlg.verdict.text()
+        assert rows[0] == ["Porta o002 · largura", "0,80 m", "0,78 m", "20,0 mm", "± 1 mm", "do PDF", "FAIL"]
+        assert t.item(0, 0).toolTip() == "opening.door_o002.width" and len(rows) == 2       # técnico fica fora
+        assert not dlg.tech_table.isVisibleTo(dlg) and dlg.tech_btn.text() == "Detalhes técnicos (1)"
+        dlg.tech_btn.click()
+        assert dlg.tech_table.isVisibleTo(dlg) and dlg.tech_table.item(0, 0).text() == "abertura · door_o002 · present"
+        assert "FAIL" in dlg.verdict.text() and "1 de 3" in dlg.verdict.text()
         items = [dlg.to_check.item(i).text() for i in range(dlg.to_check.count())]
         assert any("w030" in s for s in items) and any("242 valores assumidos" in s for s in items)
         dlg.view_buttons["3d"].click()
