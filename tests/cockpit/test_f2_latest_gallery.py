@@ -106,16 +106,40 @@ def test_nothing_found_says_so_and_names_the_folders(tmp_path):
         g.deleteLater()
 
 
-def test_the_design_area_opens_on_the_latest_page(tmp_path, monkeypatch):
+def test_the_design_area_is_the_gallery_and_the_old_review_lives_in_advanced(tmp_path, monkeypatch):
+    """Revisão do #231: no Design, nada de combo "Cômodo" vazio, de "fontes ainda não lidas" repetido nem de 3 sub-abas.
+    A Revisão visual inteira (cômodo, galeria de revisão, detalhes técnicos) continua a um clique, no Avançado."""
+    import sys
+    from types import SimpleNamespace
+
+    import agent_bar.cockpit.ui.window as CW
+    from agent_bar.cockpit import window_state as WS
+    from agent_bar.cockpit.github import GhClient
+    from agent_bar.cockpit.profiles import AgentProfile
     from agent_bar.cockpit.ui.latest_gallery import LatestGallery
-    from agent_bar.cockpit.ui.review_tab import ReviewTab
-    monkeypatch.setenv("AGENT_BAR_DESIGN_ROOTS", str(tmp_path / "nada"))
-    tab = ReviewTab()
+    monkeypatch.setenv("AGENT_BAR_COCKPIT_DATA", str(tmp_path / "data"))
+    monkeypatch.setattr(CW, "screen_rects", lambda: [WS.Rect(0, 0, 2560, 1400)])
+    (tmp_path / "ws").mkdir()
+    core = SimpleNamespace(settings=SimpleNamespace(bar_enabled=False, notify_human=True), snap=None, runtime_pin=None,
+                           worker=SimpleNamespace(refresh=lambda force=False: None), set_bar_enabled=lambda on: None)
+    stub = Path(__file__).with_name("fake_acp_agent.py")
+    w = CW.CockpitWindow(gh=GhClient(exe=[sys.executable, str(Path(__file__).with_name("fake_gh.py"))]), repos=["o/r"],
+                         workspaces_fn=lambda: [tmp_path / "ws"], core=core,
+                         profiles_fn=lambda: [AgentProfile("stub", "Stub", (sys.executable, str(stub)))],
+                         window_store=WS.WindowStateStore(tmp_path / "window.json"))
+    w.show()
     try:
-        assert tab.pages.tabText(0) == "Últimas" and isinstance(tab.pages.currentWidget(), LatestGallery)
-        assert tab.pages.currentWidget() is tab.latest
+        w.show_page(w.latest)
+        _APP.processEvents()
+        assert w.tabs.tabText(1) == "Design" and isinstance(w.tabs.widget(1), LatestGallery)
+        assert not w.review.room_box.isVisible()                               # o combo "Cômodo" não está no Design
+        assert not w.statusBar().isVisible()                                   # "fontes ainda não lidas" também não
+        w.show_page(w.review)                                                  # Avançado → Revisão visual
+        _APP.processEvents()
+        assert w.current_page() is w.review and w.review.isVisible() and w.statusBar().isVisible()
     finally:
-        tab.deleteLater()
+        w.shutdown()
+        w.deleteLater()
 
 
 def test_the_gallery_never_writes_to_the_folders_it_reads(gallery, tree):
@@ -126,3 +150,13 @@ def test_the_gallery_never_writes_to_the_folders_it_reads(gallery, tree):
     g.plants.setCurrentRow(0)
     after = sorted((str(p), p.stat().st_mtime_ns, p.stat().st_size) for p in root.rglob("*") if p.is_file())
     assert before == after
+
+
+def test_titles_and_summary_are_readable_on_the_gallery_background(gallery):
+    """Captura da revisão do #231: títulos e resumo quase invisíveis (texto do tema sobre o fundo padrão do Qt)."""
+    from agent_bar.cockpit.ui.theme import qt as Q
+    from agent_bar.cockpit.ui.theme.tokens import contrast
+    g, _ = gallery
+    theme = Q.manager().current
+    assert f"background:{theme.bg}" in g.styleSheet().replace(" ", "")
+    assert contrast(theme.text, theme.bg) >= 4.5 and contrast(theme.text_muted, theme.bg) >= 4.5

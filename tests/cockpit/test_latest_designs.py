@@ -4,6 +4,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+import pytest
+
 from agent_bar.cockpit import latest_designs as L
 
 
@@ -74,3 +76,31 @@ def test_the_plant_thumbnail_is_the_one_sketchup_saved_inside_the_skp(tmp_path):
     assert L.skp_thumbnail(skp) == b"preview"
     old = _touch(tmp_path / "antigo.skp", 1, b"nao e zip")                    # .skp antigo / corrompido
     assert L.skp_thumbnail(old) is None
+
+
+def test_the_plant_preview_prefers_the_runs_own_images_and_the_skp_thumbnail_is_the_last_resort(tmp_path):
+    """Revisão do #231: a miniatura embutida no .skp é a mesma vista externa em todo run (não distingue RC7b de RC6)."""
+    run = tmp_path / "artifacts" / "20261123-planta_74_suite_01-rc7b"
+    skp = _touch(run / "planta_74_suite_01.skp", 10)
+    assert L.plant_preview(skp) is None                                       # nada ao lado: cai no .skp
+    render = _touch(tmp_path / "artifacts" / "20261123-planta_74_suite_01-rc7b-render" / "renders" / "frente.png", 11)
+    assert L.plant_preview(skp) == render                                     # render do mesmo run
+    view = _touch(run / "views" / "frente.png", 12)
+    _touch(run / "views" / "contact_sheet.png", 12)
+    assert L.plant_preview(skp) == view                                       # vista do run
+    prev = _touch(run / "preview.png", 13)
+    _touch(run / "preview_ne.png", 13)
+    assert L.plant_preview(skp) == prev                                       # a prévia do run vem primeiro
+    sub = _touch(run / "previews" / "iso.png", 14)
+    assert L.plant_preview(skp) in (prev, sub)
+
+
+@pytest.mark.parametrize("run, label", [
+    ("20261123-planta_74_suite_01-rc7b", "Suíte 01 · RC7b"),
+    ("20261123-planta_74_suite_01-rc6-render", "Suíte 01 · RC6 render"),
+    ("20261122-planta_74_suite_01-exp01c", "Suíte 01 · EXP01c"),
+    ("20261122-planta_74_sala_de_estar-poc02", "Sala de estar · POC02"),
+    ("RC6", "RC6"),
+])
+def test_the_short_label_names_the_room_and_the_round(run, label):
+    assert L.short_label(run) == label

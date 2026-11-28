@@ -17,6 +17,7 @@ Raízes: `AGENT_BAR_DESIGN_ROOTS` (separadas por ';') ou o motor (`AGENT_BAR_ENG
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -105,6 +106,60 @@ def scan(roots: Iterable[Path] | None = None, limit: int = LIMIT) -> LatestDesig
     return out
 
 
+VIEW_PREFERENCE = ("frente", "perspectiva", "cama_3q", "iso", "topo")
+SHEETS = ("contact_sheet", "functional_sheet")
+
+
+def _images(folder: Path) -> list[Path]:
+    try:
+        return sorted(p for p in folder.iterdir() if p.suffix.lower() in IMAGE_SUFFIXES and p.is_file())
+    except OSError:
+        return []
+
+
+def _pick(images: list[Path]) -> Path | None:
+    """A vista que mais diz sobre o cômodo: a preferida pelo nome, senão a primeira que não é folha de contato."""
+    usable = [p for p in images if p.stem.lower() not in SHEETS]
+    for want in VIEW_PREFERENCE:
+        hit = next((p for p in usable if p.stem.lower() == want), None)
+        if hit is not None:
+            return hit
+    return usable[0] if usable else None
+
+
+def plant_preview(skp: Path) -> Path | None:
+    """A imagem que distingue ESTE run (revisão do #231: a miniatura embutida no .skp é a mesma vista em todo run).
+    Ordem: a prévia do run (`preview*.png`, `previews/`), uma vista do run (`views/`), um render do mesmo run
+    (`<run>-render/renders/`). None = não há; a tela cai na miniatura do .skp."""
+    run = skp.parent
+    own = [p for p in _images(run) if p.stem.lower().startswith("preview")]
+    if own:
+        return own[0]
+    for sub in ("previews", "views"):
+        hit = _pick(_images(run / sub))
+        if hit is not None:
+            return hit
+    return _pick(_images(run.parent / f"{run.name}-render" / "renders"))
+
+
+_RUN = re.compile(r"^\d{8}-planta_\d+_(?P<room>[^-]+)-(?P<tag>[a-z]+\d*[a-z0-9]*(?:-[a-z0-9]+)*)$", re.IGNORECASE)
+ROOM_WORDS = {"suite": "Suíte", "sala": "Sala", "cozinha": "Cozinha", "banheiro": "Banheiro", "quarto": "Quarto"}
+
+
+def short_label(run: str) -> str:
+    """"20261123-planta_74_suite_01-rc7b" -> "Suíte 01 · RC7b". Nome fora do padrão volta como está."""
+    m = _RUN.match(run)
+    if not m:
+        return run
+    words = m.group("room").split("_")
+    room = " ".join([ROOM_WORDS.get(words[0].lower(), words[0].capitalize()), *words[1:]])
+    head, *rest = m.group("tag").split("-")
+    letters = re.match(r"[a-z]+", head, re.IGNORECASE)
+    cut = letters.end() if letters else 0
+    tag = " ".join([head[:cut].upper() + head[cut:], *rest])
+    return f"{room} · {tag}"
+
+
 SKP_THUMBNAILS = ("meta/preview_thumbnail.png", "meta/model_thumbnail.png")
 
 
@@ -123,4 +178,5 @@ def skp_thumbnail(path: Path) -> bytes | None:
     return None
 
 
-__all__ = ["DesignFile", "LatestDesigns", "default_roots", "is_plant", "is_render", "scan", "skp_thumbnail"]
+__all__ = ["DesignFile", "LatestDesigns", "default_roots", "is_plant", "is_render", "plant_preview", "scan", "short_label",
+           "skp_thumbnail"]

@@ -50,16 +50,23 @@ def _when(mtime: float) -> str:
     return time.strftime("%d/%m %H:%M", time.localtime(mtime))
 
 
+def _read_scaled(path: Path) -> QImage:
+    reader = QImageReader(str(path))
+    size = reader.size()
+    if size.isValid():                                                       # decodifica já reduzida (render é grande)
+        reader.setScaledSize(size.scaled(THUMB, Qt.AspectRatioMode.KeepAspectRatio))
+    return reader.read()
+
+
 def _thumb(item: L.DesignFile) -> QIcon:
-    if item.kind == "planta":
-        data = L.skp_thumbnail(item.path)
-        img = QImage.fromData(data) if data else QImage()
+    if item.kind == "planta":                                                # a imagem do PRÓPRIO run; o .skp por último
+        preview = L.plant_preview(item.path)
+        img = _read_scaled(preview) if preview is not None else QImage()
+        if img.isNull():
+            data = L.skp_thumbnail(item.path)
+            img = QImage.fromData(data) if data else QImage()
     else:
-        reader = QImageReader(str(item.path))
-        size = reader.size()
-        if size.isValid():                                                   # decodifica já reduzida (render é grande)
-            reader.setScaledSize(size.scaled(THUMB, Qt.AspectRatioMode.KeepAspectRatio))
-        img = reader.read()
+        img = _read_scaled(item.path)
     if img.isNull():
         return QIcon()
     return QIcon(QPixmap.fromImage(img.scaled(THUMB, Qt.AspectRatioMode.KeepAspectRatio,
@@ -71,6 +78,9 @@ class LatestGallery(QWidget):
                  open_file: Callable[[Path], None] = _open_file,
                  open_folder: Callable[[Path], None] = _open_folder) -> None:
         super().__init__()
+        self.setObjectName("latestGallery")                                  # fundo do tema: o texto do tema sobre ele
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        theme_style(self, "QWidget#latestGallery{background:@bg}")
         self.scan_fn, self.open_file, self.open_folder = scan_fn, open_file, open_folder
         self._loaded = False
         lay = QVBoxLayout(self)
@@ -99,7 +109,7 @@ class LatestGallery(QWidget):
         lst.setAccessibleName(title)
         lst.setViewMode(QListView.ViewMode.IconMode)
         lst.setIconSize(THUMB)
-        lst.setGridSize(QSize(THUMB.width() + 24, THUMB.height() + 64))
+        lst.setGridSize(QSize(THUMB.width() + 24, THUMB.height() + 76))   # 3 linhas inteiras
         lst.setResizeMode(QListView.ResizeMode.Adjust)
         lst.setMovement(QListView.Movement.Static)
         lst.setWordWrap(True)
@@ -131,9 +141,11 @@ class LatestGallery(QWidget):
         for lst, items in ((self.plants, found.plants), (self.renders, found.renders)):
             lst.clear()
             for d in items:
-                it = QListWidgetItem(_thumb(d), f"{_when(d.mtime)}\n{d.run}")       # data primeiro: nunca cortada
+                label = L.short_label(d.run)                                    # "Suíte 01 · RC7b": cabe inteiro
+                text = f"{_when(d.mtime)}\n{label}" if d.kind == "planta" else f"{_when(d.mtime)}\n{label}\n{d.path.stem}"
+                it = QListWidgetItem(_thumb(d), text)
                 it.setData(L.PATH_ROLE, str(d.path))
-                it.setToolTip(f"{d.name}\n{d.path}")
+                it.setToolTip(f"{d.run}\n{d.name}\n{d.path}")                    # o nome completo fica na dica
                 lst.addItem(it)
         parts = [f"{len(found.plants)} planta(s)" if found.plants else "Nenhuma planta encontrada",
                  f"{len(found.renders)} render(s)" if found.renders else "nenhum render encontrado"]
