@@ -1,6 +1,6 @@
 # ADR 0014: O Chat inicia geração, só por pedido estruturado e política explícita
 
-- **Status:** Proposto. Só vale com `APROVADO HIGH <sha40>` do Felipe na SPEC [P2S-STUDIO-CHAT-FIRST-001](https://github.com/Plan2Space/engineering-specs/blob/59dfbb40c70c0037531aa141808eee4e3d44daa8/agent-bar/P2S-STUDIO-CHAT-FIRST-001.md) e nesta ADR. Nenhum agente aprova.
+- **Status:** Proposto. Só vale com `APROVADO HIGH <sha40>` do Felipe na SPEC [P2S-STUDIO-CHAT-FIRST-001, na versão do PR de fechamento do M0](https://github.com/Plan2Space/engineering-specs/blob/b4e1fd021df0c9a54a7eaf4ec9b3911babb904b5/agent-bar/P2S-STUDIO-CHAT-FIRST-001.md) e nesta ADR. Nenhum agente aprova.
 - **Data:** 2026-11-29
 - **Relação:** emenda a [ADR 0001](0001-somente-observacao-com-uma-unica-acao.md) **apenas** para o fluxo de design. A 0001 segue valendo para o resto do Agent Bar. Se esta ADR for aceita, a 0001 ganha a nota "emendada pela 0014"; até lá ela continua **Aceito** sem alteração.
 
@@ -33,7 +33,7 @@ Esta tabela é o limite honesto da ADR: nada abaixo é prometido como já existe
 
 | Mecanismo | Hoje | Onde / o que falta |
 |---|---|---|
-| Teste que proíbe `git push`, `git commit`, `gh pr merge`, `--execute` | **Parcial**: cobre só o pacote `ctl` | `tests/test_agent_bar.py::test_no_module_of_the_bar_can_commit_push_merge_or_kill_by_image_name`. `cockpit/merge_guard.py` contém essas strings só como detecção. Falta um teste para o caminho novo de geração, com escopo e allowlist explícitos |
+| Teste que proíbe `git push`, `git commit`, `gh pr merge`, `--execute` | **Parcial**: o teste varre só os módulos de nível superior de `agent_bar/` (como `controls`, importado como `ctl`); `cockpit/` e `platform/`, onde vivem o Chat e o executor local, ficam de fora | `tests/test_agent_bar.py::test_no_module_of_the_bar_can_commit_push_merge_or_kill_by_image_name`. `cockpit/merge_guard.py` contém essas strings só como detecção. Falta um teste para o caminho novo de geração, com escopo e allowlist explícitos |
 | `AGENT_BAR_OBSERVE_ONLY=1` | **Existe, mas não cobre geração**: bloqueia aprovações e ações legadas | `cockpit/ui/approval_panel.py`, `window.py`. Falta fazer o início de geração respeitá-lo |
 | Broker de permissão | **Existe** para pedidos de permissão dos agentes (ACP) | `cockpit/permission_broker.py`. Falta ligar a geração do Chat a ele |
 | Cancelamento | **Existe** no executor local | `platform/local_job.py` (`CANCELLED`). Falta o botão no fluxo de design |
@@ -103,7 +103,7 @@ sequenceDiagram
 ## Consequências
 
 - ✅ Um único caminho (pedido → roteador → motor), com fatos observáveis e autorização por pedido.
-- ⚠️ As cinco últimas linhas da tabela são trabalho por fazer; a geração fica desligada até existirem.
+- ⚠️ As quatro últimas linhas da tabela (validação do pedido, estratégia `DETERMINISTIC_ONLY` e autorização por pedido, prova de zero chamada externa, autorização não persistida) não existem hoje, e faltam ainda a ligação do broker de permissão e o botão de cancelar no fluxo de design e a cobertura de geração pelo `OBSERVE_ONLY`. A geração fica desligada até existirem.
 - ⚠️ Depende do contrato `design_request` e da estratégia `DETERMINISTIC_ONLY` serem aprovados no agent-runtime.
 - ⚠️ A ADR 0001 e a 0014 convivem até a decisão: uma descreve o limite histórico, a outra o limite proposto.
 
