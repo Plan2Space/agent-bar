@@ -223,8 +223,13 @@ def test_disconnect_logs_a_warning_when_the_loop_did_not_stop_in_time(tmp_path, 
     from agent_bar.cockpit import acp
     a = make(tmp_path)
     a.connect()
+    client = a.client
+    real_wait = acp.AcpClient.wait_stopped
     monkeypatch.setattr(acp.AcpClient, "wait_stopped", lambda self, timeout=15.0: False)
-    with caplog.at_level(logging.WARNING):
-        a.disconnect()
-    msgs = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
-    assert any("loop" in m and "15" in m for m in msgs), msgs
+    try:
+        with caplog.at_level(logging.WARNING):
+            a.disconnect()
+        msgs = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+        assert any("loop" in m and "15" in m for m in msgs), msgs
+    finally:                                                                    # revisão do #245: o loop REAL para
+        assert real_wait(client, 15.0), "o loop real não parou"               # (não reabre o cenário do A8)
