@@ -1,6 +1,6 @@
 # ADR 0014: O Chat inicia geração, só por pedido estruturado e política explícita
 
-- **Status:** Proposto. Só vale com `APROVADO HIGH <sha40>` do Felipe na SPEC [P2S-STUDIO-CHAT-FIRST-001, na versão do PR de fechamento do M0](https://github.com/Plan2Space/engineering-specs/blob/b4e1fd021df0c9a54a7eaf4ec9b3911babb904b5/agent-bar/P2S-STUDIO-CHAT-FIRST-001.md) e nesta ADR. Nenhum agente aprova.
+- **Status:** Proposto. Só vale com `APROVADO HIGH <sha40>` do Felipe na SPEC [P2S-STUDIO-CHAT-FIRST-001, na versão do PR de fechamento do M0](https://github.com/Plan2Space/engineering-specs/blob/65c810bcea1da90db62a7702e01ada9519a94696/agent-bar/P2S-STUDIO-CHAT-FIRST-001.md) e nesta ADR. Nenhum agente aprova.
 - **Data:** 2026-11-29
 - **Relação:** emenda a [ADR 0001](0001-somente-observacao-com-uma-unica-acao.md) **apenas** para o fluxo de design. A 0001 segue valendo para o resto do Agent Bar. Se esta ADR for aceita, a 0001 ganha a nota "emendada pela 0014"; até lá ela continua **Aceito** sem alteração.
 
@@ -33,7 +33,7 @@ Esta tabela é o limite honesto da ADR: nada abaixo é prometido como já existe
 
 | Mecanismo | Hoje | Onde / o que falta |
 |---|---|---|
-| Teste que proíbe `git push`, `git commit`, `gh pr merge`, `--execute` | **Parcial**: o teste varre só os módulos de nível superior de `agent_bar/` (como `controls`, importado como `ctl`); `cockpit/` e `platform/`, onde vivem o Chat e o executor local, ficam de fora | `tests/test_agent_bar.py::test_no_module_of_the_bar_can_commit_push_merge_or_kill_by_image_name`. `cockpit/merge_guard.py` contém essas strings só como detecção. Falta um teste para o caminho novo de geração, com escopo e allowlist explícitos |
+| Teste que proíbe `git push`, `git commit`, `gh pr merge`, `--execute` | **Parcial**: o teste varre só os módulos de nível superior de `agent_bar/` (como `controls`, importado como `ctl`); `cockpit/` e `platform/`, onde vivem o Chat e o executor local, ficam de fora | `tests/test_agent_bar.py::test_no_module_of_the_bar_can_commit_push_merge_or_kill_by_image_name`. `cockpit/merge_guard.py` contém essas strings só como detecção, e `cockpit/workflows.py` contém `git commit` apenas dentro de um texto de prompt (não executa). Falta um teste para o caminho novo de geração, com escopo e allowlist explícitos |
 | `AGENT_BAR_OBSERVE_ONLY=1` | **Existe, mas não cobre geração**: bloqueia aprovações e ações legadas | `cockpit/ui/approval_panel.py`, `window.py`. Falta fazer o início de geração respeitá-lo |
 | Broker de permissão | **Existe** para pedidos de permissão dos agentes (ACP) | `cockpit/permission_broker.py`. Falta ligar a geração do Chat a ele |
 | Cancelamento | **Existe** no executor local | `platform/local_job.py` (`CANCELLED`). Falta o botão no fluxo de design |
@@ -109,8 +109,9 @@ sequenceDiagram
 
 ## Rollback
 
-Não aceitar esta ADR mantém o estado atual. Se aceita e depois revertida, a geração pelo Chat é desabilitada por
-`AGENT_BAR_OBSERVE_ONLY=1` e a 0001 volta a valer inteira; nenhum dado migra.
+Não aceitar esta ADR mantém o estado atual. Se aceita e depois revertida, a geração pelo Chat volta a ficar desligada e a 0001 volta a valer inteira; nenhum dado migra.
+O desligamento por `AGENT_BAR_OBSERVE_ONLY=1` só será uma proteção de rollback **depois** que o início de geração passar a respeitá-lo
+(hoje ele não cobre geração, ver a tabela); até lá o rollback é remover o caminho de geração.
 
 ## Evidência exigida na implementação
 
