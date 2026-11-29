@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Agent Bar: barra do Windows que observa Claude Code, Codex, GPT, o laco de revisao, o GitHub e o EventStore do agent-runtime (somente leitura)"
 requires-python = ">=3.11"
 # risco, aprovacao C9 e decisao de merge vem do runtime (S00-14), fixado por SHA completo (agent-runtime main apos PR #73: perfil de risco por repo do PR desde o #69; aprovadores por nivel desde o #64; main apos o PR #88: estrategia DETERMINISTIC_ONLY, autorizacao externa por pedido e contrato design_request/1.0)
-dependencies = ["agent-runtime @ git+https://github.com/Plan2Space/agent-runtime@0854f588a30edd6373d71fc5491fd7eab04130fb"]
+dependencies = ["agent-runtime @ git+https://github.com/Plan2Space/agent-runtime@e4ae2ef4a707ddd96c85ed7cb9d0e5b6710b9783"]
 
 [project.optional-dependencies]
 gui = ["PySide6-Essentials>=6.7,<7.0"]
