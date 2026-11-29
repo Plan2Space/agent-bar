@@ -198,3 +198,18 @@ def test_a_fixed_context_window_is_refused_not_ignored(tmp_path):
         assert a.create_session(SessionRequest())["session_id"]
     finally:
         a.disconnect()
+
+
+@pytest.mark.parametrize("round_", range(5))
+def test_disconnect_returns_only_after_the_event_loop_is_stopped_and_closed(tmp_path, round_):
+    """A8 do auditor (2026-11-28): o teste ACP real caía às vezes com "Windows fatal exception: access violation" numa
+    thread do asyncio. Causa: o close() do cliente parava o loop numa thread daemon à parte, e o disconnect() voltava
+    com o loop ainda fechando os pipes do subprocesso (Proactor); se o teste/interpretador terminasse nesse meio, a
+    thread do loop morria no meio de I/O. O disconnect() só volta com o loop parado e fechado."""
+    a = make(tmp_path)
+    a.connect()
+    a.create_session(SessionRequest(model_id="fake-pro"))
+    client = a.client
+    a.disconnect()
+    assert not client.rt.thread.is_alive(), "a thread do loop ainda roda depois do disconnect"
+    assert client.rt.loop.is_closed()
