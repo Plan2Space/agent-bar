@@ -67,6 +67,11 @@ def set_config(rid, params: dict) -> None:
     if os.environ.get("AGENT_BAR_FAKE_CONFIG_SILENT"):                       # agente que nao confirma (resposta vazia)
         send({"jsonrpc": "2.0", "id": rid, "result": {}})
         return
+    if cid == os.environ.get("AGENT_BAR_FAKE_CONFIG_INTERNAL"):              # A9: erro do SERVIÇO nesta config (não recusa)
+        details = {"transient": "529 Overloaded",
+                   "permanent": "provider offers no compatible Claude models"}[os.environ.get("AGENT_BAR_FAKE_CONFIG_INTERNAL_KIND", "transient")]
+        send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": "Internal error", "data": {"details": details}}})
+        return
     allowed = {o["id"]: [x["value"] for x in o["options"]] for o in config_options()}
     if cid not in allowed or value not in allowed[cid]:
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": f"invalid {cid}={value}"}})
