@@ -14,6 +14,12 @@ A ADR 0001 fixou: o Agent Bar observa e tem uma única ação viva (o passo do C
 4. Continuam proibidos no Agent Bar: merge, push, commit, criar ou fechar PR, alterar proteção de branch e `--execute` do orquestrador. A ação nova é só "gerar design", nunca operação de repositório.
 5. Em `LOCAL_ONLY` falha local vira `EXECUTION_FAILED`; nunca há chamada externa sem opt-in por pedido.
 6. `AGENT_BAR_OBSERVE_ONLY=1` desativa também o início de geração pelo Chat.
+7. Políticas (decisão do Felipe, 2026-11-29), sem criar segunda política de roteamento: `DETERMINISTIC_ONLY` (só motor, nenhuma
+   LLM; valor novo de `strategy`, por emenda ao contrato do Task Router), `LOCAL_ONLY` (determinístico + Ollama, sem inferência
+   externa) e `LOCAL_FIRST` (padrão proposto para produção). `EXTERNAL_ALLOWED` é uma **autorização** (`cloud_authorized` com
+   orçamento), não uma preferência por nuvem, e **não** equivale a `CLOUD_FIRST`.
+8. Papéis: Claude e Codex evoluem as capacidades; ferramentas determinísticas assumem geometria, posicionamento, circulação,
+   colisões e validação; modelos locais interpretam intenção, imagem e problemas não determinísticos.
 
 ## Alternativas consideradas
 - **Manter a ADR 0001 intacta:** impede o objetivo do produto (Chat como interface principal).
