@@ -77,9 +77,16 @@ def item(picker, key):
     raise AssertionError(key)
 
 
-def hover(picker, key):
+def hover(picker, key, timeout: float = 5.0):
+    """Passa o mouse e espera a CONDIÇÃO: o timer da prévia disparou e a prévia foi aplicada (prazo `timeout`). Antes
+    era uma janela fixa (HOVER_MS + 0,15 s) que a máquina carregada estourava (flaky)."""
     picker.list.itemEntered.emit(item(picker, key))
-    pump(TP.HOVER_MS / 1000 + 0.15)
+    end = time.monotonic() + timeout
+    while picker.hover_timer.isActive() and time.monotonic() < end:
+        _APP.processEvents()
+        time.sleep(0.01)
+    assert not picker.hover_timer.isActive(), f"a prévia de {key} não disparou em {timeout} s"
+    pump(0.05)                                                                   # entrega o que a prévia agendou
 
 
 def leave(picker):
@@ -204,3 +211,12 @@ def test_a_saved_theme_is_applied_when_the_window_opens(tmp_path, monkeypatch):
         w.shutdown()
         w.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_the_hover_preview_is_seen_even_when_the_timer_fires_late(picker, mgr):
+    """Flaky da suíte (2026-11-28): com a máquina carregada, o timer da prévia disparava depois da janela FIXA que o
+    teste esperava (HOVER_MS + 0,15 s). Aqui a carga é simulada: o timer atrasa 400 ms além do normal. O hover() do
+    teste espera a CONDIÇÃO (o timer disparou e a prévia foi aplicada), com prazo, e não um intervalo fixo."""
+    picker.hover_timer.setInterval(TP.HOVER_MS + 400)                            # timer atrasado (carga simulada)
+    hover(picker, "github-light")
+    assert mgr.current.key == "github-light"
