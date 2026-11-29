@@ -6,7 +6,7 @@ Status possíveis: **Aceito** (vale hoje), **Substituído** (há um ADR mais nov
 
 | ADR | Decisão | Status |
 | --- | --- | --- |
-| [0001](0001-somente-observacao-com-uma-unica-acao.md) | Observar, não orquestrar: só observação, com uma única ação viva (o passo) | Aceito |
+| [0001](0001-somente-observacao-com-uma-unica-acao.md) | Observar, não orquestrar: só observação, com uma única ação viva (o passo) | Aceito. Emenda **proposta** pela [0014](0014-chat-inicia-geracao-por-pedido-estruturado.md) para o fluxo de design |
 | [0002](0002-cor-igual-conexao-logo-igual-trabalho.md) | Cor da bolinha = conexão; logo animado = trabalhando | Aceito |
 | [0003](0003-coleta-fora-da-thread-de-ui-com-cache-ttl.md) | Coleta em thread própria, com caches por TTL | Aceito |
 | [0004](0004-eventstore-somente-leitura-sem-criar-nada.md) | EventStore aberto só para leitura, sem criar nada | Aceito |
@@ -19,6 +19,7 @@ Status possíveis: **Aceito** (vale hoje), **Substituído** (há um ADR mais nov
 | [0011](0011-logos-desenhados-com-substituicao-por-png.md) | Logos desenhados em código, substituíveis por PNG | Aceito |
 | [0012](0012-pacote-independente-extraido-do-sketchup-mcp.md) | Pacote independente extraído do `sketchup-mcp` | Aceito |
 | [0013](0013-limite-de-uso-do-revisor-e-atencao-nao-erro.md) | Limite de uso do revisor é atenção (âmbar), não erro | Aceito — **substituída em 2026-11-22** |
+| [0014](0014-chat-inicia-geracao-por-pedido-estruturado.md) | O Chat inicia geração, só por pedido estruturado e política explícita (emenda a 0001 para o fluxo de design) | Proposto |
 
 ## Modelo para novos ADRs
 
