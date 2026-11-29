@@ -21,6 +21,11 @@ que o Chat **inicie** geração de projetos (SKP, render, refinamento).
    (adaptador do Studio chamado pelo roteador, LF-05 e LF-06) e **não é ampliado** por esta ADR; migrá-lo exige decisão própria.
 3. Continuam proibidos no Agent Bar: merge, push, commit, criar ou fechar PR, alterar proteção de branch e `--execute` do
    orquestrador. A ação nova é só "gerar design", nunca operação de repositório.
+   **Exceção que já existe (F4, "Mergear prontos"):** a pedido do Felipe, a tela de PRs aprova e manda mergear uma lista de
+   PRs prontos que ele **confirma** num diálogo (`agent_bar/merge_ready.py`). Para LOW/MEDIUM ela posta
+   `APROVADO <RISCO> <sha40>` no PR e quem mergeia é o `merge_gate` do agent-runtime (`run_gate(execute=True)`, que confere
+   o HEAD de novo); para HIGH ela só posta a aprovação, e o runtime nunca mergeia HIGH. O F4 não faz push, commit nem
+   cria ou fecha PR. **O Chat não herda essa exceção:** nada do fluxo de design aprova nem mergeia.
 4. Políticas oferecidas no Chat: `DETERMINISTIC_ONLY`, `LOCAL_ONLY` e `LOCAL_FIRST` (padrão proposto). `EXTERNAL_ALLOWED` é
    **autorização** (`cloud_authorized` com orçamento e, sob `LOCAL_FIRST`, `auto_escalation`), não preferência por nuvem, e não
    equivale a `CLOUD_FIRST`. Essa autorização vale **só para o pedido** e nunca é herdada.
@@ -34,6 +39,7 @@ Esta tabela é o limite honesto da ADR: nada abaixo é prometido como já existe
 | Mecanismo | Hoje | Onde / o que falta |
 |---|---|---|
 | Teste que proíbe `git push`, `git commit`, `gh pr merge`, `--execute` | **Parcial**: o teste varre só os módulos de nível superior de `agent_bar/` (como `controls`, importado como `ctl`); `cockpit/` e `platform/`, onde vivem o Chat e o executor local, ficam de fora | `tests/test_agent_bar.py::test_no_module_of_the_bar_can_commit_push_merge_or_kill_by_image_name`. `cockpit/merge_guard.py` contém essas strings só como detecção, e `cockpit/workflows.py` contém `git commit` apenas dentro de um texto de prompt (não executa). Falta um teste para o caminho novo de geração, com escopo e allowlist explícitos |
+| F4 "Mergear prontos" (exceção ao item 3) | **Existe**: lista confirmada pelo Felipe; LOW/MEDIUM aprovados e mergeados pelo `merge_gate` do runtime; HIGH só aprovação | `agent_bar/merge_ready.py` (`execute` posta o `APROVADO`; `runtime_gate` chama `run_gate(execute=True)`). Fora do Chat; o Chat não herda |
 | `AGENT_BAR_OBSERVE_ONLY=1` | **Existe, mas não cobre geração**: bloqueia aprovações e ações legadas | `cockpit/ui/approval_panel.py`, `window.py`. Falta fazer o início de geração respeitá-lo |
 | Broker de permissão | **Existe** para pedidos de permissão dos agentes (ACP) | `cockpit/permission_broker.py`. Falta ligar a geração do Chat a ele |
 | Cancelamento | **Existe** no executor local | `platform/local_job.py` (`CANCELLED`). Falta o botão no fluxo de design |
@@ -56,6 +62,9 @@ flowchart LR
   PB["Broker de permissão ACP"] -.-> PV
   OO["OBSERVE_ONLY: aprovações e ações legadas"] -.-> PB
   T1["teste de comandos proibidos: só pacote ctl"] -.-> CH
+  PR["Tela de PRs: F4 Mergear prontos, lista confirmada"] -->|"APROVADO no PR"| GH["GitHub"]
+  PR -->|"LOW/MEDIUM: run_gate execute"| MG["merge_gate do agent-runtime"]
+  MG --> GH
 ```
 
 ## TO-BE (proposto)
