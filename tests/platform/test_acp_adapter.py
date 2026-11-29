@@ -213,3 +213,18 @@ def test_disconnect_returns_only_after_the_event_loop_is_stopped_and_closed(tmp_
     a.disconnect()
     assert not client.rt.thread.is_alive(), "a thread do loop ainda roda depois do disconnect"
     assert client.rt.loop.is_closed()
+
+
+def test_disconnect_logs_a_warning_when_the_loop_did_not_stop_in_time(tmp_path, monkeypatch, caplog):
+    """SHOULD do revisor no #244: o retorno do wait_stopped era ignorado; se o loop não parou no tempo, isso aparece
+    no log (WARNING, com o tempo esperado), em vez de o disconnect voltar em silêncio."""
+    import logging
+
+    from agent_bar.cockpit import acp
+    a = make(tmp_path)
+    a.connect()
+    monkeypatch.setattr(acp.AcpClient, "wait_stopped", lambda self, timeout=15.0: False)
+    with caplog.at_level(logging.WARNING):
+        a.disconnect()
+    msgs = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert any("loop" in m and "15" in m for m in msgs), msgs
