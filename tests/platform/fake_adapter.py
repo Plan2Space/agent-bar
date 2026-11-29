@@ -79,7 +79,7 @@ class FakeAdapter(ProviderAdapter):
             return
         if self.spawn:
             self._proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"],
-                                          env={**self.process_env(self.env), "SYSTEMROOT": "C:\\Windows"},
+                                          env={**self.process_env(self.env), "SYSTEMROOT": "C:\\Windows", **child_temp_env()},
                                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                           creationflags=creation_flags())
         self._connected = True
@@ -333,3 +333,8 @@ DEFECTIVE = {
     DropsImagesSilently: "images",
     AcceptsAnyImageFile: "images",
 }
+
+
+def child_temp_env() -> dict[str, str]:
+    import tempfile
+    return {"TEMP": tempfile.gettempdir(), "TMP": tempfile.gettempdir()}                # A7: filho não cai no temp do C:

@@ -9,7 +9,7 @@ import pytest
 
 from agent_bar.platform.acp_adapter import AcpAdapter
 from agent_bar.platform.adapter import AgentEvent, EffortRejected, SessionRequest
-from tests.platform.adapter_contract import ContractContext, run_contract
+from tests.platform.adapter_contract import ContractContext, child_temp_env, run_contract
 
 STUB = Path(__file__).resolve().parents[1] / "cockpit" / "fake_acp_agent.py"
 CTX = ContractContext(prompt="echo 3", slow_prompt="slow", prompt_timeout=20, cancel_timeout=8, connect_timeout=30)
@@ -18,7 +18,8 @@ CTX = ContractContext(prompt="echo 3", slow_prompt="slow", prompt_timeout=20, ca
 def make(tmp_path, env=None):
     state = tmp_path / "fake-state"                                          # sessoes "em disco" do agente falso (load estrito)
     state.mkdir(exist_ok=True)
-    base = {"PATH": sys.prefix, "SYSTEMROOT": "C:\\Windows", "AGENT_BAR_FAKE_STATE_DIR": str(state), **(env or {})}
+    base = {"PATH": sys.prefix, "SYSTEMROOT": "C:\\Windows", "AGENT_BAR_FAKE_STATE_DIR": str(state), **child_temp_env(),
+            **(env or {})}
     return AcpAdapter([sys.executable, str(STUB)], tmp_path, env=base, provider_id="fake-acp", display_name="ACP falso",
                       cost_class="local")
 

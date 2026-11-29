@@ -58,6 +58,11 @@ CANARY = {                                                                   # v
 Factory = Callable[[Mapping[str, str]], ProviderAdapter]
 
 
+
+def child_temp_env() -> dict[str, str]:
+    import tempfile
+    return {"TEMP": tempfile.gettempdir(), "TMP": tempfile.gettempdir()}                # A7: filho não cai no temp do C:
+
 @dataclass
 class ContractContext:
     prompt: str = "Responda apenas: ok"
@@ -65,7 +70,7 @@ class ContractContext:
     prompt_timeout: float = 30.0
     cancel_timeout: float = 10.0
     connect_timeout: float = 30.0
-    base_env: dict[str, str] = field(default_factory=lambda: {"PATH": "C:\\Windows", "SYSTEMROOT": "C:\\Windows", **CANARY})
+    base_env: dict[str, str] = field(default_factory=lambda: {"PATH": "C:\\Windows", "SYSTEMROOT": "C:\\Windows", **child_temp_env(), **CANARY})
 
 
 class ContractFailure(AssertionError):

@@ -79,3 +79,37 @@ def no_network(request, monkeypatch):
 def check_attempts(tried: list[str]) -> None:
     """Reprova o teste que tentou usar a rede, mesmo que a recusa tenha sido engolida pelo código testado."""
     assert not tried, f"o teste tentou usar a rede (sem marcador real_*): {tried[:5]}"
+
+
+
+# A7 do auditor (2026-11-29): a suíte roda com TMP/TEMP/TMPDIR fora do temp do sistema (no E: desta máquina). O guard é
+# determinístico: falha a sessão se o temp do Python ou TEMP/TMP caírem no temp do sistema (o do usuário em
+# %LOCALAPPDATA%\Temp ou o do Windows). Não compara a pasta: outros processos da máquina criam arquivos lá (ex.: o par
+# `tmp.XXXXXXXXXX`, estilo mktemp do bash, que aparecia no meio da suíte sem vir dela). No CI o temp do runner é o do
+# sistema por definição, então o guard só vale fora dele.
+def system_temp_dirs(environ=os.environ) -> list[str]:
+    bases = (environ.get("LOCALAPPDATA"), environ.get("SYSTEMROOT"))
+    return [os.path.normcase(os.path.abspath(os.path.join(b, "Temp"))) for b in bases if b]
+
+
+def temp_violations(environ=os.environ) -> list[str]:
+    import tempfile
+    sys_dirs = system_temp_dirs(environ)
+
+    def inside(path: str) -> bool:
+        p = os.path.normcase(os.path.abspath(path))
+        return any(p == d or p.startswith(d + os.sep) for d in sys_dirs)
+    found = [f"{k}={environ[k]}" for k in ("TEMP", "TMP", "TMPDIR") if environ.get(k) and inside(environ[k])]
+    if inside(tempfile.gettempdir()):
+        found.append(f"tempfile.gettempdir()={tempfile.gettempdir()}")
+    return found
+
+
+def pytest_sessionstart(session):
+    if os.environ.get("CI"):
+        return
+    bad = temp_violations()
+    if bad:
+        raise pytest.UsageError("a suíte não pode usar o temp do sistema (no C:); aponte TMP/TEMP/TMPDIR para outra "
+                                f"pasta: {bad}")
+
