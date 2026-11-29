@@ -98,8 +98,11 @@ def test_real_claude_agent_acp_passes_the_contract(tmp_path):
                           base_env={**os.environ, **CANARY})                 # PATH real (acha o adaptador) + segredos-canario
     ws = tmp_path / "ws"
     ws.mkdir()
-    failures = run_contract(lambda env: AcpAdapter(["claude-agent-acp"], ws, env=env), ctx)
+    from tests.platform.adapter_contract import split_service_errors
+    failures, service = split_service_errors(run_contract(lambda env: AcpAdapter(["claude-agent-acp"], ws, env=env), ctx))
     assert failures == {}, failures
+    if service:                                                              # A9: o serviço falhou; nunca vira PASS
+        pytest.skip(f"erro do serviço do Claude (não do adaptador): {service}")
 
 
 def test_a_session_comes_back_through_session_load_after_the_agent_process_dies(tmp_path):
@@ -233,3 +236,40 @@ def test_disconnect_logs_a_warning_when_the_loop_did_not_stop_in_time(tmp_path, 
         assert any("loop" in m and "15" in m for m in msgs), msgs
     finally:                                                                    # revisão do #245: o loop REAL para
         assert real_wait(client, 15.0), "o loop real não parou"               # (não reabre o cenário do A8)
+
+
+def test_a_service_internal_error_is_not_reported_as_the_model_rejecting(tmp_path):
+    """A9 do auditor: no teste real, effort_honest falhou com "MODEL_REJECTED: o agente recusou: Internal error", que é
+    erro do SERVIÇO do Claude (JSON-RPC -32603), não recusa do modelo/esforço. O adaptador separa os dois."""
+    from agent_bar.platform.adapter import ModelRejected, ServiceError
+    a = make(tmp_path, env={"AGENT_BAR_FAKE_CONFIG_INTERNAL": "effort"})
+    a.connect()
+    try:
+        with pytest.raises(ServiceError) as info:
+            a.create_session(SessionRequest(model_id="fake-pro", effort="high"))
+        assert info.value.code == "SERVICE_ERROR" and not isinstance(info.value, ModelRejected)
+    finally:
+        a.disconnect()
+
+
+def test_a_real_refusal_is_still_model_rejected(tmp_path):
+    from agent_bar.platform.adapter import ModelRejected, ServiceError
+    a = make(tmp_path)
+    a.connect()
+    try:
+        a._models.setdefault("fake-pro", {})["effort_levels"] = ["low", "invented"]   # o agente vai recusar "invented"
+        with pytest.raises(ModelRejected) as info:
+            a.create_session(SessionRequest(model_id="fake-pro", effort="invented"))
+        assert not isinstance(info.value, ServiceError)
+    finally:
+        a.disconnect()
+
+
+def test_the_contract_reports_service_errors_apart_so_the_real_test_can_skip_them(tmp_path):
+    """No contrato, SERVICE_ERROR não é falha do adaptador: vai à parte, e o teste real vira skip (nunca PASS)."""
+    from tests.platform.adapter_contract import ContractContext, run_contract, split_service_errors
+    ctx = ContractContext(prompt_timeout=10.0, cancel_timeout=2.0, connect_timeout=10.0)
+    failures = run_contract(lambda env: make(tmp_path, env={**env, "AGENT_BAR_FAKE_CONFIG_INTERNAL": "effort"}), ctx,
+                            only=("effort_honest",))
+    real, service = split_service_errors(failures)
+    assert real == {} and "effort_honest" in service and "Internal error" in service["effort_honest"]

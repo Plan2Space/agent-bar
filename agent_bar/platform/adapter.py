@@ -62,6 +62,12 @@ class EffortRejected(AdapterError):
     code = "EFFORT_REJECTED"
 
 
+class ServiceError(AdapterError):
+    """Erro transitório do SERVIÇO do provedor ("Internal error", sobrecarga, limite), não recusa do pedido (A9)."""
+
+    code = "SERVICE_ERROR"
+
+
 class SessionNotFound(AdapterError):
     code = "SESSION_NOT_FOUND"
 

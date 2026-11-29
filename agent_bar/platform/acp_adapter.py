@@ -46,6 +46,7 @@ from agent_bar.platform.adapter import (
     PromptResult,
     ProviderAdapter,
     ProviderUnavailable,
+    ServiceError,
     SessionNotFound,
     SessionRequest,
     load_images,
@@ -65,6 +66,18 @@ def _names(option: Mapping[str, Any] | None) -> dict[str, str]:
 
 log = logging.getLogger("agent_bar.platform.acp_adapter")
 STOP_WAIT_S = 15.0
+
+
+SERVICE_RPC_CODES = frozenset({-32603})                                      # JSON-RPC "Internal error"
+SERVICE_WORDS = ("internal error", "overloaded", "rate limit", "temporarily unavailable", "service unavailable")
+
+
+def is_service_error(exc: AcpError) -> bool:
+    """Falha do serviço (transitória), não recusa do modelo/esforço: código -32603 ou mensagem de sobrecarga/limite."""
+    if getattr(exc, "rpc_code", None) in SERVICE_RPC_CODES:
+        return True
+    return any(w in (exc.message or "").lower() for w in SERVICE_WORDS)
+
 
 class AcpAdapter(ProviderAdapter):
     adapter_id = "acp"
@@ -283,6 +296,8 @@ class AcpAdapter(ProviderAdapter):
             if request.effort is not None:
                 self._set(sid, "thought_level", request.effort)
         except AcpError as exc:
+            if is_service_error(exc):                                        # A9: o serviço falhou, não recusou
+                raise ServiceError(f"erro do serviço do agente: {exc.message}") from None
             raise ModelRejected(f"o agente recusou: {exc.message}") from None
         model = find_config(self._config.get(sid, []), "model")
         eff = find_config(self._config.get(sid, []), "thought_level")

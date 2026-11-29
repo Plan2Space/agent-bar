@@ -40,11 +40,12 @@ CLOSE_GRACE_S = 4.0
 class AcpError(Exception):
     """Falha tipada do cliente. `code` e um destes: ACP_DOWN, TIMEOUT, NOT_FOUND, RPC, CLOSED."""
 
-    def __init__(self, code: str, message: str, data: Any = None):
+    def __init__(self, code: str, message: str, data: Any = None, rpc_code: int | None = None):
         super().__init__(f"{code}: {message}")
         self.code = code
         self.message = message
         self.data = data
+        self.rpc_code = rpc_code                                             # código JSON-RPC do agente (A9)
 
 
 def classify(exc: BaseException) -> str:
@@ -657,7 +658,9 @@ class AcpClient:
                 return
             if "error" in msg:
                 err = msg.get("error") or {}
-                fut.set_exception(AcpError("RPC", str(err.get("message", "erro")), err.get("data")))
+                code = err.get("code")
+                fut.set_exception(AcpError("RPC", str(err.get("message", "erro")), err.get("data"),
+                                           rpc_code=code if isinstance(code, int) else None))
             else:
                 fut.set_result(msg.get("result"))
             return
