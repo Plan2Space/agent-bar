@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import base64
 import concurrent.futures as cf
+import logging
 import shutil
 import threading
 from collections.abc import Mapping, Sequence
@@ -61,6 +62,9 @@ def _names(option: Mapping[str, Any] | None) -> dict[str, str]:
     return {str(i["value"]): str(i.get("name") or i["value"])
             for i in (option or {}).get("options") or [] if isinstance(i, dict) and "value" in i}
 
+
+log = logging.getLogger("agent_bar.platform.acp_adapter")
+STOP_WAIT_S = 15.0
 
 class AcpAdapter(ProviderAdapter):
     adapter_id = "acp"
@@ -215,7 +219,9 @@ class AcpAdapter(ProviderAdapter):
                 client.close().result(30)
             except Exception:                                                 # noqa: BLE001 - encerrar e o melhor esforco
                 pass
-            client.wait_stopped(15)                                          # A8: só volta com o loop parado e fechado
+            if not client.wait_stopped(STOP_WAIT_S):                         # A8: só volta com o loop parado e fechado
+                log.warning("disconnect: o loop do agente não parou em %s s (pode haver I/O do subprocesso em "
+                            "andamento ao encerrar)", STOP_WAIT_S)
 
     def get_status(self) -> AdapterStatus:
         return AdapterStatus("CONNECTED" if self._connected else "DISCONNECTED", tuple(self._sessions),
