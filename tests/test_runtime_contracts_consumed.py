@@ -4,10 +4,7 @@ Nao ha geracao pelo Chat ainda; este teste so prova que o pin contem o que a ADR
 """
 from __future__ import annotations
 
-import pytest
-
-routing = pytest.importorskip("agent_runtime.routing")
-design_request = pytest.importorskip("agent_runtime.design_request")
+from agent_runtime import design_request, routing
 
 
 def test_the_pinned_runtime_knows_deterministic_only_and_the_per_request_authorization():
