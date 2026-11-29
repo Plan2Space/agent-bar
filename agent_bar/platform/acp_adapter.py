@@ -71,7 +71,10 @@ STOP_WAIT_S = 15.0
 
 SERVICE_WORDS = ("overloaded", "rate limit", "rate_limit", "too many requests", "temporarily unavailable",
                  "service unavailable")
-TRANSIENT_HTTP = re.compile(r"\b(429|5\d\d)\b")                          # 429 / 5xx citado na mensagem ou no data
+# O número só conta com contexto HTTP explícito ("HTTP 503", "status: 502", "status code 500", "API Error: 529");
+# número solto (valor de config 512, "line 503") não é sinal. 429 já entra pelas palavras "rate limit"/"too many requests".
+TRANSIENT_HTTP = re.compile(r"\b(?:http(?:\s+status)?|status(?:\s+code)?|api\s+error)\s*[:=]?\s*5\d\d\b")
+INVALID_PARAMS = -32602                                                      # recusa do pedido: NUNCA é erro do serviço
 
 
 def error_details(exc: AcpError) -> str:
@@ -85,6 +88,8 @@ def error_details(exc: AcpError) -> str:
 def is_service_error(exc: AcpError) -> bool:
     """Falha TRANSITÓRIA do serviço só com sinal explícito (sobrecarga, limite, 429/5xx). O SDK do agente mapeia qualquer
     exceção não tratada para -32603 "Internal error", inclusive casos permanentes: -32603 sozinho NÃO é transitório."""
+    if getattr(exc, "rpc_code", None) == INVALID_PARAMS:
+        return False
     text = f"{exc.message or ''} {error_details(exc)}".lower()
     return any(w in text for w in SERVICE_WORDS) or bool(TRANSIENT_HTTP.search(text))
 

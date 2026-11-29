@@ -297,3 +297,20 @@ def test_the_contract_fails_on_a_permanent_internal_error(tmp_path):
     failures = run_contract(lambda env: make(tmp_path, env={**env, **env_extra}), ctx, only=("effort_honest",))
     real, service = split_service_errors(failures)
     assert service == {} and "provider offers no compatible Claude models" in real["effort_honest"]
+
+
+@pytest.mark.parametrize(("rpc_code", "message", "details", "transient"), [
+    (-32602, "Invalid value for config option thought_level: 512", None, False),    # recusa real, número 5xx solto
+    (-32602, "Invalid value for max_tokens: 550", "rate limit", False),             # -32602 nunca é serviço
+    (-32603, "Internal error", "TypeError at line 503", False),                     # "line 503" não é HTTP
+    (-32603, "Internal error", "API Error: 529 Overloaded", True),
+    (-32603, "Internal error", "HTTP 503 Service Unavailable", True),
+    (-32603, "Internal error", "status: 502", True),
+    (-32603, "Internal error", "429 Too Many Requests", True),
+])
+def test_only_explicit_transient_signals_count_as_service_errors(rpc_code, message, details, transient):
+    """MUST do revisor no #248 @ c93e645: a regex pegava qualquer número 500-599 (valor de config, número de linha)."""
+    from agent_bar.cockpit.acp import AcpError
+    from agent_bar.platform.acp_adapter import is_service_error
+    exc = AcpError("RPC", message, {"details": details} if details else None, rpc_code=rpc_code)
+    assert is_service_error(exc) is transient
