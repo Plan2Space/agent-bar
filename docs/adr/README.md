@@ -19,6 +19,7 @@ Status possíveis: **Aceito** (vale hoje), **Substituído** (há um ADR mais nov
 | [0011](0011-logos-desenhados-com-substituicao-por-png.md) | Logos desenhados em código, substituíveis por PNG | Aceito |
 | [0012](0012-pacote-independente-extraido-do-sketchup-mcp.md) | Pacote independente extraído do `sketchup-mcp` | Aceito |
 | [0013](0013-limite-de-uso-do-revisor-e-atencao-nao-erro.md) | Limite de uso do revisor é atenção (âmbar), não erro | Aceito — **substituída em 2026-11-22** |
+| [0014](0014-chat-inicia-geracao-por-pedido-estruturado.md) | O Chat inicia geração, só por pedido estruturado e política explícita (emenda a 0001 para o fluxo de design) | Proposto |
 
 ## Modelo para novos ADRs
 

@@ -1,0 +1,32 @@
+# ADR 0014: O Chat inicia geração, só por pedido estruturado e política explícita
+
+- **Status:** Proposto (vale só após `APROVADO HIGH <sha40>` do Felipe na SPEC P2S-STUDIO-CHAT-FIRST-001, engineering-specs#108)
+- **Data:** 2026-11-28
+- **Relação:** emenda a [ADR 0001](0001-somente-observacao-com-uma-unica-acao.md) para o fluxo de design; não a revoga para o resto do Agent Bar.
+
+## Contexto
+A ADR 0001 fixou: o Agent Bar observa e tem uma única ação viva (o passo do Claude), sem merge, push, commit nem `--execute`. O produto evoluiu (cockpit ACP, Chat com provedores e executor local) e a SPEC P2S-STUDIO-CHAT-FIRST-001 pede que o Chat **inicie** geração de projetos (SKP, render, refinamento). Sem um limite novo e explícito, isso viraria exatamente o "segundo orquestrador" que a ADR 0001 quis evitar.
+
+## Decisão
+1. O Chat pode iniciar uma execução de design **somente** por um `design_request` validado (contrato versionado) com `execution_policy` explícita.
+2. Quem decide *qual executor* roda é o roteador do `agent-runtime` (P2S-LOCAL-FIRST-EXECUTION-001). O Agent Bar não cria fila, lease, roteador nem runtime próprios; ele envia o pedido e **observa** os fatos do EventStore.
+3. Cada execução exige permissão pelo broker existente, tem botão de cancelar e é um job persistente com eventos reais.
+4. Continuam proibidos no Agent Bar: merge, push, commit, criar ou fechar PR, alterar proteção de branch e `--execute` do orquestrador. A ação nova é só "gerar design", nunca operação de repositório.
+5. Em `LOCAL_ONLY` falha local vira `EXECUTION_FAILED`; nunca há chamada externa sem opt-in por pedido.
+6. `AGENT_BAR_OBSERVE_ONLY=1` desativa também o início de geração pelo Chat.
+
+## Alternativas consideradas
+- **Manter a ADR 0001 intacta:** impede o objetivo do produto (Chat como interface principal).
+- **Chat com executor próprio dentro do Agent Bar:** descartada; duplica o runtime e cria o caminho paralelo de execução que a ADR 0001 proibiu.
+- **Texto livre da LLM disparando ferramentas:** descartada; só o contrato validado inicia execução.
+
+## Consequências
+- ✅ O limite de poder segue pequeno e auditável: um único caminho (pedido → roteador → motor), com fatos observáveis.
+- ✅ Os testes que proíbem commit, push, merge e `--execute` continuam valendo.
+- ⚠️ Exige testes novos: o Chat não inicia nada sem `design_request` válido; `OBSERVE_ONLY` bloqueia; zero externo em `LOCAL_ONLY`.
+- ⚠️ Depende do `design_request` v1 e de P2S-LOCAL-FIRST-EXECUTION-001 estarem aprovados.
+
+## Evidência (a produzir com a implementação)
+- teste: sem `design_request` válido o Chat não chama o runtime;
+- teste: `AGENT_BAR_OBSERVE_ONLY=1` bloqueia a geração;
+- teste: nenhum módulo do Agent Bar contém `git push`, `git commit`, `gh pr merge` ou `--execute`.
