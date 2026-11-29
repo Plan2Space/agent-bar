@@ -273,3 +273,27 @@ def test_the_contract_reports_service_errors_apart_so_the_real_test_can_skip_the
                             only=("effort_honest",))
     real, service = split_service_errors(failures)
     assert real == {} and "effort_honest" in service and "Internal error" in service["effort_honest"]
+
+
+def test_a_permanent_internal_error_stays_a_failure_and_shows_the_details(tmp_path):
+    """MUST do revisor no #248: o SDK do agente transforma QUALQUER exceção em -32603, inclusive casos permanentes.
+    -32603 sem sinal transitório não vira ServiceError (não vira skip); a falha mostra data.details."""
+    from agent_bar.platform.adapter import ServiceError
+    a = make(tmp_path, env={"AGENT_BAR_FAKE_CONFIG_INTERNAL": "effort", "AGENT_BAR_FAKE_CONFIG_INTERNAL_KIND": "permanent"})
+    a.connect()
+    try:
+        with pytest.raises(Exception) as info:
+            a.create_session(SessionRequest(model_id="fake-pro", effort="high"))
+        assert not isinstance(info.value, ServiceError)
+        assert "provider offers no compatible Claude models" in str(info.value)
+    finally:
+        a.disconnect()
+
+
+def test_the_contract_fails_on_a_permanent_internal_error(tmp_path):
+    from tests.platform.adapter_contract import ContractContext, run_contract, split_service_errors
+    ctx = ContractContext(prompt_timeout=10.0, cancel_timeout=2.0, connect_timeout=10.0)
+    env_extra = {"AGENT_BAR_FAKE_CONFIG_INTERNAL": "effort", "AGENT_BAR_FAKE_CONFIG_INTERNAL_KIND": "permanent"}
+    failures = run_contract(lambda env: make(tmp_path, env={**env, **env_extra}), ctx, only=("effort_honest",))
+    real, service = split_service_errors(failures)
+    assert service == {} and "provider offers no compatible Claude models" in real["effort_honest"]

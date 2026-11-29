@@ -18,6 +18,7 @@ from __future__ import annotations
 import base64
 import concurrent.futures as cf
 import logging
+import re
 import shutil
 import threading
 from collections.abc import Mapping, Sequence
@@ -68,15 +69,24 @@ log = logging.getLogger("agent_bar.platform.acp_adapter")
 STOP_WAIT_S = 15.0
 
 
-SERVICE_RPC_CODES = frozenset({-32603})                                      # JSON-RPC "Internal error"
-SERVICE_WORDS = ("internal error", "overloaded", "rate limit", "temporarily unavailable", "service unavailable")
+SERVICE_WORDS = ("overloaded", "rate limit", "rate_limit", "too many requests", "temporarily unavailable",
+                 "service unavailable")
+TRANSIENT_HTTP = re.compile(r"\b(429|5\d\d)\b")                          # 429 / 5xx citado na mensagem ou no data
+
+
+def error_details(exc: AcpError) -> str:
+    """O que o agente disse além da mensagem: data.details (ou o data inteiro)."""
+    data = getattr(exc, "data", None)
+    if isinstance(data, Mapping):
+        return str(data.get("details") or data.get("message") or ("" if not data else data))
+    return "" if data is None else str(data)
 
 
 def is_service_error(exc: AcpError) -> bool:
-    """Falha do serviço (transitória), não recusa do modelo/esforço: código -32603 ou mensagem de sobrecarga/limite."""
-    if getattr(exc, "rpc_code", None) in SERVICE_RPC_CODES:
-        return True
-    return any(w in (exc.message or "").lower() for w in SERVICE_WORDS)
+    """Falha TRANSITÓRIA do serviço só com sinal explícito (sobrecarga, limite, 429/5xx). O SDK do agente mapeia qualquer
+    exceção não tratada para -32603 "Internal error", inclusive casos permanentes: -32603 sozinho NÃO é transitório."""
+    text = f"{exc.message or ''} {error_details(exc)}".lower()
+    return any(w in text for w in SERVICE_WORDS) or bool(TRANSIENT_HTTP.search(text))
 
 
 class AcpAdapter(ProviderAdapter):
@@ -298,7 +308,8 @@ class AcpAdapter(ProviderAdapter):
         except AcpError as exc:
             if is_service_error(exc):                                        # A9: o serviço falhou, não recusou
                 raise ServiceError(f"erro do serviço do agente: {exc.message}") from None
-            raise ModelRejected(f"o agente recusou: {exc.message}") from None
+            details = error_details(exc)
+            raise ModelRejected(f"o agente recusou: {exc.message}" + (f" ({details})" if details else "")) from None
         model = find_config(self._config.get(sid, []), "model")
         eff = find_config(self._config.get(sid, []), "thought_level")
         rec = {
