@@ -32,6 +32,7 @@ from agent_bar.platform.adapter import (
     NotConnected,
     PromptResult,
     ProviderAdapter,
+    ServiceError,
     SessionNotFound,
     SessionRequest,
 )
@@ -417,6 +418,15 @@ CHECKS: dict[str, Callable[[ProviderAdapter, ContractContext], None]] = {
 }
 
 
+SERVICE_PREFIX = "SERVICE_ERROR: "
+
+
+def split_service_errors(failures: dict[str, str]) -> tuple[dict[str, str], dict[str, str]]:
+    """(falhas do adaptador, erros do serviço). O teste real reprova pelas primeiras e vira skip pelos segundos."""
+    real = {k: v for k, v in failures.items() if not v.startswith(SERVICE_PREFIX)}
+    return real, {k: v[len(SERVICE_PREFIX):] for k, v in failures.items() if v.startswith(SERVICE_PREFIX)}
+
+
 def run_contract(factory: Factory, ctx: ContractContext | None = None, only: tuple[str, ...] = ()) -> dict[str, str]:
     ctx = ctx or ContractContext()
     failures: dict[str, str] = {}
@@ -429,6 +439,8 @@ def run_contract(factory: Factory, ctx: ContractContext | None = None, only: tup
             check(adapter, ctx)
         except ContractFailure as exc:
             failures[name] = str(exc)
+        except ServiceError as exc:                                          # A9: falha do serviço, à parte (skip, nunca PASS)
+            failures[name] = f"{SERVICE_PREFIX}{exc}"
         except Exception as exc:                                             # noqa: BLE001 - qualquer outra coisa tambem reprova
             failures[name] = f"{type(exc).__name__}: {exc}"
         finally:
