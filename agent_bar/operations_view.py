@@ -294,7 +294,7 @@ class OperationsView(QWidget):
                             + f"</span> <span style='color:#9aa5b5'>(C4 v{_clean(r.geometry_version)})</span>")
             elif r.geometry_version and r.geometry_version.startswith("1."):
                 rows.append(f"&nbsp;&nbsp;<span style='color:#9aa5b5'>continuidade não medida (C4 v{_clean(r.geometry_version)})</span>")
-            if r.spans:
+            if r.spans and r is next((x for x in v.runs if x.spans), None):      # so a execucao mais recente com spans (custo e espaco)
                 rows.append("&nbsp;&nbsp;" + waterfall_html(build_waterfall(r.spans, dt.datetime.now(dt.timezone.utc))))
             if r.plan_override:
                 rows.append("&nbsp;&nbsp;<span style='color:#ffc233'>plano forçado (plan_override): execução de teste do caminho de erro</span>")

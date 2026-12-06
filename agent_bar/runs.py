@@ -189,7 +189,6 @@ def read_run(run_dir: Path) -> RunView:
     r = RunView(str(m.get("run_id") or run_dir.name), str(m.get("status") or "?"), run_dir,
                 started_at=str(m.get("started_at") or ""), finished_at=str(m.get("finished_at") or ""))
     r.report_paths["manifest"] = mpath
-    r.spans = read_engine_spans(run_dir)
     r.problems += [f"manifest sem o campo {k}" for k in _REQUIRED if k not in m]
     if r.run_id != run_dir.name:
         r.problems.append(f"run_id {r.run_id} difere da pasta {run_dir.name}")
@@ -274,5 +273,7 @@ def collect_runs(runs_dir: Path | None, limit: int = 10) -> RunsView:
         return RunsView("sem_dados", f"nenhuma execucao com run_manifest.json/manifest.json em {runs_dir}", str(runs_dir))
     runs = [read_run(d) for d in dirs]
     runs.sort(key=lambda r: (r.started_at, r.run_id), reverse=True)
+    for r in runs[:limit]:                                   # spans so das execucoes exibidas (no worker, nunca na GUI)
+        r.spans = read_engine_spans(r.dir)
     return RunsView("lido", f"{len(runs)} execucao(oes) lida(s) de {runs_dir}", str(runs_dir), runs[:limit])
 

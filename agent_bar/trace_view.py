@@ -2,7 +2,7 @@
 
 Lê `spans.jsonl` da pasta da execução (somente leitura; o motor escreve) e monta o modelo da cascata: uma linha por span, o
 caminho crítico, CPU × GPU do V-Ray e o tempo por câmera. Regras de honestidade:
-- tempo simultâneo NÃO é somado (união de intervalos e caminho crítico vêm de `agent_runtime.span.trace_summary`);
+- tempo simultâneo NÃO é somado (união de intervalos e caminho crítico sem sobreposição, `_summary`);
 - ausente = desconhecido ("—"), nunca 0; `vray_mode` nunca é adivinhado;
 - span sem `span_finished` é "em curso" só se a última linha do arquivo for recente, senão "sem confirmação" (não gira);
 - percentis só com amostra suficiente (MIN_SAMPLES câmeras), senão diz que a amostra é insuficiente.
@@ -10,6 +10,7 @@ Todo texto vindo do arquivo é tratado como texto puro (escapado na saída HTML)
 """
 from __future__ import annotations
 
+import bisect
 import datetime as dt
 import html
 import json
@@ -17,12 +18,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from agent_runtime.span import trace_summary
-
 SPANS_FILE = "spans.jsonl"
 SCHEMA = "p2s_span/1.0"
 MAX_BYTES = 2_000_000          # arquivo maior que isso é ignorado (nada de ler gigabytes)
 MAX_SPANS = 500
+MAX_ROWS = 40                   # linhas desenhadas por execução (o resto vira "+N")
+MAX_TEXT = 80                  # texto vindo do arquivo é cortado aqui
+_MODES = ("cpu", "gpu", "unknown")
 STALE_S = 120.0                # última linha mais velha que isso: span aberto vira "sem confirmação"
 MIN_SAMPLES = 5                # câmeras necessárias para falar em percentil
 _OUTCOME = {"ok": "OK", "failed": "FAILED", "blocked": "CANCELLED", "interrupted": "CANCELLED"}
@@ -38,15 +40,27 @@ def _ts(v: object) -> dt.datetime | None:
     return t if t.tzinfo is not None and t.utcoffset() == dt.timedelta(0) else None
 
 
-def read_engine_spans(run_dir: Path) -> list[dict[str, Any]]:
+class SpanSet(list):
+    """Lista de spans + o que o leitor sabe sobre o arquivo: quantos foram cortados e quando foi gravado pela última vez."""
+    dropped: int = 0
+    mtime: dt.datetime | None = None
+
+
+def _txt(v: object) -> str | None:
+    return v.strip()[:MAX_TEXT] if isinstance(v, str) and v.strip() else None
+
+
+def read_engine_spans(run_dir: Path) -> SpanSet:
     """Pareia span_started/span_finished por span_id. Linha inválida é ignorada (nunca reparada). Sem arquivo = lista vazia."""
     f = run_dir / SPANS_FILE
+    out = SpanSet()
     try:
         if not f.is_file() or f.stat().st_size > MAX_BYTES:
-            return []
+            return out
+        out.mtime = dt.datetime.fromtimestamp(f.stat().st_mtime, dt.timezone.utc)
         lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
-        return []
+        return SpanSet()
     spans: dict[str, dict[str, Any]] = {}
     for line in lines:
         try:
@@ -59,15 +73,19 @@ def read_engine_spans(run_dir: Path) -> list[dict[str, Any]]:
         if start is None:
             continue
         cur = spans.setdefault(r["span_id"], {})
-        cur.update(span_id=r["span_id"], trace_id=str(r.get("trace_id") or ""), parent_span_id=r.get("parent_span_id"),
-                   name=str(r.get("name") or r.get("stage") or "?"), stage=r.get("stage"), camera=r.get("camera"),
-                   vray_mode=r.get("vray_mode"), start=r["start_ts"], seen=max(cur.get("seen", start), start))
+        cur.update(span_id=r["span_id"][:MAX_TEXT], trace_id=_txt(r.get("trace_id")) or "", parent_span_id=_txt(r.get("parent_span_id")),
+                   name=_txt(r.get("name")) or _txt(r.get("stage")) or "?", stage=_txt(r.get("stage")), camera=_txt(r.get("camera")),
+                   vray_mode=r.get("vray_mode") if r.get("vray_mode") in _MODES else None,        # nunca adivinhado
+                   start=r["start_ts"], seen=max(cur.get("seen", start), start))
         end = _ts(r.get("end_ts"))
         if r.get("event") == "span_finished" and end is not None and end >= start:
             cur.update(end=r["end_ts"], outcome=_OUTCOME.get(str(r.get("outcome")), "UNKNOWN"), seen=max(cur["seen"], end))
-    for s in spans.values():
+    ordered = sorted(spans.values(), key=lambda s: (s["start"], s["span_id"]))
+    for s in ordered:
         s.setdefault("category", "processing")
-    return sorted(spans.values(), key=lambda s: (s["start"], s["span_id"]))[:MAX_SPANS]
+    out.extend(ordered[:MAX_SPANS])
+    out.dropped = max(0, len(ordered) - MAX_SPANS)
+    return out
 
 
 @dataclass
@@ -118,9 +136,9 @@ def build_waterfall(spans: list[dict[str, Any]], now: dt.datetime) -> Waterfall:
     if not spans:
         w.note = "sem spans: a execução não tem spans.jsonl (nada medido)"
         return w
-    summ = trace_summary(spans)
+    summ = _summary(spans)
     t0 = min(_ts(s["start"]).timestamp() for s in spans)                      # type: ignore[union-attr]
-    last_seen = max(s["seen"] for s in spans)
+    last_seen = max([s["seen"] for s in spans] + ([spans.mtime] if getattr(spans, "mtime", None) else []))
     stale_run = (now - last_seen).total_seconds() > STALE_S
     ends = [_ts(s["end"]).timestamp() for s in spans if s.get("end")]         # type: ignore[union-attr]
     t1 = max(ends) if ends else None
@@ -132,7 +150,7 @@ def build_waterfall(spans: list[dict[str, Any]], now: dt.datetime) -> Waterfall:
         a = _ts(s["start"]).timestamp()                                       # type: ignore[union-attr]
         if s.get("end"):
             b = _ts(s["end"]).timestamp()                                     # type: ignore[union-attr]
-            state = {"OK": "ok", "FAILED": "failed", "CANCELLED": "cancelled"}.get(s.get("outcome"), "ok")
+            state = {"OK": "ok", "FAILED": "failed", "CANCELLED": "cancelled"}.get(s.get("outcome"), "unknown")
             dur: float | None = b - a
         else:
             b, dur, state = a, None, "stale" if stale_run else "live"
@@ -142,22 +160,24 @@ def build_waterfall(spans: list[dict[str, Any]], now: dt.datetime) -> Waterfall:
                           s["span_id"] in crit, s.get("camera"), s.get("vray_mode")))
     renders = [s for s in spans if s.get("stage") == "render" and s.get("end") and s.get("camera")]
     for mode in ("cpu", "gpu", "unknown"):
-        iv = [(_ts(s["start"]).timestamp(), _ts(s["end"]).timestamp()) for s in renders if s.get("vray_mode") == mode]  # type: ignore[union-attr]
+        iv = [(_ts(s["start"]).timestamp(), _ts(s["end"]).timestamp()) for s in renders if (s.get("vray_mode") or "unknown") == mode]  # type: ignore[union-attr]
         w.by_mode[mode] = _union(iv) if iv else None                          # sem render naquele modo = desconhecido, não 0
     w.cameras = [(str(s["camera"]), _ts(s["end"]).timestamp() - _ts(s["start"]).timestamp(),   # type: ignore[union-attr]
                   str(s.get("vray_mode") or "unknown")) for s in renders]
-    n = len(w.cameras)
+    n = len({c[0] for c in w.cameras})                                         # câmeras distintas, não renders repetidos
     w.percentile_note = ("" if n >= MIN_SAMPLES else f"percentis: amostra insuficiente ({n} de {MIN_SAMPLES} câmeras)")
     if n >= MIN_SAMPLES:
         d = sorted(c[1] for c in w.cameras)
         w.percentile_note = f"mediana {d[len(d) // 2]:.1f} s · p90 {d[min(n - 1, int(n * 0.9))]:.1f} s (n={n})"
+    if getattr(spans, "dropped", 0):
+        w.note = f"{spans.dropped} span(s) além do limite de {MAX_SPANS} ficaram de fora: totais parciais"
     if summ["open_spans"]:
-        w.note = (f"{len(summ['open_spans'])} span(s) sem fim: " + ("sem confirmação (arquivo parado há mais de "
+        w.note = (w.note + " · " if w.note else "") + (f"{len(summ['open_spans'])} span(s) sem fim: " + ("sem confirmação (arquivo parado há mais de "
                   f"{int(STALE_S)} s)" if stale_run else "em curso") + "; fora dos totais")
     return w
 
 
-_COLOR = {"ok": "#3ddc84", "failed": "#ff6b6d", "cancelled": "#ffc233", "live": "#8fb4ff", "stale": "#9aa5b5"}
+_COLOR = {"ok": "#3ddc84", "failed": "#ff6b6d", "cancelled": "#ffc233", "unknown": "#9aa5b5", "live": "#8fb4ff", "stale": "#9aa5b5"}
 
 
 def _fmt(s: float | None) -> str:
@@ -170,14 +190,16 @@ def waterfall_html(w: Waterfall, bar_px: int = 220) -> str:
         return f"<span style='color:#9aa5b5'>{html.escape(w.note)}</span>"
     out = [f"<b>Cascata</b> · total {_fmt(w.total_s)} · caminho crítico {_fmt(w.critical_s)}"
            " <span style='color:#9aa5b5'>(tempo simultâneo não é somado)</span>"]
-    for r in w.rows:
+    for r in w.rows[:MAX_ROWS]:
         pad = int(r.left * bar_px)
         width = max(2, int(r.width * bar_px)) if r.duration_s is not None else 2
         edge = "border:1px solid #fff;" if r.critical else ""
         label = html.escape(r.name + (f" · {r.camera}" if r.camera else "") + (f" · {r.vray_mode}" if r.vray_mode else ""))
         out.append("&nbsp;" * (2 * r.depth) + f"{label} <span style='color:#9aa5b5'>{_fmt(r.duration_s)}"
-                   f"{'' if r.state in ('ok', 'failed') else ' · ' + {'live': 'em curso', 'stale': 'sem confirmação', 'cancelled': 'cancelado'}[r.state]}</span><br>"
+                   f"{'' if r.state in ('ok', 'failed') else ' · ' + {'live': 'em curso', 'stale': 'sem confirmação', 'cancelled': 'cancelado', 'unknown': 'sem resultado'}[r.state]}</span><br>"
                    f"<span style='display:inline-block;margin-left:{pad}px;width:{width}px;height:6px;background:{_COLOR[r.state]};{edge}'></span>")
+    if len(w.rows) > MAX_ROWS:
+        out.append(f"<span style='color:#9aa5b5'>+{len(w.rows) - MAX_ROWS} linha(s) não mostradas</span>")
     modes = " · ".join(f"{m.upper() if m != 'unknown' else 'modo desconhecido'} {_fmt(v)}" for m, v in w.by_mode.items())
     out.append(f"CPU × GPU (render, união): {modes}")
     if w.cameras:
@@ -187,3 +209,31 @@ def waterfall_html(w: Waterfall, bar_px: int = 220) -> str:
     if w.note:
         out.append(f"<span style='color:#ffc233'>{html.escape(w.note)}</span>")
     return "<br>".join(out)
+
+
+def _summary(spans: list[dict[str, Any]]) -> dict[str, Any]:
+    """Total (relógio) e caminho crítico = cadeia mais pesada de spans concluídos SEM sobreposição (tempo simultâneo não soma).
+    Espelha agent_runtime.span.trace_summary; o bar ainda não pode importá-lo (pin do runtime fixo, ver MC-11)."""
+    done = [(s, _ts(s["start"]).timestamp(), _ts(s["end"]).timestamp()) for s in spans if s.get("end")]   # type: ignore[union-attr]
+    open_ids = sorted(s["span_id"] for s in spans if not s.get("end"))
+    if not done:
+        return {"total_s": None, "critical_path": [], "critical_path_s": None, "open_spans": open_ids}
+    ordered = sorted(done, key=lambda t: (t[2], t[0]["span_id"]))
+    ends = [t[2] for t in ordered]
+    best, take, prev = [0.0] * (len(ordered) + 1), [False] * len(ordered), [0] * len(ordered)
+    for i, (_s, a, b) in enumerate(ordered):
+        j = bisect.bisect_right(ends, a, 0, i)
+        prev[i] = j
+        if best[j] + (b - a) > best[i]:
+            best[i + 1], take[i] = best[j] + (b - a), True
+        else:
+            best[i + 1] = best[i]
+    path, i = [], len(ordered)
+    while i > 0:
+        if take[i - 1]:
+            path.append(ordered[i - 1][0]["span_id"])
+            i = prev[i - 1]
+        else:
+            i -= 1
+    return {"total_s": max(t[2] for t in done) - min(t[1] for t in done), "critical_path": path[::-1],
+            "critical_path_s": best[-1], "open_spans": open_ids}

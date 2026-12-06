@@ -1,6 +1,7 @@
 """MC-11: the waterfall tells only what the engine measured; concurrent time is not summed, absent is a dash, text is escaped."""
 import datetime as dt
 import json
+import os
 
 from agent_bar import trace_view as T
 
@@ -20,7 +21,9 @@ def _line(event, span_id, a, b=None, **kw):
 
 
 def _write(tmp_path, *lines):
-    (tmp_path / T.SPANS_FILE).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    f = tmp_path / T.SPANS_FILE
+    f.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    os.utime(f, (T0.timestamp(), T0.timestamp()))                                # mtime controlado: o teste não depende do relógio real
     return T.read_engine_spans(tmp_path)
 
 
@@ -75,3 +78,27 @@ def test_file_text_is_escaped_and_oversize_file_is_ignored(tmp_path):
 def test_parent_cycle_does_not_hang(tmp_path):
     spans = _write(tmp_path, _line("span_finished", "a", 0, 5, parent="b"), _line("span_finished", "b", 0, 5, parent="a"))
     assert len(T.build_waterfall(spans, NOW).rows) == 2
+
+
+def test_hostile_fields_are_coerced_and_unknown_outcome_is_not_green(tmp_path):
+    bad = json.loads(_line("span_finished", "a", 0, 5))
+    bad.update(parent_span_id=["x"], vray_mode="CUDA", name="n" * 5000, outcome="weird")
+    spans = _write(tmp_path, json.dumps(bad))
+    assert spans[0]["parent_span_id"] is None and spans[0]["vray_mode"] is None and len(spans[0]["name"]) == T.MAX_TEXT
+    w = T.build_waterfall(spans, NOW)
+    assert w.rows[0].state == "unknown" and "sem resultado" in T.waterfall_html(w)
+
+
+def test_truncation_is_said_and_repeated_renders_of_one_camera_do_not_unlock_percentiles(tmp_path):
+    lines = [_line("span_finished", f"s{i:04d}", i, i + 1) for i in range(T.MAX_SPANS + 3)]
+    spans = _write(tmp_path, *lines)
+    assert spans.dropped == 3 and "fora" in T.build_waterfall(spans, T0 + dt.timedelta(seconds=10_000)).note
+    same = [_line("span_finished", f"r{i}", i * 10, i * 10 + 4, stage="render", camera="cam1", vray_mode="cpu") for i in range(6)]
+    assert "insuficiente" in T.build_waterfall(_write(tmp_path, *same), NOW).percentile_note
+
+
+def test_render_without_stated_mode_counts_as_unknown_and_rows_are_capped(tmp_path):
+    r = [_line("span_finished", "r1", 0, 5, stage="render", camera="c")] + [_line("span_finished", f"x{i}", 10 + i, 11 + i) for i in range(50)]
+    w = T.build_waterfall(_write(tmp_path, *r), NOW)
+    assert w.by_mode["unknown"] == 5 and w.by_mode["cpu"] is None
+    assert "linha(s) não mostradas" in T.waterfall_html(w)
