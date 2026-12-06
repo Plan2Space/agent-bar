@@ -92,3 +92,12 @@ def no_network(request, monkeypatch):
 def check_attempts(tried: list[str]) -> None:
     """Reprova o teste que tentou usar a rede, mesmo que a recusa tenha sido engolida pelo código testado."""
     assert not tried, f"o teste tentou usar a rede (sem marcador real_*): {tried[:5]}"
+
+
+@pytest.fixture(autouse=True)
+def _no_real_ollama_probe(monkeypatch, request):
+    """A suíte não toca a rede: o probe real do Ollama só roda no teste que o exercita de propósito."""
+    if "test_local_agents" in request.node.nodeid:
+        return
+    from agent_bar import collectors
+    monkeypatch.setattr(collectors, "probe_ollama", lambda *a, **k: False)

@@ -179,15 +179,16 @@ def probe_ollama(url: str = OLLAMA_URL, timeout: float = 1.0) -> bool:
     import urllib.request
 
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as r:                 # noqa: S310 (loopback fixo)
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # loopback nunca passa por proxy do ambiente
+        with opener.open(url, timeout=timeout) as r:
             return r.status == 200
     except Exception:  # noqa: BLE001
         return False
 
 
-def collect_ollama(procs: list[Proc] | None, probe: Callable[[], bool] = probe_ollama) -> AgentStatus:
+def collect_ollama(procs: list[Proc] | None, probe: Callable[[], bool] | None = None) -> AgentStatus:
     """Ollama local. COR = conexao (servidor respondeu); "carregando modelo" é atividade, outra fonte (runner na tabela)."""
-    if probe():
+    if (probe or probe_ollama)():                                              # resolvido na chamada: testes trocam o módulo
         runners = [p for p in procs or [] if p.name.lower().startswith("ollama") and re.search(r"\brunner", p.cmdline)]
         return AgentStatus("Ollama", Level.GREEN, "Conectado", "servidor local :11434 respondeu"
                            + (f"; {len(runners)} runner(s) de modelo na tabela de processos" if runners else ""))
