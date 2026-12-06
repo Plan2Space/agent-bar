@@ -138,6 +138,11 @@ def is_claude(p: Proc) -> bool:
     return p.name.lower() in ("claude.exe", "claude")
 
 
+def claude_projects_dir() -> Path:
+    base = os.environ.get("CLAUDE_CONFIG_DIR") or str(Path.home() / ".claude")
+    return Path(base) / "projects"
+
+
 def collect_claude(procs: list[Proc] | None, installed: Callable[[], bool] = lambda: bool(shutil.which("claude")),
                    login: bool | None = None) -> AgentStatus:
     """Claude Code nesta maquina. COR = conexao: verde logado, vermelho sem login, cinza sem CLI ou sem leitura.
@@ -399,7 +404,8 @@ def collect_snapshot(procs_fn=list_processes, gh=run_gh, cache: GithubCache | No
     """Uma coleta completa. Chamar FORA da thread de UI."""
     n = _now(now)
     t = targets or load_targets()
-    claude = collect_claude(procs_fn(), login=claude_login() if claude_login else None)
+    procs = procs_fn()
+    claude = collect_claude(procs, login=claude_login() if claude_login else None)
     bfetch = lambda: collect_board(gh, t, now=n)  # noqa: E731
     board = backlog_cache.get(f"board:{t.org}/{t.project}", bfetch) if backlog_cache else bfetch()     # falha = erro na tela, sem numero antigo
     counts = {k: v for k, v in board.counts.items() if k != "(sem status)"}
@@ -428,6 +434,12 @@ def collect_snapshot(procs_fn=list_processes, gh=run_gh, cache: GithubCache | No
     store = Path(observation.db_path) if observation.db_path else None
     afetch = lambda: _approvals_for(pr_queue, runs, store, memo=approval_memo, gh=gh)  # noqa: E731
     approvals = approval_cache.get("approvals:" + ",".join(f"{a}#{b}" for a, b in refs), afetch) if approval_cache else afetch()
+    from agent_bar import activity as act
+
+    c_act = act.claude_activity(claude_projects_dir(), act.claude_background_dir(), p2s=p2s,
+                                sessions_alive=None if procs is None else sum(1 for p in procs if is_claude(p) and not DESKTOP_RE.search(p.cmdline)))
+    g_act = act.github_activity(procs, pr_queue.error, pr_queue.synced, queue=pr_queue)
     return Snapshot(at=n.isoformat(), claude=claude, github=github, backlog=counts, backlog_error=board.error,
                     backlog_synced=board.synced, observation=observation, pr_queue=pr_queue, runs=runs, board=board,
-                    approvals=approvals, benchmark=benchmark, p2s=p2s)
+                    approvals=approvals, benchmark=benchmark, p2s=p2s,
+                    activity={"Claude": c_act, "GitHub": g_act})

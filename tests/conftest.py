@@ -47,6 +47,15 @@ def _host(address) -> str:
 
 
 @pytest.fixture(autouse=True)
+def no_host_state(tmp_path_factory, monkeypatch):
+    """Teste nao le estado real da maquina: transcricoes do Claude e sessoes P2S apontam para pastas vazias."""
+    empty = tmp_path_factory.mktemp("host")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(empty / "claude"))
+    monkeypatch.setenv("AGENT_BAR_P2S_ROOT", str(empty / "p2s"))
+    monkeypatch.setenv("AGENT_BAR_CLAUDE_TASKS", str(empty / "tasks"))
+
+
+@pytest.fixture(autouse=True)
 def no_network(request, monkeypatch):
     allowed = any(request.node.get_closest_marker(m) for m in REAL_MARKERS)
     if allowed:

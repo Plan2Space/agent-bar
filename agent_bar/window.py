@@ -8,6 +8,7 @@ import html
 import math
 import os
 import threading
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -50,6 +51,8 @@ from agent_bar import collectors as col
 from agent_bar import controls as ctl
 from agent_bar import geometry as geo
 from agent_bar import settings as cfg
+from agent_bar.activity import LABEL as ACT_LABEL
+from agent_bar.activity import SPINNING, WAITING, Activity, AgentActivity
 from agent_bar.core import AppCore, Worker  # noqa: F401 - Worker reexportado (compatibilidade)
 from agent_bar.inbox import Inbox, human_inbox, waited
 from agent_bar.models import Level, Snapshot
@@ -110,36 +113,76 @@ def _logo_orbit(p: QPainter, size: float, phase: int, color: str) -> None:
 LOGO_PAINTERS = {"Claude": _logo_claude, "GitHub": _logo_orbit}
 
 
+STALE_S = 120.0                                                                  # leitura de atividade mais velha que isso = STALE
+
+
+def agent_tooltip(a, act: AgentActivity) -> str:
+    """Tooltip do logo: conexao numa linha, atividade comprovada e de onde veio cada numero."""
+    hb = "nunca" if act.last_heartbeat is None else dt.datetime.fromtimestamp(act.last_heartbeat).strftime("%H:%M:%S")
+    return "\n".join([f"{a.name} — conexão: {LEVEL_NAME[a.level]} ({a.label})",
+                      f"atividade: {act.state.value} — {ACT_LABEL[act.state]}" + (f" · {act.running} em execução" if act.running else ""),
+                      *act.lines, f"último heartbeat: {hb}", "clique para abrir o painel"])
+
+
 class StatusIcon(QWidget):
-    """Bolinha na cor da CONEXAO (verde conectado, cinza desconectado/sem integracao, ambar atencao, vermelho erro); TRABALHANDO = o logo animado do agente."""
+    """Logo do agente SEMPRE visivel (PNG do dono em %APPDATA%\\agent_bar\\icons ou o desenho padrao) + selo na cor da CONEXAO
+    (verde conectado, cinza sem integracao, ambar atencao, vermelho erro); TRABALHANDO = anel girando em volta do logo."""
     SIZE = 22
 
     def __init__(self, name: str, parent: QWidget | None = None):
         super().__init__(parent)
-        self.name, self.level, self.working, self.phase = name, Level.GRAY, False, 0
+        self.name, self.level, self.activity, self.phase = name, Level.GRAY, Activity.UNKNOWN, 0
         self.setFixedSize(self.SIZE, self.SIZE)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)       # arrastar a barra pelo icone
 
-    def set_state(self, level: Level, working: bool) -> None:
-        if (level, working) != (self.level, self.working):
-            self.level, self.working = level, working
+    @property
+    def working(self) -> bool:
+        """So gira com atividade COMPROVADA (activity.py); conexao verde nao e trabalho."""
+        return self.activity in SPINNING
+
+    def set_state(self, level: Level, activity: Activity) -> None:
+        if (level, activity) != (self.level, self.activity):
+            self.level, self.activity = level, activity
             self.update()
 
     def paintEvent(self, _e) -> None:                                           # noqa: N802
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        if self.working:
-            logo = custom_logo(self.name)
-            if logo is not None:
-                p.setOpacity(0.55 + 0.45 * abs(math.sin(self.phase * 0.25)))
-                p.drawPixmap(self.rect(), logo)
-            else:
-                LOGO_PAINTERS[self.name](p, float(self.SIZE), self.phase, AGENT_COLOR[self.name])
+        size = float(self.SIZE)
+        inner = size * 0.64                                                     # o logo fica dentro do anel
+        off = (size - inner) / 2
+        logo = custom_logo(self.name)
+        p.save()
+        if logo is not None:
+            p.drawPixmap(QRectF(off, off, inner, inner).toRect(), logo)
         else:
-            d = self.SIZE * 0.52
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(COLORS[self.level]))
-            p.drawEllipse(QRectF((self.SIZE - d) / 2, (self.SIZE - d) / 2, d, d))
+            p.translate(off, off)
+            LOGO_PAINTERS[self.name](p, inner, self.phase if self.working else 0, AGENT_COLOR[self.name])
+        p.restore()
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        ring = QRectF(size * 0.06, size * 0.06, size * 0.88, size * 0.88)
+        if self.working:                                                        # EXECUTANDO: anel na cor da empresa girando; logo parado
+            p.setPen(_pen(AGENT_COLOR[self.name], size * 0.1))
+            p.drawArc(ring, -(self.phase * 24 % 360) * 16, 270 * 16)
+        elif self.activity in WAITING:                                          # ESPERANDO: anel ambar parado (tracejado)
+            pen = _pen(COLORS[Level.YELLOW], size * 0.08)
+            pen.setStyle(Qt.PenStyle.DotLine)
+            p.setPen(pen)
+            p.drawEllipse(ring)
+        d = size * 0.32                                                         # selo separado: CONEXAO
+        badge = QRectF(size - d - 0.5, size - d - 0.5, d, d)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(COLORS[Level.RED if self.activity is Activity.FAILED else self.level]))
+        p.drawEllipse(badge)
+        if self.activity in (Activity.UNKNOWN, Activity.STALE):                 # sem prova de atividade: "?" no selo
+            p.setBrush(QColor(COLORS[Level.GRAY]))
+            p.drawEllipse(badge)
+            f = p.font()
+            f.setPixelSize(max(6, int(d)))
+            f.setBold(True)
+            p.setFont(f)
+            p.setPen(QColor(AGENT_COLOR["GitHub"]))
+            p.drawText(badge, Qt.AlignmentFlag.AlignCenter, "?")
         p.end()
 
 
@@ -665,6 +708,10 @@ class Bar(QWidget):
         self.anim_timer = QTimer(self)                                               # anima os logos so enquanto alguem trabalha
         self.anim_timer.setInterval(90)
         self.anim_timer.timeout.connect(self._tick_animation)
+        self.stale_timer = QTimer(self)                                              # so marca STALE; nao coleta nada
+        self.stale_timer.setInterval(5000)
+        self.stale_timer.timeout.connect(self._check_stale)
+        self.stale_timer.start()
         self._refresh_pending: float | None = None
         self.tray = self.core.tray                                                   # vistas do núcleo (sem dono aqui)
         self.notifier = self.core.notifier
@@ -889,6 +936,23 @@ class Bar(QWidget):
             return ctl.Result(ok, msg)
         self._run_async(go)
 
+    def _apply_activity(self, a, now: float | None = None) -> None:
+        """Conexao (selo) e atividade (anel + numero) separadas. Leitura velha vira STALE sem nova coleta."""
+        acts = getattr(self.snap, "activity", None) or {}
+        act = acts.get(a.name) or AgentActivity(Activity.UNKNOWN, lines=["atividade não coletada"])
+        act = act.aged(time.time() if now is None else now, STALE_S)
+        self.icons[a.name].set_state(a.level, act.state)
+        self.labels[a.name].setText(f"{a.name} {act.running}" if act.running else a.name)
+        tip = agent_tooltip(a, act)
+        self.labels[a.name].setToolTip(tip)
+        self.icons[a.name].setToolTip(tip)
+
+    def _check_stale(self) -> None:
+        if self.snap is not None:
+            for a in self.snap.agents():
+                self._apply_activity(a)
+            self._sync_animation()
+
     def _sync_animation(self) -> None:
         working = any(i.working for i in self.icons.values())
         if working and not self.anim_timer.isActive():
@@ -923,10 +987,7 @@ class Bar(QWidget):
         self.snap = s
         self.gear.setText("DEMO" if s.observation.source == "demonstração" else "&#9881;")
         for a in s.agents():
-            self.icons[a.name].set_state(a.level, a.level is Level.BLUE)
-            tip = f"{a.line()}\n({LEVEL_NAME[a.level]})"
-            self.labels[a.name].setToolTip(tip)
-            self.icons[a.name].setToolTip(tip)
+            self._apply_activity(a)
             if self.settings.notifications and self.tray and a.level is Level.RED and self._levels.get(a.name) not in (None, Level.RED):
                 self.tray.showMessage("P2S Studio", a.line(), QSystemTrayIcon.MessageIcon.Warning)
             self._levels[a.name] = a.level

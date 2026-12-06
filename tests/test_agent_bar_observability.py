@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+import time
 
 import pytest
 
@@ -226,39 +227,42 @@ def _snap_with(tmp, **levels):
     return s
 
 
-def test_idle_agents_show_a_colored_dot_and_working_agents_show_their_animated_logo(gui):  # noqa: F811
-    from agent_bar.models import Level
-    bar, app, tmp = gui
-    s = _snap_with(tmp, claude=(Level.BLUE, "Trabalhando"), github=(Level.GREEN, "Conectado"))
-    bar.on_snapshot(s)
-    assert bar.icons["Claude"].working is True and bar.icons["Claude"].level is Level.BLUE
-    assert bar.icons["GitHub"].working is False and bar.icons["GitHub"].level is Level.GREEN
-    assert bar.anim_timer.isActive()                                                      # animando enquanto alguem trabalha
+def test_logo_spins_only_with_proven_activity_not_with_connection_color(gui):  # noqa: F811
+    """ACTIVITY-INDICATORS-001: conexao (selo) e atividade (anel) separadas; so atividade comprovada gira."""
     from dataclasses import replace
 
-    from agent_bar.models import AgentStatus
-    bar.on_snapshot(replace(s, claude=AgentStatus("Claude", Level.GREEN, "Conectado", "detalhe")))
-    assert not any(i.working for i in bar.icons.values()) and not bar.anim_timer.isActive()   # ninguem trabalhando: sem animacao (nao gasta CPU)
+    from agent_bar.activity import Activity, AgentActivity
+    from agent_bar.models import Level
+    bar, app, tmp = gui
+    s = _snap_with(tmp, claude=(Level.GREEN, "Conectado"), github=(Level.GREEN, "Conectado"))
+    now = time.time()
+    s.activity = {"Claude": AgentActivity(Activity.RUNNING, running=2, at=now), "GitHub": AgentActivity(Activity.IDLE, at=now)}
+    bar.on_snapshot(s)
+    assert bar.icons["Claude"].working is True and bar.icons["Claude"].level is Level.GREEN
+    assert bar.icons["GitHub"].working is False and bar.anim_timer.isActive()
+    assert bar.labels["Claude"].text() == "Claude 2"                                     # numero de tarefas em execucao
+    bar.on_snapshot(replace(s, activity={"Claude": AgentActivity(Activity.IDLE, at=now), "GitHub": AgentActivity(Activity.IDLE, at=now)}))
+    assert not any(i.working for i in bar.icons.values()) and not bar.anim_timer.isActive()   # ninguem trabalhando: sem animacao
+    bar.on_snapshot(replace(s, activity={"Claude": AgentActivity(Activity.RUNNING, running=1, at=now - 999)}))
+    assert bar.icons["Claude"].activity is Activity.STALE and not bar.icons["Claude"].working   # leitura velha nao gira
+    assert bar.icons["GitHub"].activity is Activity.UNKNOWN                                  # sem leitura: desconhecido
 
 
 def test_each_agent_has_its_own_logo_painter_and_the_animation_advances(gui):  # noqa: F811
     from agent_bar import window as w
+    from agent_bar.activity import Activity
+    from agent_bar.models import Level
     bar, app, tmp = gui
     assert set(w.LOGO_PAINTERS) == {"Claude", "GitHub"}
     icon = bar.icons["Claude"]
-    first = icon.phase
-    bar._tick_animation()
-    assert bar.icons["Claude"].phase != first or not icon.working                          # a fase so avanca para quem trabalha
-    from agent_bar.models import Level
-    icon.set_state(Level.BLUE, True)
+    icon.set_state(Level.GREEN, Activity.RUNNING)
     before = icon.phase
     bar._tick_animation()
     assert icon.phase != before
-    pix = icon.grab()                                                                      # os desenhos nao quebram em nenhum estado
-    assert not pix.isNull()
-    for name, ic in bar.icons.items():
-        ic.set_state(Level.BLUE, True)
-        assert not ic.grab().isNull(), name
+    for name, ic in bar.icons.items():                                                     # os desenhos nao quebram em nenhum estado
+        for act in Activity:
+            ic.set_state(Level.GREEN, act)
+            assert not ic.grab().isNull(), (name, act)
 
 
 def test_the_panel_explains_the_colors_and_marks_working_agents_with_a_glyph(gui):  # noqa: F811
