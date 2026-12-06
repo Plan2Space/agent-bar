@@ -103,6 +103,7 @@ class Snapshot:
     engines: list | None = None                        # activity.EngineRun do motor vivos agora (None = sem tabela)
     activity: dict = field(default_factory=dict)       # nome do agente -> activity.AgentActivity (separado da conexao)
     p2s: object | None = None                          # p2s_sessions.P2SView (sessoes + locks), so leitura
+    host: object | None = None                         # host_telemetry.HostSample (CPU/RAM/discos reais); None = nao lido
 
     def agents(self) -> list[AgentStatus]:
         return [self.claude, self.github]
