@@ -421,10 +421,13 @@ def collect_snapshot(procs_fn=list_processes, gh=run_gh, cache: GithubCache | No
     from agent_bar.benchmark import benchmark_from_env
 
     benchmark = benchmark_from_env()
+    from agent_bar.p2s_sessions import collect_p2s
+
+    p2s = collect_p2s()
     refs = [(r.repo, r.number) for r in pr_queue.rows if r.repo and r.state != "rascunho"]
     store = Path(observation.db_path) if observation.db_path else None
     afetch = lambda: _approvals_for(pr_queue, runs, store, memo=approval_memo, gh=gh)  # noqa: E731
     approvals = approval_cache.get("approvals:" + ",".join(f"{a}#{b}" for a, b in refs), afetch) if approval_cache else afetch()
     return Snapshot(at=n.isoformat(), claude=claude, github=github, backlog=counts, backlog_error=board.error,
                     backlog_synced=board.synced, observation=observation, pr_queue=pr_queue, runs=runs, board=board,
-                    approvals=approvals, benchmark=benchmark)
+                    approvals=approvals, benchmark=benchmark, p2s=p2s)

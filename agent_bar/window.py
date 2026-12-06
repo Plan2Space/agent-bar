@@ -217,6 +217,39 @@ def inbox_html(inbox: Inbox) -> str:
     return f"{head} ({len(inbox.items)}){extra}{when}<br>" + "<br>".join(rows)
 
 
+def p2s_html(view, q, now: dt.datetime | None = None) -> str:
+    """Sessoes P2S (CHECKPOINT.md), locks e PRs abertas por repo. So leitura; o que o arquivo nao declara aparece como tal."""
+    n = now or dt.datetime.now(dt.timezone.utc)
+
+    def ago(t: dt.datetime) -> str:
+        return age_text(max(0, int((n - t).total_seconds())))
+    if view is None:
+        out = ["<b>Sessões P2S</b> <span style='color:#8a8f98'>não coletado</span>"]
+    elif view.error:
+        out = [f"<b>Sessões P2S</b> <span style='color:#ff9a9b'>indisponível: {esc(view.error)}</span>"]
+    else:
+        out = [f"<b>Sessões P2S</b> {len(view.sessions)}"]
+        for r in view.sessions:
+            wait = f"<br>&nbsp;&nbsp;&nbsp;<span style='color:#ffc233'>esperando: {esc(r.waiting)}</span>" if r.waiting else ""
+            out.append(f"&bull; <b>{esc(r.name)}</b> {esc(r.state)} <span style='color:#8f8f98'>· atualizado há {ago(r.updated)}"
+                       f"<br>&nbsp;&nbsp;&nbsp;{esc(r.title[:80])}</span>{wait}")
+        held = {lk.name: lk for lk in view.locks}
+        names = list(dict.fromkeys(["sketchup.lock", "gpu.lock", *held]))
+        out.append("<b>Locks</b> " + " · ".join(
+            f"{esc(k)}: <span style='color:#ffc233'>{esc(held[k].holder)} há {ago(held[k].since)}</span>" if k in held
+            else f"{esc(k)}: <span style='color:#3ddc84'>livre</span>" for k in names))
+    if q is not None:
+        if q.error and not q.rows:
+            out.append(f"<b>PRs por repo</b> <span style='color:#ff9a9b'>indisponível: {esc(q.error)}</span>")
+        else:
+            by: dict[str, int] = {}
+            for r in q.rows:
+                key = (r.repo or "?").split("/")[-1]
+                by[key] = by.get(key, 0) + 1
+            out.append("<b>PRs por repo</b> " + (" · ".join(f"{esc(k)} {v}" for k, v in sorted(by.items())) or "nenhuma aberta"))
+    return "<br>".join(out)
+
+
 def queue_html(q) -> str:
     """Fila de PRs: contagens por situacao, os que pedem acao com link e o erro explicito quando a leitura falha (nunca um 0 inventado)."""
     if q.error and not q.rows:
@@ -361,6 +394,11 @@ class Details(QWidget):
         self.backlog.setTextFormat(Qt.TextFormat.RichText)
         self.queue.setStyleSheet("color:#e6e6e6;font-size:11px;padding:4px 0")
         lay.addWidget(self.queue)
+        self.p2s = QLabel()                                                      # sessoes P2S + locks + PRs por repo (so leitura)
+        self.p2s.setTextFormat(Qt.TextFormat.RichText)
+        self.p2s.setWordWrap(True)
+        self.p2s.setStyleSheet("color:#e6e6e6;font-size:11px;padding:4px 0")
+        lay.insertWidget(lay.indexOf(self.human) + 1, self.p2s)                  # logo abaixo de "Precisa de voce"
         self.overview = QLabel("Event Store: indisponível · mensagens: indisponíveis")
         self.overview.setWordWrap(True)
         self.overview.setStyleSheet("color:#9facba;font-size:11px;padding:6px 2px")
@@ -524,6 +562,7 @@ class Details(QWidget):
             rows.append(f"{dot(a.level, a.name)} <b>{a.name}</b> {esc(a.label)}{pid}<br><span style='color:#8f8f98'>&nbsp;&nbsp;&nbsp;{esc(a.detail)}</span>")
         self.agents.setText("<br>".join(rows))
         self.queue.setText(queue_html(s.pr_queue))
+        self.p2s.setText(p2s_html(s.p2s, s.pr_queue))
         self.backlog.setText(board_html(s.board))
         obs = s.observation
         if obs.source == "demonstração":
