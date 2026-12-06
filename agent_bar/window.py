@@ -997,8 +997,19 @@ class Bar(QWidget):
         else:
             g = QGuiApplication.primaryScreen().availableGeometry()
             self.move(g.right() - self.width() - 24, g.top() + 24)
+        self._restore_screen_layout()
         for screen in QGuiApplication.screens():                                     # monitor/resolucao mudou: a barra nunca fica fora da tela
             screen.geometryChanged.connect(lambda *_: self._reclamp())
+
+    def _restore_screen_layout(self) -> None:
+        """Na partida, o monitor onde a barra caiu devolve a posicao e a largura que o Felipe deu a ELE (MC-R19)."""
+        key = self._screen_key()
+        saved = self.settings.screen_layouts.get(key) if key else None
+        if saved is None:
+            return
+        self.settings.bar_w = saved["w"]
+        self.move(self._clamped(QPoint(saved["x"], saved["y"])))
+        self._fit_width()
 
     def _reclamp(self) -> None:
         self.move(self._clamped(self.pos()))

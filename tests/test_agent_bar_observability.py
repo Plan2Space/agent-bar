@@ -638,3 +638,16 @@ def test_double_click_on_edge_does_not_toggle_panel_and_layout_cap_is_lru(gui, m
     bar.settings.screen_layouts = {f"K{i}": {"x": 0, "y": 0, "w": 400} for i in range(16)}
     bar._save_screen_layout()
     assert "KNEW" in bar.settings.screen_layouts and "K0" not in bar.settings.screen_layouts
+
+
+def test_startup_restores_position_and_width_saved_for_the_monitor(gui, monkeypatch):  # noqa: F811
+    bar, app, tmp = gui
+    monkeypatch.setattr(type(bar), "_screen_key", lambda self: "M@1x1")
+    bar.settings.screen_layouts = {"M@1x1": {"x": 60, "y": 30, "w": 700}}
+    bar.settings.bar_w = 0
+    bar._restore_screen_layout()
+    assert bar.settings.bar_w == 700 and bar.width() >= 320
+    monkeypatch.setattr(type(bar), "_screen_key", lambda self: "OTHER@1x1")
+    bar.settings.bar_w = 555
+    bar._restore_screen_layout()
+    assert bar.settings.bar_w == 555                                              # monitor sem layout guardado: nada muda
