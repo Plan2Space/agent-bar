@@ -715,7 +715,7 @@ class Details(QWidget):
         self.agents.setText("<br>".join(rows))
         self.queue.setText(queue_html(s.pr_queue))
         self.p2s.setText(p2s_html(s.p2s, s.pr_queue))
-        self.sessions_panel.set_views(views_from_p2s(s.p2s))
+        self.sessions_panel.set_views(views_from_p2s(s.p2s, heartbeats=getattr(s, "heartbeats", None)))
         self.resources_panel.set_resources(getattr(s, "host", None), getattr(s, "gpu", None), time.monotonic())
         self.backlog.setText(board_html(s.board))
         obs = s.observation
@@ -1107,9 +1107,9 @@ class Bar(QWidget):
         self._layout_engines()
         self._tick_clocks()
 
-    def _apply_sessions(self, view) -> None:
+    def _apply_sessions(self, view, heartbeats=None) -> None:
         """Um chip por sessao P2S ativa (checkpoint). Nada de sessao -> nenhum chip. O clique abre o painel."""
-        rows, extra = bar_sessions(view)
+        rows, extra = bar_sessions(view, heartbeats=heartbeats)
         keep = {r.id for r in rows}
         for sid in list(self.session_chips):
             if sid not in keep:
@@ -1233,7 +1233,7 @@ class Bar(QWidget):
         self.pr.setText(f"PRs {len(q.rows)}" if not (q.error and not q.rows) else "PRs ?")
         self.pr.setToolTip("fila de PRs da org: " + (", ".join(f"{k} {v}" for k, v in q.counts().items()) or "nenhum aberto")
                            + (f" (erro: {q.error})" if q.error else ""))
-        self._apply_sessions(s.p2s)
+        self._apply_sessions(s.p2s, getattr(s, "heartbeats", None))
         self._apply_resources(s)
         chip, tip = p2s_strip_text(s.p2s)
         self.p2s_chip.setText(chip)

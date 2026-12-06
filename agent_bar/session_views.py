@@ -13,6 +13,7 @@ import datetime as dt
 from agent_bar.activity import Activity
 from agent_bar.cockpit.ui.mission import SessionView
 from agent_bar.p2s_sessions import P2SView, SessionRow
+from agent_bar.session_heartbeats import merge_views
 
 CHIP_MAX = 3                                   # chips na faixa; o resto vira "+N"
 SHOW_WITHIN_S = 24 * 3600.0                    # sessão sem atualização há mais que isto não ocupa a faixa
@@ -36,11 +37,13 @@ def to_view(row: SessionRow, now: dt.datetime) -> SessionView:
                        extra={"declared": row.state})
 
 
-def bar_sessions(view: P2SView | None, now: dt.datetime | None = None) -> tuple[list[SessionView], int]:
-    """(chips visíveis, quantas ficaram de fora). Só sessões não concluídas e atualizadas nas últimas 24 h."""
-    if view is None or view.error:
-        return [], 0
+def bar_sessions(view: P2SView | None, now: dt.datetime | None = None,
+                 heartbeats: dict | None = None) -> tuple[list[SessionView], int]:
+    """(chips visíveis, quantas ficaram de fora). Só sessões não concluídas e atualizadas nas últimas 24 h.
+    Heartbeat (se existir) vence o checkpoint da mesma sessão; sessão só com heartbeat também aparece."""
     t = now or dt.datetime.now(dt.timezone.utc)
-    live = [to_view(r, t) for r in view.sessions
-            if r.state != "concluída" and (t - r.updated).total_seconds() <= SHOW_WITHIN_S]
+    rows = [] if view is None or view.error else [r for r in view.sessions
+                                                   if r.state != "concluída" and (t - r.updated).total_seconds() <= SHOW_WITHIN_S]
+    live = merge_views([to_view(r, t) for r in rows], heartbeats, t)
+    live = [v for v in live if v.state is not Activity.IDLE]                  # ociosa/concluída não ocupa a faixa (fica no painel)
     return live[:CHIP_MAX], max(0, len(live) - CHIP_MAX)
