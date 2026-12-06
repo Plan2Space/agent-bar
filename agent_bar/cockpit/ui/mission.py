@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, Qt, QTimer
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
@@ -253,12 +253,42 @@ def meter_model(value: float | None, limit: float | None = None, unit: str = "%"
     return MeterModel(text, frac, role)
 
 
+def _draw_meter_icon(p: QPainter, r: QRectF, kind: str, color) -> None:
+    """Glifos de 12 px desenhados com formas (CPU = chip, RAM = pente, disco = cilindro, GPU = placa, VRAM = chip)."""
+    p.save()
+    pen = QPen(color)
+    pen.setWidthF(1.2)
+    p.setPen(pen)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    x, y, w, h = r.x(), r.y(), r.width(), r.height()
+    if kind == "cpu":
+        p.drawRect(QRectF(x + 2.5, y + 2.5, w - 5, h - 5))
+        for i in (4.0, 8.0):
+            p.drawLine(QPointF(x + i, y), QPointF(x + i, y + 2.5))
+            p.drawLine(QPointF(x + i, y + h - 2.5), QPointF(x + i, y + h))
+    elif kind in ("ram", "vram"):
+        p.drawRect(QRectF(x, y + 3, w, h - 6))
+        for i in (3.0, 6.0, 9.0):
+            p.drawLine(QPointF(x + i, y + 3), QPointF(x + i, y + h - 3))
+    elif kind == "disk":
+        p.drawEllipse(QRectF(x + 1, y + 1, w - 2, 4))
+        p.drawLine(QPointF(x + 1, y + 3), QPointF(x + 1, y + h - 3))
+        p.drawLine(QPointF(x + w - 1, y + 3), QPointF(x + w - 1, y + h - 3))
+        p.drawArc(QRectF(x + 1, y + h - 5, w - 2, 4), 180 * 16, 180 * 16)
+    elif kind == "gpu":
+        p.drawRect(QRectF(x, y + 2, w, h - 5))
+        p.drawEllipse(QRectF(x + 3, y + 4, 5, 5))
+        p.drawLine(QPointF(x + 1, y + h - 1), QPointF(x + w - 1, y + h - 1))
+    p.restore()
+
+
 class ResourceMeter(QWidget):
     """Rótulo + valor + barra. A barra some (só trilho) quando a fração não é confiável."""
 
-    def __init__(self, label: str, parent: QWidget | None = None):
+    def __init__(self, label: str, parent: QWidget | None = None, icon: str | None = None):
         super().__init__(parent)
         self.label = label
+        self.icon = icon                                  # cpu | ram | disk | gpu | vram | None (glifo vetorial, sem fonte)
         self.model = meter_model(None)
         self.setMinimumSize(160, 18)
         _themed(self)
@@ -273,10 +303,13 @@ class ResourceMeter(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         h = self.height()
-        label_w = max(34.0, self.width() * 0.14)
+        icon_w = 18.0 if self.icon else 0.0
+        label_w = icon_w + max(34.0, self.width() * 0.14, self.fontMetrics().horizontalAdvance(self.label) + 8.0)
         text_w = self.width() * 0.52
+        if self.icon:
+            _draw_meter_icon(p, QRectF(0, h / 2 - 6, 12, 12), self.icon, _color("text_muted"))
         p.setPen(_color("text"))
-        p.drawText(QRectF(0, 0, label_w, h), Qt.AlignmentFlag.AlignVCenter, self.label)
+        p.drawText(QRectF(icon_w, 0, label_w - icon_w, h), Qt.AlignmentFlag.AlignVCenter, self.label)
         p.setPen(_color("text_muted") if self.model.fraction is None else _color("text"))
         p.drawText(QRectF(label_w, 0, text_w - 6, h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
                    self.model.text)

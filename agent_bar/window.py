@@ -65,7 +65,7 @@ from agent_bar.inbox import Inbox, human_inbox, waited
 from agent_bar.models import Level, Snapshot
 from agent_bar.operations_view import OperationsView
 from agent_bar.agent_roles import load_roles
-from agent_bar.panel_cards import LocksCard, ResourcesPanel, RolesCard, SessionsPanel, card_title, views_from_p2s
+from agent_bar.panel_cards import CARD_CSS, LocksCard, ResourcesPanel, RolesCard, SessionsPanel, card_title, views_from_p2s
 from agent_bar.resource_strip import strip_model
 from agent_bar.session_views import bar_sessions
 from agent_bar.trace_view import live_vray_mode, render_progress
@@ -654,10 +654,17 @@ class Details(QWidget):
         lay.addWidget(self.human)
         self.sessions_panel = SessionsPanel(self.body)                          # cards por estado (MC-R07)
         lay.addWidget(self.sessions_panel)
+        self.resources_card = QFrame(self.body)                                 # card com moldura como os demais
+        self.resources_card.setObjectName("card")
+        self.resources_card.setStyleSheet(CARD_CSS)
+        rc = QVBoxLayout(self.resources_card)
+        rc.setContentsMargins(12, 10, 12, 10)
+        rc.setSpacing(6)
         self.resources_title = card_title("Uso de recursos (atual)")
-        lay.addWidget(self.resources_title)
-        self.resources_panel = ResourcesPanel(self.body)                        # medidores reais (MC-R16)
-        lay.addWidget(self.resources_panel)
+        rc.addWidget(self.resources_title)
+        self.resources_panel = ResourcesPanel(self.resources_card)              # medidores reais (MC-R16)
+        rc.addWidget(self.resources_panel)
+        lay.addWidget(self.resources_card)
         self.agents, self.backlog = QLabel(), QLabel()
         for w in (self.agents, self.backlog):
             w.setTextFormat(Qt.TextFormat.RichText)
@@ -697,11 +704,11 @@ class Details(QWidget):
         left, right = QVBoxLayout(), QVBoxLayout()                               # coluna esquerda: sessões; direita: cards de contexto
         left.setSpacing(4)
         right.setSpacing(8)
-        for w in (self.sessions_panel, self.roles_card, self.locks_card, self.resources_title, self.resources_panel):
+        for w in (self.sessions_panel, self.roles_card, self.locks_card, self.resources_card):
             lay.removeWidget(w)
         left.addWidget(self.sessions_panel)
         left.addStretch(1)
-        for w in (self.roles_card, self.locks_card, self.resources_title, self.resources_panel):
+        for w in (self.roles_card, self.locks_card, self.resources_card):
             right.addWidget(w)
         right.addStretch(1)
         self.columns = QHBoxLayout()
@@ -759,8 +766,7 @@ class Details(QWidget):
     def apply_prefs(self) -> None:
         p = self.bar._prefs()
         self.sessions_panel.setVisible(p.show["sessions"])
-        self.resources_panel.setVisible(p.show["resources"])
-        self.resources_title.setVisible(p.show["resources"])
+        self.resources_card.setVisible(p.show["resources"])
         self.queue.setVisible(p.show["prs"])
         self.locks_card.setVisible(p.show["locks"])                              # sessoes = cards, PRs/sessoes = rodape
         self.summary.setVisible(p.show["sessions"] or p.show["prs"])

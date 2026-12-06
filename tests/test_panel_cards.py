@@ -83,3 +83,33 @@ def test_done_group_is_hidden_unless_asked():
     p.set_views([_v("a", Activity.IDLE), _v("b", Activity.UNKNOWN)])
     assert set(p.cards) == {"a", "b"}
     p.deleteLater()
+
+
+def test_old_checkpoint_only_sessions_collapse_into_one_history_line():
+    import dataclasses
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    p = SessionsPanel()
+    old = dataclasses.replace(_v("old", Activity.UNKNOWN), source="checkpoint", updated_age_s=3 * 86400.0)
+    fresh = dataclasses.replace(_v("new", Activity.UNKNOWN), source="checkpoint", updated_age_s=3600.0)
+    beat = dataclasses.replace(_v("hb", Activity.RUNNING), source="heartbeat", heartbeat_age_s=5.0)
+    p.set_views([old, fresh, beat])
+    assert set(p.cards) == {"new", "hb"}
+    assert p.history.text() == "Histórico (1)" and not p.history.isHidden()
+    p.set_views([fresh])
+    assert p.history.isHidden()
+    p.deleteLater()
+
+
+def test_resource_meters_carry_an_icon_and_every_icon_paints():
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    r = ResourcesPanel()
+    r.set_resources(None, None, 1.0)
+    assert {k: m.icon for k, m in r.meters.items()} == {"cpu": "cpu", "ram": "ram", "gpu_temp": "gpu", "gpu_vram": "vram"}
+    m = r.meters["gpu_temp"]
+    m.resize(260, 18)
+    for kind in ("cpu", "ram", "disk", "gpu", "vram"):
+        m.icon = kind
+        m.grab()                                                              # paints without raising
+    r.deleteLater()
