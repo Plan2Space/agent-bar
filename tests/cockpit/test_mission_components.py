@@ -339,3 +339,39 @@ def test_session_card_text_is_readable_on_its_own_surface_in_every_theme(qapp, m
         if (hi + 0.05) / (lo + 0.05) < 4.5:
             bad.append(theme.key)
     assert not bad, bad
+
+
+def test_session_card_uses_session_words_letter_badge_and_progress_text(qapp):
+    card = M.SessionCard(_view(letter="r", progress=M.progress_model(current=5, total=8, unit="câmeras")))
+    assert card.status.text() == "EM EXECUÇÃO" and card.letter.text() == "R" and "Render Final" in card.title.text()
+    assert card.ptext.text() == "62% (5/8 câmeras)"                           # texto só do que o modelo prova
+    done = M.SessionCard(_view(state=Activity.IDLE, started=None))
+    assert done.status.text() == "CONCLUÍDA"
+    unk = M.SessionCard(_view(state=Activity.UNKNOWN, started=None))
+    assert unk.status.text() == "DESCONHECIDO"                                # estado desconhecido não ganha palavra de sessão
+    assert unk.ptext.text() == "sem medida" and unk.bar.model.fraction is None     # sem medida nem atividade: não diz "em andamento"
+    assert not unk.bar.animating
+    run = M.SessionCard(_view())
+    assert run.ptext.text() == "em andamento" and run.bar.animating                # ativo sem medida: indeterminado
+
+
+def test_session_card_letter_badge_text_is_readable_on_its_accent_in_every_theme(qapp, monkeypatch):
+    import re
+    from types import SimpleNamespace
+
+    from PySide6.QtGui import QColor
+
+    from agent_bar.cockpit.ui.theme import catalog as C
+
+    card = M.SessionCard(_view())
+    bad = []
+    for theme in C.THEMES:
+        monkeypatch.setattr(M, "manager", lambda t=theme: SimpleNamespace(current=t, on_change=lambda *_: None))
+        card.on_theme()
+        m = re.search(r"QLabel#letter \{ background: rgb\((\d+),(\d+),(\d+)\); color: rgb\((\d+),(\d+),(\d+)\)", card.styleSheet())
+        v = list(map(int, m.groups()))
+        hi, lo = sorted((M._luminance(QColor(*v[:3])), M._luminance(QColor(*v[3:]))), reverse=True)
+        if (hi + 0.05) / (lo + 0.05) < 4.5:
+            bad.append((theme.key, round((hi + 0.05) / (lo + 0.05), 2)))
+    card.deleteLater()
+    assert not bad, bad

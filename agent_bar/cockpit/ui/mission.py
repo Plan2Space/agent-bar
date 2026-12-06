@@ -56,6 +56,24 @@ def _color(role: str) -> QColor:
     return QColor(manager().current.color(role))
 
 
+def _luminance(c: QColor) -> float:
+    f = lambda v: v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4  # noqa: E731
+    return 0.2126 * f(c.redF()) + 0.7152 * f(c.greenF()) + 0.0722 * f(c.blueF())
+
+
+def _badge_colors(bg: QColor) -> tuple[QColor, str]:
+    """(fundo, texto) do selo: texto branco ou quase-preto (o de maior contraste WCAG); se ainda ficar abaixo de 4,5:1,
+    o fundo é escurecido/clareado em passos até passar (luminosidade HSL não mede contraste)."""
+    dark = QColor(20, 20, 24)
+    for _ in range(12):
+        lb = _luminance(bg)
+        white, black = (1.0 + 0.05) / (lb + 0.05), (lb + 0.05) / (_luminance(dark) + 0.05)
+        if max(white, black) >= 4.5:
+            return bg, "rgb(255,255,255)" if white >= black else "rgb(20,20,24)"
+        bg = bg.darker(108) if white >= black else bg.lighter(108)
+    return bg, "rgb(255,255,255)" if white >= black else "rgb(20,20,24)"
+
+
 # ------------------------------------------------------------------------------------------------ StatusIndicator
 STATUS_ROLE = {
     Activity.IDLE: "text_muted", Activity.RUNNING: "success", Activity.BACKGROUND_RUNNING: "info",
@@ -368,6 +386,9 @@ class WorkflowProgress(QWidget):
         failed = any(s is StepState.FAILED for _, s in self.steps)
         p.setBrush(_color("danger" if failed else "success"))
         if self.model.fraction is None:
+            if not self.animating:                                            # sem medida e sem atividade: só o trilho (nunca um trecho verde parado)
+                p.end()
+                return
             x = (self.offset - 0.3) * r.width()
             p.drawRoundedRect(QRectF(max(0.0, x), 0, min(r.width() * 0.3, r.width() - max(0.0, x)), r.height()),
                               rad, rad)
@@ -628,6 +649,17 @@ class SessionChip(QWidget):
         p.end()
 
 
+SESSION_WORD = {Activity.IDLE: "concluída", Activity.RUNNING: "em execução", Activity.BACKGROUND_RUNNING: "em execução (2º plano)"}
+
+
+class SessionStatusIndicator(StatusIndicator):
+    """Selo do card de sessão: usa as palavras da sessão ("EM EXECUÇÃO"/"CONCLUÍDA"); os demais estados mantêm o rótulo comum."""
+
+    def pill(self) -> tuple[str, str]:
+        word, role = status_model(self.state)
+        return SESSION_WORD.get(self.state, word.lower()).upper(), role
+
+
 class SessionCard(QWidget):
     """Card de sessão: cabeçalho (letra, nome, estado, tempo), barra de progresso e corpo expansível."""
 
@@ -638,26 +670,37 @@ class SessionCard(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(10, 8, 10, 8)
         head = QHBoxLayout()
+        self.letter = QLabel()
+        self.letter.setObjectName("letter")                                   # selo quadrado com a letra da sessão
+        self.letter.setFixedSize(26, 26)
+        self.letter.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.letter.setTextFormat(Qt.TextFormat.PlainText)
         self.title = QLabel()
         self.title.setTextFormat(Qt.TextFormat.PlainText)
-        self.status = StatusIndicator(Activity.UNKNOWN)
+        self.status = SessionStatusIndicator(Activity.UNKNOWN)
         self.toggle = QPushButton("▸")
         self.toggle.setFixedWidth(24)
         self.toggle.setToolTip("Expandir / recolher")
         self.toggle.clicked.connect(self._on_toggle)                          # método (não lambda): não prende o card
+        head.addWidget(self.letter)
         head.addWidget(self.title, 1)
         head.addWidget(self.status)
         head.addWidget(self.toggle)
         self.sub = QLabel()
         self.sub.setTextFormat(Qt.TextFormat.PlainText)
         self.bar = WorkflowProgress()
+        self.ptext = QLabel()                                                 # texto do progresso (só o que o modelo prova)
+        self.ptext.setTextFormat(Qt.TextFormat.PlainText)
+        prow = QHBoxLayout()
+        prow.addWidget(self.bar, 1)
+        prow.addWidget(self.ptext)
         self.body = QLabel()
         self.body.setTextFormat(Qt.TextFormat.PlainText)
         self.body.setWordWrap(True)
         self.body.setVisible(False)
         lay.addLayout(head)
         lay.addWidget(self.sub)
-        lay.addWidget(self.bar)
+        lay.addLayout(prow)
         lay.addWidget(self.body)
         _themed(self)
         self.on_theme()
@@ -666,18 +709,24 @@ class SessionCard(QWidget):
     def on_theme(self) -> None:
         """O card pinta a superfície com o tema; os rótulos usam o texto do MESMO tema (nunca o cinza herdado do painel)."""
         c = _color("text")
-        self.setStyleSheet(f"QLabel {{ color: rgb({c.red()},{c.green()},{c.blue()}); }}")
+        a = _color("accent")
+        a, fg = _badge_colors(a)                                                            # texto legível sobre o selo em qualquer tema
+        self.setStyleSheet(f"QLabel {{ color: rgb({c.red()},{c.green()},{c.blue()}); }}"
+                           f"QLabel#letter {{ background: rgb({a.red()},{a.green()},{a.blue()}); color: {fg};"
+                           f" border-radius: 5px; font-weight: bold; }}")
 
     def update_view(self, view: SessionView, now: float) -> None:
         self.view = view
         st = effective_state(view)
-        self.title.setText(f"{(view.letter or view.name[:1]).upper()}  {view.name}"
-                           + (f"   {session_elapsed(view, now)}" if view.started is not None else ""))
+        self.letter.setText((view.letter or view.name[:1]).upper())
+        self.title.setText(view.name + (f"   {session_elapsed(view, now)}" if view.started is not None else ""))
         self.status.set_state(st)
         self.sub.setText(" · ".join(x for x in (", ".join(view.agents), view.goal, view.task) if x))
         self.sub.setVisible(bool(self.sub.text()))
         active = st in SPINNING
-        self.bar.set_model(view.progress if view.progress is not None else progress_model(), active)
+        model = view.progress if view.progress is not None else progress_model()
+        self.bar.set_model(model, active)
+        self.ptext.setText(model.text if model.fraction is not None or active else "sem medida")
         self.body.setText("\n".join(f"{k}: {v}" for k, v in card_rows(view, now)))
         self.update()
 
