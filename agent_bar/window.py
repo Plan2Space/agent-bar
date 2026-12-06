@@ -74,7 +74,7 @@ BTN_CSS = ("QPushButton{background:#2a2a30;color:#ddd;border:0;border-radius:6px
            "QPushButton:hover{background:#3a3a44}QPushButton:disabled{color:#666}")
 
 
-AGENT_COLOR = {"Claude": "#d97757", "GitHub": "#e6e6e6"}
+AGENT_COLOR = {"Claude": "#d97757", "GitHub": "#e6e6e6", "Ollama": "steelblue", "Codex": "mediumpurple"}
 BAR_W = 640
 SCREEN_MARGIN = 40                                                               # a barra nunca passa disto da largura do monitor
 ENGINE_MAX = 2                                                                   # chips do motor na faixa; o resto vira +N
@@ -92,6 +92,11 @@ def custom_logo(name: str) -> QPixmap | None:
     if name not in _CUSTOM:
         f = icons_dir() / f"{name.lower()}.png"
         pm = QPixmap(str(f)) if f.is_file() else None
+        if (pm is None or pm.isNull()) and name in LOCAL_EXE:                  # icone do proprio executavel instalado (local)
+            exe = LOCAL_EXE[name]()
+            if exe.is_file():
+                ic = QFileIconProvider().icon(QFileInfo(str(exe)))
+                pm = None if ic.isNull() else ic.pixmap(64, 64)
         _CUSTOM[name] = pm if pm is not None and not pm.isNull() else None
     return _CUSTOM[name]
 
@@ -124,7 +129,24 @@ def _logo_orbit(p: QPainter, size: float, phase: int, color: str) -> None:
     p.drawEllipse(QPointF(size / 2 + math.cos(a) * size * 0.38, size / 2 + math.sin(a) * size * 0.38), size * 0.11, size * 0.11)
 
 
-LOGO_PAINTERS = {"Claude": _logo_claude, "GitHub": _logo_orbit}
+def _logo_mono(text: str):
+    def paint(p: QPainter, size: float, phase: int, color: str) -> None:        # noqa: ARG001
+        """Monograma neutro: usado so quando o executavel local nao tem icone proprio (dito na matriz)."""
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(color))
+        p.drawEllipse(QRectF(0, 0, size, size))
+        f = p.font()
+        f.setPixelSize(max(6, int(size * 0.45)))
+        f.setBold(True)
+        p.setFont(f)
+        p.setPen(QColor(30, 30, 34))
+        p.drawText(QRectF(0, 0, size, size), Qt.AlignmentFlag.AlignCenter, text)
+    return paint
+
+
+LOGO_PAINTERS = {"Claude": _logo_claude, "GitHub": _logo_orbit, "Ollama": _logo_mono("OL"), "Codex": _logo_mono("CX")}
+LOCAL_EXE = {"Ollama": lambda: Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama" / "ollama app.exe"}   # Codex: shim npm sem icone
+LOCAL_AGENTS = ("Ollama", "Codex")
 
 
 STALE_S = 120.0                                                                  # leitura de atividade mais velha que isso = STALE
@@ -839,7 +861,8 @@ class Bar(QWidget):
         lay = QHBoxLayout(self)
         lay.setContentsMargins(16, 6, 12, 6)
         lay.setSpacing(14)
-        for name in ("Claude", "GitHub"):
+        self.agent_boxes: dict[str, QWidget] = {}
+        for name in ("Claude", "GitHub", *LOCAL_AGENTS):
             icon = StatusIcon(name)
             lb = QLabel(name)
             lb.setStyleSheet("color:#f0f0f0;font-size:13px;font-weight:600")
@@ -857,7 +880,15 @@ class Bar(QWidget):
             chip.setSpacing(5)
             chip.addLayout(col_)
             chip.addWidget(lb)
-            lay.addLayout(chip)
+            if name in LOCAL_AGENTS:                                             # so aparecem quando o snapshot tem leitura real
+                box = QWidget()
+                chip.setContentsMargins(0, 0, 0, 0)
+                box.setLayout(chip)
+                box.setVisible(False)
+                self.agent_boxes[name] = box
+                lay.addWidget(box)
+            else:
+                lay.addLayout(chip)
         self.pr = QLabel("PRs -")
         self.pr.setStyleSheet("color:#bdbdc4;font-size:12px")
         lay.addWidget(self.pr)
@@ -1347,7 +1378,7 @@ class Bar(QWidget):
 
     def _check_stale(self) -> None:
         if self.snap is not None:
-            for a in self.snap.agents():
+            for a in [*self.snap.agents(), *self.snap.local_agents()]:
                 self._apply_activity(a)
             self._sync_animation()
 
@@ -1536,6 +1567,10 @@ class Bar(QWidget):
     def on_snapshot(self, s: Snapshot) -> None:
         self.snap = s
         self.gear.setText("DEMO" if s.observation.source == "demonstração" else "&#9881;")
+        for a in s.local_agents():
+            live = a.level is not Level.GRAY                                     # conectado/atencao; desligado ou ausente nao ocupa a barra
+            self.agent_boxes[a.name].setVisible(live and not self.settings.minimized)
+            self._apply_activity(a)
         for a in s.agents():
             self._apply_activity(a)
             if self.settings.notifications and self.tray and a.level is Level.RED and self._levels.get(a.name) not in (None, Level.RED):

@@ -250,10 +250,10 @@ def test_logo_spins_only_with_proven_activity_not_with_connection_color(gui):  #
 
 def test_each_agent_has_its_own_logo_painter_and_the_animation_advances(gui):  # noqa: F811
     from agent_bar import window as w
-    from agent_bar.activity import Activity
+    from agent_bar.activity import Activity, AgentActivity
     from agent_bar.models import Level
     bar, app, tmp = gui
-    assert set(w.LOGO_PAINTERS) == {"Claude", "GitHub"}
+    assert set(w.LOGO_PAINTERS) == {"Claude", "GitHub", "Ollama", "Codex"}
     icon = bar.icons["Claude"]
     icon.set_state(Level.GREEN, Activity.RUNNING)
     before = icon.phase
@@ -352,7 +352,7 @@ def _p2s(*rows):
 
 def test_checkpoint_sessions_map_honestly_and_never_claim_to_run():
     from agent_bar import session_views as sv
-    from agent_bar.activity import Activity
+    from agent_bar.activity import Activity, AgentActivity
     view = _p2s(("P2S-S1-A-RENDER", "RENDER (EM CURSO)", "em curso", 60, None),
                 ("P2S-S1-B-GATES", "GATES aguardando revisão", "aguardando", 120, "aguardando revisão"),
                 ("P2S-S1-C-FEITA", "FEITA DONE", "concluída", 10, None),
@@ -836,3 +836,20 @@ def test_bar_shows_render_progress_from_live_spans_and_hides_it_otherwise(gui, m
     monkeypatch.setattr(W, "render_progress", lambda runs, now: None)
     bar.on_snapshot(s)
     assert bar.workflow.text() == ""
+
+def test_ollama_and_codex_icons_show_only_with_real_connection_and_keep_activity_separate(gui):  # noqa: F811
+    from agent_bar.activity import Activity, AgentActivity
+    from agent_bar.models import AgentStatus, Level
+    bar, app, tmp = gui
+    s = snap(tmp)
+    s.ollama = AgentStatus("Ollama", Level.GRAY, "Desligado", "servidor local :11434 nao respondeu")
+    s.codex = AgentStatus("Codex", Level.GRAY, "Nao instalado", "CLI nao encontrada")
+    bar.on_snapshot(s)
+    assert not bar.agent_boxes["Ollama"].isVisibleTo(bar) and not bar.agent_boxes["Codex"].isVisibleTo(bar)
+    s.ollama = AgentStatus("Ollama", Level.GREEN, "Conectado", "servidor local :11434 respondeu")
+    s.activity = {**s.activity, "Ollama": AgentActivity(Activity.IDLE, lines=["nenhum modelo carregado"])}
+    bar.on_snapshot(s)
+    assert bar.agent_boxes["Ollama"].isVisibleTo(bar)
+    ic = bar.icons["Ollama"]
+    assert ic.level is Level.GREEN and ic.activity is Activity.IDLE and not ic.working        # conectado != trabalhando
+    assert "nenhum modelo carregado" in ic.toolTip() and "conexão" in ic.toolTip()
