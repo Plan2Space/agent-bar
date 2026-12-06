@@ -1,0 +1,56 @@
+"""MC-03: panel cards group by honest state; resource meters show only what was read."""
+import pytest
+
+from agent_bar import gpu_telemetry as G
+from agent_bar import host_telemetry as H
+from agent_bar.activity import Activity
+from agent_bar.cockpit.ui.mission import SessionView
+from agent_bar.panel_cards import ResourcesPanel, SessionsPanel, group_of, group_sessions
+
+
+def _v(i, st, **kw):
+    return SessionView(id=i, name=i, state=st, **kw)
+
+
+def test_group_of_never_puts_declared_running_without_heartbeat_under_running():
+    assert group_of(Activity.UNKNOWN) == "unk"
+    assert group_of(Activity.WAITING_DEPENDENCY) == "need" and group_of(Activity.RUNNING) == "run"
+    assert group_of(Activity.IDLE) == "idle" and group_of(Activity.FAILED) == "need"
+
+
+def test_stale_heartbeat_moves_a_running_session_to_attention():
+    g = group_sessions([_v("a", Activity.RUNNING, heartbeat_age_s=9999.0), _v("b", Activity.RUNNING, heartbeat_age_s=1.0)])
+    assert [v.id for v in g["need"]] == ["a"] and [v.id for v in g["run"]] == ["b"]
+
+
+def test_sessions_panel_headers_cards_and_reuse(qtbot=None):
+    pytest.importorskip("PySide6")
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    p = SessionsPanel()
+    p.set_views([_v("a", Activity.WAITING_DEPENDENCY), _v("b", Activity.UNKNOWN)])
+    assert set(p.cards) == {"a", "b"} and p.headers["need"].text() == "Precisa de atenção (1)"
+    assert not p.headers["need"].isHidden() and p.headers["run"].isHidden() and p.empty.isHidden()
+    first = p.cards["a"]
+    p.set_views([_v("a", Activity.IDLE)])
+    assert p.cards["a"] is first and "b" not in p.cards and not p.headers["idle"].isHidden()
+    p.set_views([])
+    assert not p.empty.isHidden() and p.cards == {}
+    p.deleteLater()
+
+
+def test_resources_panel_unknown_is_not_zero():
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    r = ResourcesPanel()
+    r.set_resources(None, None, 1.0)
+    assert r.meters["cpu"].model.text == "desconhecido" and r.meters["gpu_temp"].model.fraction is None
+    assert r.source.text() == "GPU: sem leitura"
+    host = H.HostSample(taken_s=1.0, cpu_pct=50.0, ram_used_mib=2048.0, ram_total_mib=4096.0,
+                        disks=(H.DiskUse("E:\\", 500.0, 1000.0),))
+    gpu = G.GpuView(G.SMI_LABEL, 1.0, temp_c=60.0, vram_used_mib=1024.0, vram_total_mib=4096.0)
+    r.set_resources(host, gpu, 2.0)
+    assert r.meters["cpu"].model.text == "50%" and "2 / 4 GB" in r.meters["ram"].model.text and "disk:E:\\" in r.meters
+    r.set_resources(host, gpu, 30.0)                                       # GPU vencida
+    assert r.meters["gpu_temp"].model.fraction is None and "vencida" in r.source.text()
+    r.deleteLater()

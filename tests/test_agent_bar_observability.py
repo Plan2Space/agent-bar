@@ -426,3 +426,16 @@ def test_resource_strip_shows_measured_values_and_hides_when_minimized(gui):  # 
     s.host = None
     bar.on_snapshot(s)
     assert bar.resources.isHidden()
+
+
+def test_panel_groups_session_cards_and_shows_resource_meters(gui):  # noqa: F811
+    from agent_bar import host_telemetry as H
+    bar, app, tmp = gui
+    s = snap(tmp)
+    s.p2s = _p2s(("P2S-S1-A-RENDER", "RENDER", "em curso", 60, None), ("P2S-S1-B-GATES", "GATES", "aguardando", 60, "revisão"))
+    s.host = H.HostSample(taken_s=1.0, cpu_pct=30.0, ram_used_mib=1024.0, ram_total_mib=4096.0)
+    bar.on_snapshot(s)
+    sp = bar.details.sessions_panel
+    assert set(sp.cards) == {"P2S-S1-A-RENDER", "P2S-S1-B-GATES"}
+    assert sp.headers["need"].text() == "Precisa de atenção (1)" and sp.headers["unk"].text() == "Sem confirmação (1)"
+    assert bar.details.resources_panel.meters["cpu"].model.text == "30%"

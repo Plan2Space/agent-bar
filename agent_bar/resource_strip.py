@@ -15,7 +15,7 @@ DASH = "—"
 
 @dataclass(frozen=True)
 class StripModel:
-    text: str          # "CPU 28% · RAM 59% · GPU 54 °C · E: 71%"
+    text: str          # "CPU 28% · RAM 59% · E: 71% · GPU 54 °C"
     tooltip: str
     visible: bool      # False quando nada foi lido (nem host nem GPU)
 
@@ -40,7 +40,8 @@ def strip_model(host: HostSample | None, gpu: GpuView | None, now_s: float) -> S
         tips.append(f"RAM: {_gib(host.ram_used_mib)} / {_gib(host.ram_total_mib)} GB")
         for d in host.disks:
             pct = 100.0 * d.used_mib / d.total_mib if d.total_mib else None
-            tips.append(f"Disco {d.name}: {_gib(d.used_mib)} / {_gib(d.total_mib)} GB ({_pct(pct)})")
+            size = f"{_gib(d.used_mib)} / {_gib(d.total_mib)} GB" if d.total_mib else DASH
+            tips.append(f"Disco {d.name}: {size} ({_pct(pct)})")
         if host.disks:
             worst = max(host.disks, key=lambda d: d.used_mib / d.total_mib if d.total_mib else 0.0)
             if worst.total_mib:
@@ -52,8 +53,9 @@ def strip_model(host: HostSample | None, gpu: GpuView | None, now_s: float) -> S
         else:
             temp = DASH if gpu.temp_c is None else f"{round(gpu.temp_c)} °C"
             parts.append(f"GPU {temp}")
-            tips.append(f"GPU {gpu.name or ''}: {temp}, util {_pct(gpu.util_pct)}, "
-                        f"VRAM {_gib(gpu.vram_used_mib)} / {_gib(gpu.vram_total_mib)} GB".replace("GPU :", "GPU:"))
+            label = f"GPU {gpu.name}:" if gpu.name else "GPU:"
+            tips.append(f"{label} {temp}, util {_pct(gpu.util_pct)}, "
+                        f"VRAM {_gib(gpu.vram_used_mib)} / {_gib(gpu.vram_total_mib)} GB")
             tips.append(f"Origem: {gpu.source}")
     else:
         parts.append(f"GPU {DASH}")
