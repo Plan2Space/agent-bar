@@ -53,6 +53,7 @@ def no_host_state(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(empty / "claude"))
     monkeypatch.setenv("AGENT_BAR_P2S_ROOT", str(empty / "p2s"))
     monkeypatch.setenv("AGENT_BAR_CLAUDE_TASKS", str(empty / "tasks"))
+    monkeypatch.setenv("AGENT_BAR_SETTINGS", str(empty / "settings.json"))   # nenhum teste grava o settings.json real do dono
 
 
 @pytest.fixture(autouse=True)
