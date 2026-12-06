@@ -60,6 +60,7 @@ from agent_bar.core import AppCore, Worker  # noqa: F401 - Worker reexportado (c
 from agent_bar.inbox import Inbox, human_inbox, waited
 from agent_bar.models import Level, Snapshot
 from agent_bar.operations_view import OperationsView
+from agent_bar.resource_strip import strip_model
 from agent_bar.session_views import bar_sessions
 
 COLORS = {Level.GREEN: "#3ddc84", Level.BLUE: "#4aa8ff", Level.YELLOW: "#ffc233", Level.RED: "#ff4d4f", Level.GRAY: "#8a8f98"}
@@ -786,6 +787,11 @@ class Bar(QWidget):
         self.sessions_more.setStyleSheet(self.pr.styleSheet())
         self.sessions_more.setVisible(False)
         lay.addWidget(self.sessions_more)
+        self.resources = QLabel()                                                # CPU/RAM/disco/GPU reais (MC-R16)
+        self.resources.setStyleSheet(self.pr.styleSheet())
+        self.resources.setTextFormat(Qt.TextFormat.PlainText)
+        self.resources.setVisible(False)
+        lay.addWidget(self.resources)
         self.engines_box = QHBoxLayout()                                         # execucoes do motor (SketchUp, V-Ray, ...)
         self.engines_box.setSpacing(8)
         lay.addLayout(self.engines_box)
@@ -1116,8 +1122,16 @@ class Bar(QWidget):
         self._more_sessions = extra
         self._layout_sessions()
 
+    def _apply_resources(self, s) -> None:
+        m = strip_model(getattr(s, "host", None), getattr(s, "gpu", None), time.monotonic())
+        self.resources.setText(m.text)
+        self.resources.setToolTip(m.tooltip)
+        self._resources_visible = m.visible
+        self.resources.setVisible(m.visible and not self.settings.minimized)
+
     def _layout_sessions(self) -> None:
         mini = self.settings.minimized
+        self.resources.setVisible(getattr(self, "_resources_visible", False) and not mini)
         for c in self.session_chips.values():
             c.setVisible(not mini)
         extra = getattr(self, "_more_sessions", 0)
@@ -1213,6 +1227,7 @@ class Bar(QWidget):
         self.pr.setToolTip("fila de PRs da org: " + (", ".join(f"{k} {v}" for k, v in q.counts().items()) or "nenhum aberto")
                            + (f" (erro: {q.error})" if q.error else ""))
         self._apply_sessions(s.p2s)
+        self._apply_resources(s)
         chip, tip = p2s_strip_text(s.p2s)
         self.p2s_chip.setText(chip)
         self.p2s_chip.setToolTip(tip)
