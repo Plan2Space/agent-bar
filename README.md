@@ -101,11 +101,11 @@ Requer Windows, Python 3.11+ e, para os estados reais, as CLIs `claude` e `gh` n
 ## Testes
 
 ```powershell
-uv sync --locked --extra dev                            # mesmas versoes do CI (uv.lock); ou: .venv\Scripts\pip install -e .[dev]
+uv sync --locked --extra dev                            # mesmas versoes do local-gate (uv.lock); ou: .venv\Scripts\pip install -e .[dev]
 $env:QT_QPA_PLATFORM = "offscreen"; .venv\Scripts\python -m pytest -q
 ```
 
-As dependências ficam travadas no `uv.lock`; o CI reprova se o lock estiver desatualizado (`uv lock --check`).
+As dependências ficam travadas no `uv.lock`; o local-gate reprova se o lock estiver desatualizado (`uv lock --check`). GitHub Actions está desligado (2026-12-05): validação = `agent-runtime` `local_gate` no SHA exato (status `p2s/local-gate`) + revisão independente antes do merge; `.github/workflows/ci.yml` é só receita.
 Mudou dependência no `pyproject.toml`? Rode `uv lock` e commite o `uv.lock` junto.
 
 ## Origem e limites
