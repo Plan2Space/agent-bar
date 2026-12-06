@@ -171,6 +171,41 @@ def collect_claude(procs: list[Proc] | None, installed: Callable[[], bool] = lam
     return AgentStatus("Claude", Level.GRAY, "Login nao verificado", "CLI instalada; `claude auth status` sem resposta" + extra)
 
 
+OLLAMA_URL = "http://127.0.0.1:11434/api/version"
+
+
+def probe_ollama(url: str = OLLAMA_URL, timeout: float = 1.0) -> bool:
+    """Conectividade REAL: o servidor local respondeu. Falha de rede = False (desligado), nunca palpite."""
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:                 # noqa: S310 (loopback fixo)
+            return r.status == 200
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def collect_ollama(procs: list[Proc] | None, probe: Callable[[], bool] = probe_ollama) -> AgentStatus:
+    """Ollama local. COR = conexao (servidor respondeu); "carregando modelo" é atividade, outra fonte (runner na tabela)."""
+    if probe():
+        runners = [p for p in procs or [] if p.name.lower().startswith("ollama") and re.search(r"\brunner", p.cmdline)]
+        return AgentStatus("Ollama", Level.GREEN, "Conectado", "servidor local :11434 respondeu"
+                           + (f"; {len(runners)} runner(s) de modelo na tabela de processos" if runners else ""))
+    return AgentStatus("Ollama", Level.GRAY, "Desligado", "servidor local :11434 nao respondeu")
+
+
+def collect_codex(procs: list[Proc] | None, installed: Callable[[], bool] = lambda: bool(shutil.which("codex"))) -> AgentStatus:
+    """Codex CLI. Sem fonte de login: processo vivo = atencao (amarelo), nunca verde; conexao so com prova."""
+    if procs is None:
+        return AgentStatus("Codex", Level.GRAY, "Indisponivel", "tabela de processos nao observavel")
+    live = [p for p in procs if re.fullmatch(r"codex(\.exe)?", p.name, re.I)]
+    if not installed() and not live:
+        return AgentStatus("Codex", Level.GRAY, "Nao instalado", "CLI nao encontrada")
+    if live:
+        return AgentStatus("Codex", Level.YELLOW, "Sessao viva", f"{len(live)} processo(s) codex; login nao verificado")
+    return AgentStatus("Codex", Level.GRAY, "Login nao verificado", "CLI instalada; nenhum processo vivo")
+
+
 def collect_github_status(gh: Callable[[list[str]], tuple[int, str]] = run_gh, queue: PrQueue | None = None,
                           board: Board | None = None) -> AgentStatus:
     """GitHub alcançável = uma leitura REAL desta coleta deu certo (fila de PRs da org ou Project). `gh auth status` sozinho
@@ -452,4 +487,4 @@ def collect_snapshot(procs_fn=list_processes, gh=run_gh, cache: GithubCache | No
                     backlog_synced=board.synced, observation=observation, pr_queue=pr_queue, runs=runs, board=board,
                     approvals=approvals, benchmark=benchmark, p2s=p2s,
                     activity={"Claude": c_act, "GitHub": g_act},
-                    engines=act.engine_runs(procs), host=host, gpu=gpu, heartbeats=read_heartbeats(store))
+                    engines=act.engine_runs(procs), host=host, ollama=collect_ollama(procs), codex=collect_codex(procs), gpu=gpu, heartbeats=read_heartbeats(store))

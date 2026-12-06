@@ -1,0 +1,25 @@
+"""MC-14: conectividade real de Ollama/Codex, separada de atividade; sem fonte = cinza/UNKNOWN, nunca verde por palpite."""
+from agent_bar import collectors as C
+from agent_bar.models import Level
+
+
+def _p(name, cmd=""):
+    return C.Proc(1, 0, name, cmd)
+
+
+def test_ollama_green_only_when_server_answers_and_runner_is_extra_detail():
+    ok = C.collect_ollama([_p("ollama.exe", "ollama runner --model x")], probe=lambda: True)
+    assert ok.level is Level.GREEN and "runner" in ok.detail
+    down = C.collect_ollama([_p("ollama.exe", "ollama runner")], probe=lambda: False)
+    assert down.level is Level.GRAY and down.label == "Desligado"       # runner sem servidor nao prova conexao
+
+
+def test_ollama_probe_failure_is_false_not_exception():
+    assert C.probe_ollama("http://127.0.0.1:9/api/version", timeout=0.2) is False
+
+
+def test_codex_never_green_without_login_evidence():
+    assert C.collect_codex(None).level is Level.GRAY
+    assert C.collect_codex([], installed=lambda: False).label == "Nao instalado"
+    assert C.collect_codex([_p("codex.exe")], installed=lambda: True).level is Level.YELLOW
+    assert C.collect_codex([], installed=lambda: True).label == "Login nao verificado"
