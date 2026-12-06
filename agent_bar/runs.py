@@ -16,6 +16,8 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from agent_bar.trace_view import read_engine_spans
+
 SUPPORTED_MAJOR = "1"
 _SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 _REQUIRED = ("run_id", "started_at", "engine", "artifacts", "status")
@@ -87,6 +89,7 @@ class RunView:
     geometry_version: str | None = None                         # schema_version do geometry_report lido
     continuity: Continuity | None = None                        # so no C4 v2; v1 = "nao medida"
     plan_override: bool | None = None                           # execucao com plano forcado (ex.: erro de planner injetado)
+    spans: list = field(default_factory=list)                   # spans.jsonl do motor (MC-12), lido no worker; vazio = nao medido
 
     @property
     def duration_s(self) -> int | None:
@@ -270,5 +273,7 @@ def collect_runs(runs_dir: Path | None, limit: int = 10) -> RunsView:
         return RunsView("sem_dados", f"nenhuma execucao com run_manifest.json/manifest.json em {runs_dir}", str(runs_dir))
     runs = [read_run(d) for d in dirs]
     runs.sort(key=lambda r: (r.started_at, r.run_id), reverse=True)
+    for r in runs[:limit]:                                   # spans so das execucoes exibidas (no worker, nunca na GUI)
+        r.spans = read_engine_spans(r.dir)
     return RunsView("lido", f"{len(runs)} execucao(oes) lida(s) de {runs_dir}", str(runs_dir), runs[:limit])
 
