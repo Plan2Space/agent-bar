@@ -703,8 +703,12 @@ def test_every_bar_label_is_readable_in_every_theme_and_mode(gui):  # noqa: F811
     bar, app, tmp = gui
     s = snap(tmp)
     s.host = H.HostSample(taken_s=1.0, cpu_pct=30.0, ram_used_mib=1024.0, ram_total_mib=4096.0)
+    from agent_bar.activity import EngineRun
+    s.engines = [EngineRun("vray", "V-Ray", 7, time.time() - 187)]                    # chip do motor: texto direto sobre a barra escura
     bar.on_snapshot(s)
+    bar._tick_clocks(time.time())
     bar.show()
+    assert bar.engine_chips, "o teste precisa ter um chip do motor para checar"
     # fundo da barra: QColor(20, 20, 24, 225) sobre o PIOR caso (area de trabalho branca) = a cor mais clara que o texto enfrentaria
     a = 225 / 255
     bg = QColor(round(20 * a + 255 * (1 - a)), round(20 * a + 255 * (1 - a)), round(24 * a + 255 * (1 - a)))
@@ -725,9 +729,9 @@ def test_every_bar_label_is_readable_in_every_theme_and_mode(gui):  # noqa: F811
                     p = lb.parent()
                     inside_chip = False
                     while p is not None and p is not bar:
-                        inside_chip = inside_chip or isinstance(p, SessionChip) or type(p).__name__ in ("EngineChip", "StatusIcon")
+                        inside_chip = inside_chip or isinstance(p, SessionChip) or type(p).__name__ == "StatusIcon"
                         p = p.parent()
-                    if inside_chip:                                                  # chips tem fundo proprio (claro, com texto escuro do tema)
+                    if inside_chip:                                                  # SessionChip pinta fundo proprio; o chip do motor fica direto sobre a barra e É checado
                         continue
                     m = re.search(r"(?<![-\w])color\s*:\s*([^;]+)", lb.styleSheet())
                     color = QColor(m.group(1).strip()) if m else lb.palette().windowText().color()
