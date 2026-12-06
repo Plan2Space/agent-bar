@@ -493,6 +493,7 @@ class SessionView:
     progress: ProgressModel | None = None
     waiting_reason: str | None = None
     heartbeat_age_s: float | None = None
+    updated_age_s: float | None = None                  # idade do checkpoint (fonte sem heartbeat); nao rebaixa o estado
     resources: tuple[str, ...] = ()
     depends_on: tuple[str, ...] = ()
     artifacts: tuple[str, ...] = ()
@@ -536,6 +537,8 @@ def session_chip_model(v: SessionView, now: float, max_chars: int = 18) -> ChipM
         lines.append(v.progress.text)
     if v.heartbeat_age_s is not None:
         lines.append(f"heartbeat há {elapsed_text(v.heartbeat_age_s)}")
+    elif v.updated_age_s is not None:
+        lines.append(f"checkpoint atualizado há {elapsed_text(v.updated_age_s)}")
     if v.source == "demonstração":
         lines.append("DEMONSTRAÇÃO")
     return ChipModel((v.letter or v.name[:1]).upper(), text, "\n".join(lines), status_model(st)[1], st)
@@ -549,6 +552,7 @@ def card_rows(v: SessionView, now: float) -> list[tuple[str, str]]:
              ("Recursos", ", ".join(v.resources)), ("Depende de", ", ".join(v.depends_on)),
              ("Motivo da espera", v.waiting_reason),
              ("Último heartbeat", f"há {elapsed_text(v.heartbeat_age_s)}" if v.heartbeat_age_s is not None else None),
+             ("Última atualização", f"há {elapsed_text(v.updated_age_s)}" if v.updated_age_s is not None else None),
              ("Artefatos", ", ".join(v.artifacts)), ("PRs/issues", ", ".join(v.links)))
     for label, val in pairs:
         if val:
