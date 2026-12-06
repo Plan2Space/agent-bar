@@ -2,8 +2,9 @@
 
 Duas fontes, em ordem, e a tela diz QUAL usou:
 
-1. **Árbitro** (`GpuArbiter.status()` do agent-runtime), quando existe um árbitro com monitor batendo. É a fonte
-   autoritativa: a UI só mostra o que ele decide. Ativada por `AGENT_BAR_GPU_DB` (caminho do SQLite do árbitro).
+1. **Árbitro** (leitura somente leitura do agent-runtime) — AINDA NÃO LIGADA: `GpuArbiter.status()` escreve no banco do
+   árbitro e a barra não pode mexer na política de GPU. `arbiter_view` já converte o formato para quando existir o
+   `peek()` (MC-16); até lá a fonte 1 não é consultada.
 2. **nvidia-smi, só leitura** (rótulo "nvidia-smi, leitura apenas, não é o árbitro"), usada SÓ para MOSTRAR números
    enquanto não há árbitro em produção (agent-runtime M3). Nunca admite nem nega nada, é limitada a uma consulta por
    `MIN_INTERVAL_S` e roda no worker de coleta, nunca na thread gráfica.
@@ -12,7 +13,6 @@ Falha ou ausência = `None` (UNKNOWN). Nunca um número inventado, nunca 0 no lu
 """
 from __future__ import annotations
 
-import os
 import shutil
 import subprocess
 import sys
@@ -99,25 +99,17 @@ def arbiter_view(status: dict, taken_s: float) -> GpuView | None:
                    holder=None if not lease else lease.get("owner"), waiters=len(status.get("waiters") or []))
 
 
-def arbiter_status_from_env() -> dict | None:
-    """`GpuArbiter.status()` se `AGENT_BAR_GPU_DB` aponta para um árbitro E o pacote do agent-runtime tem `gpu`.
-
-    Sem monitor batendo, o próprio árbitro recusa/avisa e o `sample` vem inválido: vira None acima."""
-    db = os.environ.get("AGENT_BAR_GPU_DB")
-    if not db or not os.path.isfile(db):
-        return None
-    try:
-        from agent_runtime.gpu.arbiter import GpuArbiter
-        from agent_runtime.gpu.nvml import NvmlSource
-        return GpuArbiter(db, NvmlSource(), monitor_required=False).status()
-    except Exception:                                                       # noqa: BLE001  pacote antigo, NVML ausente, DB corrompido
-        return None
+def no_arbiter() -> dict | None:
+    """O árbitro NÃO é consultado pela barra hoje. `GpuArbiter.status()` escreve no banco (esquema, migração de colunas,
+    histerese térmica, fila de espera), então chamá-lo daqui mexeria na política de GPU. A leitura autoritativa entra
+    quando o agent-runtime oferecer um `peek()` somente leitura (SPEC MC-R42, microtarefa MC-16)."""
+    return None
 
 
 class GpuMeter:
     """Uma instância por processo, usada só no worker de coleta."""
 
-    def __init__(self, clock: Callable[[], float] = time.monotonic, arbiter=arbiter_status_from_env,
+    def __init__(self, clock: Callable[[], float] = time.monotonic, arbiter=no_arbiter,
                  exe=smi_exe, run=run_smi, min_interval_s: float = MIN_INTERVAL_S):
         self._clock, self._arbiter, self._exe, self._run = clock, arbiter, exe, run
         self._min = min_interval_s
@@ -126,15 +118,15 @@ class GpuMeter:
 
     def read(self) -> GpuView | None:
         now = self._clock()
+        if self._last_try is not None and now - self._last_try < self._min:       # um consulta por intervalo, qualquer fonte
+            return self._last if self._last is not None and self._last.age_s(now) <= self._min * 2 else None
+        self._last_try = now
         status = self._arbiter()
         if status is not None:
             view = arbiter_view(status, now)
             if view is not None:
-                self._last, self._last_try = view, now
+                self._last = view
                 return view
-        if self._last_try is not None and now - self._last_try < self._min:
-            return self._last if self._last is not None and self._last.age_s(now) <= self._min * 2 else None
-        self._last_try = now
         exe = self._exe()
         out = self._run(exe) if exe else None
         self._last = parse_smi(out, now) if out else None

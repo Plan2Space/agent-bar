@@ -51,7 +51,7 @@ def _meter(arbiter=lambda: None, out=SMI, exe="nvidia-smi", clock=None):
                       run=lambda e: calls.append(e) or out, min_interval_s=10.0), t, calls
 
 
-def test_arbiter_wins_over_smi_when_present():
+def test_an_injected_arbiter_wins_over_smi_when_present():
     m, _, calls = _meter(arbiter=lambda: STATUS)
     assert m.read().authoritative and calls == []                  # smi never even called
 
@@ -80,12 +80,30 @@ def test_failed_refresh_does_not_keep_showing_an_old_number():
     assert m.read() is None
 
 
-def test_arbiter_from_env_needs_a_db_and_a_runtime_with_gpu(monkeypatch, tmp_path):
-    monkeypatch.delenv("AGENT_BAR_GPU_DB", raising=False)
-    assert G.arbiter_status_from_env() is None
-    monkeypatch.setenv("AGENT_BAR_GPU_DB", str(tmp_path / "missing.db"))
-    assert G.arbiter_status_from_env() is None                      # the file must already exist: we never create it
-    assert not (tmp_path / "missing.db").exists()
+def test_the_bar_never_calls_the_arbiter_by_default(monkeypatch, tmp_path):
+    """GpuArbiter.status() writes to the arbiter DB, so the default source must not consult it (GPU policy untouched)."""
+    assert G.no_arbiter() is None and not hasattr(G, "arbiter_status_from_env")
+    monkeypatch.setenv("AGENT_BAR_GPU_DB", str(tmp_path / "arbiter.db"))
+    (tmp_path / "arbiter.db").write_bytes(b"")
+    before = (tmp_path / "arbiter.db").read_bytes()
+    m = G.GpuMeter(exe=lambda: None)
+    assert m.read() is None
+    assert (tmp_path / "arbiter.db").read_bytes() == before and sorted(p.name for p in tmp_path.iterdir()) == ["arbiter.db"]
+
+
+def test_throttle_covers_the_arbiter_source_too():
+    t = [0.0]
+    calls = []
+    m = G.GpuMeter(clock=lambda: t[0], arbiter=lambda: calls.append(1) or STATUS, exe=lambda: None, min_interval_s=10.0)
+    assert m.read().authoritative
+    t[0] = 3.0
+    m.read()
+    t[0] = 9.0
+    m.read()
+    assert len(calls) == 1
+    t[0] = 11.0
+    m.read()
+    assert len(calls) == 2
 
 
 @pytest.mark.skipif(G.smi_exe() is None, reason="needs nvidia-smi")
