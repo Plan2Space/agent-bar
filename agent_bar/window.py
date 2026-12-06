@@ -1059,7 +1059,7 @@ class Bar(QWidget):
         self.setWindowOpacity(p.opacity)
         for icon in self.icons.values():
             icon.set_px(p.icon_px)
-        for w in (*self.labels.values(), *self.icons.values()):
+        for w in (*self.labels.values(), *self.sublabels.values(), *self.icons.values()):
             w.setVisible(not mini and p.show["agents"])
         self.pr.setVisible(not mini and shown["prs"])
         self.brand.setVisible(not mini)

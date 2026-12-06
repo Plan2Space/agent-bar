@@ -896,3 +896,13 @@ def test_agent_subline_only_states_what_the_reading_proves():
     assert agent_subline(AgentActivity(Activity.UNKNOWN)) == "sem leitura"           # sem leitura nunca vira "ocioso"
     assert agent_subline(AgentActivity(Activity.STALE)) == "sem leitura"
     assert agent_subline(AgentActivity(Activity.WAITING_RESOURCE)) == "aguardando"
+
+
+def test_agent_sublines_follow_minimize_and_agents_pref(gui):  # noqa: F811
+    bar = gui[0]
+    assert bar.sublabels and not bar.sublabels["Claude"].isHidden()
+    bar.toggle_minimized()
+    assert all(w.isHidden() for w in bar.sublabels.values())
+    bar.toggle_minimized()
+    bar.set_show("agents", False)
+    assert all(w.isHidden() for w in bar.sublabels.values())
