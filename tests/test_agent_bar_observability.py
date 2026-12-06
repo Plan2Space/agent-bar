@@ -651,3 +651,27 @@ def test_startup_restores_position_and_width_saved_for_the_monitor(gui, monkeypa
     bar.settings.bar_w = 555
     bar._restore_screen_layout()
     assert bar.settings.bar_w == 555                                              # monitor sem layout guardado: nada muda
+
+
+def test_bar_labels_keep_light_text_when_a_light_theme_is_applied(gui):  # noqa: F811
+    """Regressao 2026-12-06 (captura real): com o tema claro a ponte do tema pintava o texto da barra de marrom sobre o fundo escuro."""
+    from agent_bar.cockpit.ui.theme import catalog as C
+    from agent_bar.cockpit.ui.theme import qt as Q
+    bar, app, tmp = gui
+    bar.show()
+    before = bar.pr.styleSheet()
+    store = {"key": C.DEFAULT}
+    mgr = Q.ThemeManager(load_key=lambda: store["key"], save_key=lambda k: store.update(key=k), app=app)   # gerenciador proprio: nao toca o global
+    old = (app.palette(), app.styleSheet(), app.font())
+    try:
+        mgr.apply(C.get("github-light"))
+        app.processEvents()
+        assert bar.pr.styleSheet() == before and "bdbdc4" in bar.pr.styleSheet().lower()
+        assert bar.palette().windowText().color().lightness() > 200                   # texto claro mesmo com paleta do app clara
+    finally:
+        mgr.apply(C.get(C.DEFAULT))
+        mgr.close()
+        app.setPalette(old[0])
+        app.setStyleSheet(old[1])
+        app.setFont(old[2])
+        app.processEvents()
