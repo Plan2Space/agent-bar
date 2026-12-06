@@ -77,3 +77,30 @@ def test_html_pr_error_is_not_zero():
 
     h = p2s_html(None, PrQueue(error="gh offline"))
     assert "não coletado" in h and "indisponível: gh offline" in h
+
+
+def test_strip_summarizes_sessions_waiting_and_locks_without_opening_panel(tmp_path):
+    from agent_bar.window import p2s_strip_text
+
+    text, tip = p2s_strip_text(collect_p2s(_tree(tmp_path)))
+    assert text == "Sessões 3 · 2 esperando · gpu: D"          # B esta concluida: nao conta como esperando
+    assert "C — não declarado — esperando: licenca do dataset (dono)" in tip and "gpu.lock: D (bench)" in tip
+
+
+def test_strip_is_explicit_when_source_missing(tmp_path):
+    from agent_bar.window import p2s_strip_text
+
+    assert p2s_strip_text(None)[0] == "Sessões ?"
+    assert p2s_strip_text(collect_p2s(tmp_path / "x"))[0] == "Sessões ?"
+
+
+def test_strip_text_stays_short_with_long_holders_and_many_locks(tmp_path):
+    from agent_bar.window import p2s_strip_text
+
+    root = _tree(tmp_path)
+    (root / "locks" / "gpu.lock").write_text("sessao: " + "X" * 80 + "\n", encoding="utf-8")
+    one, _ = p2s_strip_text(collect_p2s(root))
+    assert one.endswith("gpu: " + "X" * 12) and len(one) <= 60
+    (root / "locks" / "sketchup.lock").write_text("sessao: " + "Y" * 80 + "\n", encoding="utf-8")
+    two, tip = p2s_strip_text(collect_p2s(root))
+    assert two.endswith("· 2 locks") and "Y" * 80 in tip
