@@ -296,7 +296,7 @@ def test_timer_shows_under_spinning_logo_and_engine_chips_follow_processes(gui):
     bar.on_snapshot(s)
     bar._tick_clocks(now + 65)
     assert not bar.clocks["Claude"].isHidden() and bar.clocks["GitHub"].isHidden()
-    assert bar.engine_chips["vray"].clock.text() == "4:12" and bar.clock_timer.isActive()
+    assert bar.engine_chips["vray"].clock.text() == "V-Ray 4:12" and bar.clock_timer.isActive()
     s.activity = {"Claude": AgentActivity(Activity.IDLE, at=now)}
     s.engines = []
     bar.on_snapshot(s)
@@ -314,8 +314,8 @@ def test_minimized_bar_shows_no_timers_engine_chips_or_sessions(gui, monkeypatch
     s.engines = [EngineRun(k, k, i, now) for i, k in enumerate(("sketchup", "vray", "blender", "ollama", "tests"))]
     bar.settings.minimized = False
     bar.on_snapshot(s)
-    assert [c.isHidden() for c in bar.engine_chips.values()] == [False, False, False, True, True]
-    assert bar.engines_more.text() == "+2" and "tests" in bar.engines_more.toolTip()
+    assert [c.isHidden() for c in bar.engine_chips.values()] == [False, False, True, True, True]
+    assert bar.engines_more.text() == "+3" and "tests" in bar.engines_more.toolTip()
     bar.toggle_minimized()
     bar._tick_clocks()
     try:
@@ -323,3 +323,18 @@ def test_minimized_bar_shows_no_timers_engine_chips_or_sessions(gui, monkeypatch
         assert all(c.isHidden() for c in bar.engine_chips.values())
     finally:
         bar.toggle_minimized()
+
+
+def test_engine_chip_is_recognisable_on_its_own(gui):  # noqa: F811
+    from agent_bar import window as w
+    from agent_bar.activity import EngineRun
+    bar, app, tmp = gui
+    assert w.chip_text(EngineRun("tests", "Testes (pytest)", 1, None), "3:12") == "Testes 3:12"
+    assert w.chip_text(EngineRun("sketchup", "SketchUp ×2", 1, None), "1:05") == "SketchUp ×2 1:05"
+    long = w.chip_text(EngineRun("x", "Um programa de nome enorme", 1, None), "1:02:33")
+    assert len(long) <= w.CHIP_LABEL_MAX and long.endswith("… 1:02:33")      # o tempo nunca e cortado
+    tests_run = EngineRun("tests", "Testes (pytest)", 1, None, exe=r"C:\Python\python.exe")
+    assert w.engine_pixmap(tests_run).toImage() == w._mono_pixmap(tests_run, 18).toImage()   # nunca o icone do Python
+    chip = w.EngineChip(EngineRun("vray", "V-Ray", 9, 100.0, exe=r"C:\x\vray.exe"))
+    chip.tick(100.0 + 187)
+    assert chip.clock.text() == "V-Ray 3:07" and "V-Ray — rodando há 3:07 — pid 9" in chip.toolTip()

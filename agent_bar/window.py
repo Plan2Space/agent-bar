@@ -68,8 +68,9 @@ BTN_CSS = ("QPushButton{background:#2a2a30;color:#ddd;border:0;border-radius:6px
 
 AGENT_COLOR = {"Claude": "#d97757", "GitHub": "#e6e6e6"}
 BAR_W = 640
-ENGINE_MAX = 3                                                                   # chips do motor na faixa; o resto vira +N
-TIMER_CSS = f"color:{COLORS[Level.GRAY]};font-size:9px"                           # cronometro pequeno sob o icone
+ENGINE_MAX = 2                                                                   # chips do motor na faixa; o resto vira +N
+TIMER_CSS = f"color:{COLORS[Level.GRAY]};font-size:9px"
+CHIP_CSS = f"color:{AGENT_COLOR['GitHub']};font-size:11px"                           # rotulo do chip do motor (nome + tempo)
 _CUSTOM: dict[str, QPixmap | None] = {}
 
 
@@ -128,12 +129,14 @@ def agent_tooltip(a, act: AgentActivity) -> str:
                       *act.lines, f"último heartbeat: {hb}", "clique para abrir o painel"])
 
 
-ENGINE_MONO = {"sketchup": "SU", "vray": "V", "blender": "B", "ollama": "AI", "tests": "T"}
+ENGINE_MONO = {"sketchup": "SU", "vray": "V", "blender": "B", "ollama": "AI", "tests": "\u2713"}
 _EXE_ICON: dict[str, QPixmap | None] = {}
 
 
 def engine_pixmap(run: EngineRun, size: int = 18) -> QPixmap:
     """Icone do proprio executavel (local, do Windows); sem executavel legivel, monograma desenhado."""
+    if run.kind not in OWN_ICON_KINDS:
+        return _mono_pixmap(run, size)
     if run.exe not in _EXE_ICON:
         pm = None
         if run.exe and os.path.isfile(run.exe):
@@ -142,6 +145,11 @@ def engine_pixmap(run: EngineRun, size: int = 18) -> QPixmap:
         _EXE_ICON[run.exe] = pm
     if _EXE_ICON[run.exe] is not None:
         return _EXE_ICON[run.exe]
+    return _mono_pixmap(run, size)
+
+
+def _mono_pixmap(run: EngineRun, size: int) -> QPixmap:
+    """Monograma desenhado: usado quando o executavel nao tem icone proprio que identifique a execucao."""
     pm = QPixmap(size, size)
     pm.fill(Qt.GlobalColor.transparent)
     p = QPainter(pm)
@@ -159,28 +167,42 @@ def engine_pixmap(run: EngineRun, size: int = 18) -> QPixmap:
     return pm
 
 
+ENGINE_SHORT = {"sketchup": "SketchUp", "vray": "V-Ray", "blender": "Blender", "ollama": "Ollama", "tests": "Testes"}
+OWN_ICON_KINDS = {"sketchup", "vray", "blender", "ollama"}                  # tests roda em python.exe: o icone do Python enganaria
+CHIP_LABEL_MAX = 16                                                          # caracteres visiveis por chip (nome + tempo)
+
+
+def chip_text(run: EngineRun, elapsed: str) -> str:
+    """Rotulo curto e legivel sozinho: "Testes 3:12", "SketchUp ×2 1:05". Nunca passa de CHIP_LABEL_MAX."""
+    count = run.label.rsplit("×", 1)[1] if "×" in run.label else ""
+    name = ENGINE_SHORT.get(run.kind, run.label) + (f" ×{count}" if count else "")
+    room = CHIP_LABEL_MAX - len(elapsed) - 1                                 # o tempo nunca e cortado; o nome encolhe
+    if len(name) > room:
+        name = name[:max(1, room - 1)] + "…"
+    return f"{name} {elapsed}"
+
+
 class EngineChip(QWidget):
-    """Execucao do motor viva: icone + cronometro pequeno embaixo (desde o inicio do processo)."""
+    """Execucao do motor viva: icone reconhecivel + rotulo curto com o tempo ("Testes 3:12"); tooltip com o nome completo."""
 
     def __init__(self, run: EngineRun, parent: QWidget | None = None):
         super().__init__(parent)
         self.run = run
-        v = QVBoxLayout(self)
-        v.setContentsMargins(0, 0, 0, 0)
-        v.setSpacing(0)
+        h = QHBoxLayout(self)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(4)
         self.icon = QLabel()
         self.icon.setPixmap(engine_pixmap(run))
-        self.icon.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-        self.clock = QLabel()
-        self.clock.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-        self.clock.setStyleSheet(TIMER_CSS)
-        v.addWidget(self.icon)
-        v.addWidget(self.clock)
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.clock = QLabel()                                                # nome curto + cronometro, ao lado do icone
+        self.clock.setStyleSheet(CHIP_CSS)
+        h.addWidget(self.icon)
+        h.addWidget(self.clock)
 
     def tick(self, now: float) -> None:
-        self.clock.setText(elapsed_text(None if self.run.started is None else now - self.run.started))
-        self.setToolTip(f"{self.run.label} — pid {self.run.pid} — rodando há {self.clock.text()}")
+        elapsed = elapsed_text(None if self.run.started is None else now - self.run.started)
+        self.clock.setText(chip_text(self.run, elapsed))
+        self.setToolTip(f"{self.run.label} — rodando há {elapsed} — pid {self.run.pid}"
+                        + (f"\n{self.run.exe}" if self.run.exe else ""))
 
 
 class StatusIcon(QWidget):
@@ -328,14 +350,12 @@ def p2s_strip_text(view) -> tuple[str, str]:
     waiting = [r for r in view.sessions if r.waiting and r.state != "concluída"]
     text = f"Sessões {len(view.sessions)}" + (f" · {len(waiting)} esperando" if waiting else "")
     held = list(view.locks)
-    if not held:
-        text += " · locks livres"
-    elif len(held) == 1:
+    if len(held) == 1:                                                   # locks livres: so no tooltip (a faixa e curta)
         text += f" · {held[0].name.removesuffix('.lock')[:10]}: {held[0].holder.split(' ')[0][:12]}"
-    else:
+    elif held:
         text += f" · {len(held)} locks"
     tip = "\n".join([f"{r.name} — {r.state}" + (f" — esperando: {r.waiting}" if r.waiting else "") for r in view.sessions]
-                    + [f"{lk.name}: {lk.holder} desde {lk.since.astimezone():%H:%M}" for lk in held] + ["clique na barra para ver o painel"])
+                    + ([] if held else ["locks: livres"]) + [f"{lk.name}: {lk.holder} desde {lk.since.astimezone():%H:%M}" for lk in held] + ["clique na barra para ver o painel"])
     return text, tip
 
 
