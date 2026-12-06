@@ -353,3 +353,25 @@ def test_session_card_uses_session_words_letter_badge_and_progress_text(qapp):
     assert not unk.bar.animating
     run = M.SessionCard(_view())
     assert run.ptext.text() == "em andamento" and run.bar.animating                # ativo sem medida: indeterminado
+
+
+def test_session_card_letter_badge_text_is_readable_on_its_accent_in_every_theme(qapp, monkeypatch):
+    import re
+    from types import SimpleNamespace
+
+    from PySide6.QtGui import QColor
+
+    from agent_bar.cockpit.ui.theme import catalog as C
+
+    card = M.SessionCard(_view())
+    bad = []
+    for theme in C.THEMES:
+        monkeypatch.setattr(M, "manager", lambda t=theme: SimpleNamespace(current=t, on_change=lambda *_: None))
+        card.on_theme()
+        m = re.search(r"QLabel#letter \{ background: rgb\((\d+),(\d+),(\d+)\); color: rgb\((\d+),(\d+),(\d+)\)", card.styleSheet())
+        v = list(map(int, m.groups()))
+        hi, lo = sorted((M._luminance(QColor(*v[:3])), M._luminance(QColor(*v[3:]))), reverse=True)
+        if (hi + 0.05) / (lo + 0.05) < 4.5:
+            bad.append((theme.key, round((hi + 0.05) / (lo + 0.05), 2)))
+    card.deleteLater()
+    assert not bad, bad

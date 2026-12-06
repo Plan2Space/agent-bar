@@ -56,6 +56,24 @@ def _color(role: str) -> QColor:
     return QColor(manager().current.color(role))
 
 
+def _luminance(c: QColor) -> float:
+    f = lambda v: v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4  # noqa: E731
+    return 0.2126 * f(c.redF()) + 0.7152 * f(c.greenF()) + 0.0722 * f(c.blueF())
+
+
+def _badge_colors(bg: QColor) -> tuple[QColor, str]:
+    """(fundo, texto) do selo: texto branco ou quase-preto (o de maior contraste WCAG); se ainda ficar abaixo de 4,5:1,
+    o fundo é escurecido/clareado em passos até passar (luminosidade HSL não mede contraste)."""
+    dark = QColor(20, 20, 24)
+    for _ in range(12):
+        lb = _luminance(bg)
+        white, black = (1.0 + 0.05) / (lb + 0.05), (lb + 0.05) / (_luminance(dark) + 0.05)
+        if max(white, black) >= 4.5:
+            return bg, "rgb(255,255,255)" if white >= black else "rgb(20,20,24)"
+        bg = bg.darker(108) if white >= black else bg.lighter(108)
+    return bg, "rgb(255,255,255)" if white >= black else "rgb(20,20,24)"
+
+
 # ------------------------------------------------------------------------------------------------ StatusIndicator
 STATUS_ROLE = {
     Activity.IDLE: "text_muted", Activity.RUNNING: "success", Activity.BACKGROUND_RUNNING: "info",
@@ -692,7 +710,7 @@ class SessionCard(QWidget):
         """O card pinta a superfície com o tema; os rótulos usam o texto do MESMO tema (nunca o cinza herdado do painel)."""
         c = _color("text")
         a = _color("accent")
-        fg = "rgb(255,255,255)" if a.lightness() < 150 else "rgb(20,20,24)"                # texto legível sobre o selo em qualquer tema
+        a, fg = _badge_colors(a)                                                            # texto legível sobre o selo em qualquer tema
         self.setStyleSheet(f"QLabel {{ color: rgb({c.red()},{c.green()},{c.blue()}); }}"
                            f"QLabel#letter {{ background: rgb({a.red()},{a.green()},{a.blue()}); color: {fg};"
                            f" border-radius: 5px; font-weight: bold; }}")
