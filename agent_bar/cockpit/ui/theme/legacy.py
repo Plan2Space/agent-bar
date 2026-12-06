@@ -23,6 +23,7 @@ from agent_bar.cockpit.ui.theme import catalog as C
 from agent_bar.cockpit.ui.theme.tokens import Theme
 
 PROP = "p2s_legacy_qss"
+EXEMPT = "p2s_theme_exempt"                                                 # janela que NAO segue o tema (a barra flutuante pinta fundo escuro fixo)
 KEY = "p2s_legacy_theme"                                                      # tema com que o widget foi traduzido
 DECL = re.compile(r"([a-zA-Z-]+)(\s*:\s*)([^;{}]*)")
 HEXC = re.compile(r"#[0-9a-fA-F]{6}\b")
@@ -93,6 +94,8 @@ class LegacyBridge(QObject):
         return own
 
     def restyle(self, w: QWidget) -> None:
+        if w.window().property(EXEMPT):                                        # texto claro sobre fundo escuro fixo: traduzir viraria marrom sobre preto
+            return
         original = w.property(PROP)
         if original is None:
             original = w.styleSheet()

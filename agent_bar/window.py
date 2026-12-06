@@ -30,6 +30,7 @@ from PySide6.QtGui import (
     QGuiApplication,
     QKeySequence,
     QPainter,
+    QPalette,
     QPen,
     QPixmap,
     QShortcut,
@@ -813,6 +814,11 @@ class Bar(QWidget):
         self.core = core or AppCore(settings)                                    # UX-01: coleta, bandeja, aviso e saída são do núcleo
         self.setWindowTitle("P2S Studio")
         self.settings = settings
+        self.setProperty("p2s_theme_exempt", True)                               # o fundo e escuro e fixo: o tema claro nao pode pintar texto escuro nele
+        pal = self.palette()
+        for role in (QPalette.ColorRole.WindowText, QPalette.ColorRole.Text, QPalette.ColorRole.ButtonText):
+            pal.setColor(role, QColor(230, 230, 230))
+        self.setPalette(pal)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setWindowOpacity(settings.opacity)
         self.setMouseTracking(True)                                               # cursor de borda sem botao apertado
