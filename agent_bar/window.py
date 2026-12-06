@@ -904,7 +904,7 @@ class Bar(QWidget):
         self.engine_chips: dict[str, EngineChip] = {}
         self.session_chips: dict[str, SessionChip] = {}
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(16, 6, 12, 6)
+        lay.setContentsMargins(20, 6, 18, 6)
         lay.setSpacing(14)
         self.brand = BrandBlock()                                                # marca do produto (asset local), antes dos agentes
         lay.addWidget(self.brand)
@@ -1160,7 +1160,12 @@ class Bar(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setBrush(QColor(20, 20, 24, 225))
         p.setPen(QColor(70, 70, 80, 200))
-        p.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 16, 16)
+        r = self.rect().adjusted(1, 1, -1, -1)
+        p.drawRoundedRect(r, self.pill_radius(), self.pill_radius())
+
+    def pill_radius(self) -> float:
+        """Formato de pilula da referencia: raio = metade da altura (nunca maior que a metade da largura)."""
+        return min(self.height(), self.width()) / 2.0 - 1
 
     # ------------------------------------------------------------------------------------------------------- mouse
     def _edge_at(self, local_x: int) -> str | None:
