@@ -50,6 +50,10 @@ def _txt(v: object) -> str | None:
     return v.strip()[:MAX_TEXT] if isinstance(v, str) and v.strip() else None
 
 
+def _pos_int(v) -> int | None:
+    return v if isinstance(v, int) and not isinstance(v, bool) and 0 < v <= 10_000 else None
+
+
 def read_engine_spans(run_dir: Path) -> SpanSet:
     """Pareia span_started/span_finished por span_id. Linha inválida é ignorada (nunca reparada). Sem arquivo = lista vazia."""
     f = run_dir / SPANS_FILE
@@ -76,6 +80,7 @@ def read_engine_spans(run_dir: Path) -> SpanSet:
         cur.update(span_id=r["span_id"][:MAX_TEXT], trace_id=_txt(r.get("trace_id")) or "", parent_span_id=_txt(r.get("parent_span_id")),
                    name=_txt(r.get("name")) or _txt(r.get("stage")) or "?", stage=_txt(r.get("stage")), camera=_txt(r.get("camera")),
                    vray_mode=r.get("vray_mode") if r.get("vray_mode") in _MODES else None,        # nunca adivinhado
+                   unit_total=_pos_int(r.get("unit_total")),
                    start=r["start_ts"], seen=max(cur.get("seen", start), start))
         end = _ts(r.get("end_ts"))
         if r.get("event") == "span_finished" and end is not None and end >= start:
@@ -250,3 +255,21 @@ def live_vray_mode(runs, now: dt.datetime) -> str | None:
             if row.state == "live" and row.vray_mode in ("cpu", "gpu"):
                 modes.add(row.vray_mode)
     return modes.pop() if len(modes) == 1 else None
+
+
+def render_progress(runs, now: dt.datetime) -> str | None:
+    """Texto do progresso de render na barra, SÓ de span real e vivo. "Render 5/8" exige o total declarado pelo motor
+    (unit_total); sem total = "Render 5 câm. concluídas" (indeterminado). Sem render em curso: None."""
+    for r in getattr(runs, "runs", runs) or []:
+        spans = getattr(r, "spans", None)
+        if not spans:
+            continue
+        rows = [x for x in build_waterfall(spans, now).rows if x.camera]
+        if not any(x.state == "live" for x in rows):
+            continue
+        done = len({x.camera for x in rows if x.state == "ok"})
+        totals = {s.get("unit_total") for s in spans if s.get("stage") == "render" and s.get("unit_total")}
+        if len(totals) == 1:
+            return f"Render {done}/{totals.pop()}"
+        return f"Render {done} câm. concluídas"
+    return None

@@ -66,7 +66,7 @@ from agent_bar.operations_view import OperationsView
 from agent_bar.panel_cards import ResourcesPanel, SessionsPanel, views_from_p2s
 from agent_bar.resource_strip import strip_model
 from agent_bar.session_views import bar_sessions
-from agent_bar.trace_view import live_vray_mode
+from agent_bar.trace_view import live_vray_mode, render_progress
 
 COLORS = {Level.GREEN: "#3ddc84", Level.BLUE: "#4aa8ff", Level.YELLOW: "#ffc233", Level.RED: "#ff4d4f", Level.GRAY: "#8a8f98"}
 LEVEL_NAME = {Level.GREEN: "conectado", Level.BLUE: "trabalhando", Level.YELLOW: "atencao", Level.RED: "erro", Level.GRAY: "desconectado / sem integracao"}
@@ -884,6 +884,11 @@ class Bar(QWidget):
         self.engines_more.setStyleSheet(self.pr.styleSheet())
         self.engines_more.setVisible(False)
         lay.addWidget(self.engines_more)
+        self.workflow = QLabel()                                                 # "Render 5/8" (span real) ou "Render 5 câm. concluídas"
+        self.workflow.setStyleSheet(self.pr.styleSheet())
+        self.workflow.setTextFormat(Qt.TextFormat.PlainText)
+        self.workflow.setVisible(False)
+        lay.addWidget(self.workflow)
         self.shed_more = QLabel()                                                # "+N": grupos omitidos por falta de largura (tooltip diz quais)
         self.shed_more.setStyleSheet(self.pr.styleSheet())
         self.shed_more.setVisible(False)
@@ -1367,6 +1372,9 @@ class Bar(QWidget):
             chip.run = r
         if "vray" in self.engine_chips:
             self.engine_chips["vray"].mode = live_vray_mode(getattr(self.snap, "runs", None), dt.datetime.now(dt.timezone.utc))
+        text = render_progress(getattr(self.snap, "runs", None), dt.datetime.now(dt.timezone.utc))
+        self.workflow.setText(text or "")
+        self.workflow.setVisible(bool(text) and not self.settings.minimized and self._shown()["executors"])
         self._layout_engines()
         self._tick_clocks()
 
@@ -1459,6 +1467,7 @@ class Bar(QWidget):
         for i, c in enumerate(self.engine_chips.values()):
             c.setVisible(not mini and shown["executors"] and i < ENGINE_MAX)
         self.engines_more.setVisible(bool(self.engines_more.text()) and not mini and shown["executors"])
+        self.workflow.setVisible(bool(self.workflow.text()) and not mini and shown["executors"])
         hidden = [k for k in self.SHED_ORDER if k in getattr(self, "_shed", ()) and self._prefs().show.get(k, True)]
         self.shed_more.setText(f"+{len(hidden)}" if hidden else "")
         self.shed_more.setToolTip("Omitido por falta de largura: " + ", ".join(hidden) if hidden else "")

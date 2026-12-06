@@ -815,3 +815,20 @@ def test_engine_chip_has_a_live_dot_and_vray_mode_only_when_declared(gui):
     chip.run = EngineRun("vray", "V-Ray ×12", 1, 100.0)
     chip.tick(100.0 + 3 * 3600)
     assert len(chip.clock.text()) <= CHIP_LABEL_MAX and chip.clock.text().endswith("3:00:00")
+
+
+def test_bar_shows_render_progress_from_live_spans_and_hides_it_otherwise(gui, monkeypatch):  # noqa: F811
+    import datetime as dt
+    from types import SimpleNamespace
+
+    from agent_bar import window as W
+    bar, app, tmp = gui
+    s = snap(tmp)
+    bar.on_snapshot(s)
+    assert bar.workflow.text() == "" and not bar.workflow.isVisibleTo(bar)
+    monkeypatch.setattr(W, "render_progress", lambda runs, now: "Render 5/8")
+    bar.on_snapshot(s)
+    assert bar.workflow.text() == "Render 5/8" and bar.workflow.isVisibleTo(bar)
+    monkeypatch.setattr(W, "render_progress", lambda runs, now: None)
+    bar.on_snapshot(s)
+    assert bar.workflow.text() == ""
