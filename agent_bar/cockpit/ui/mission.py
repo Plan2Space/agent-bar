@@ -35,6 +35,9 @@ _HOOKED_ON: "weakref.WeakSet" = weakref.WeakSet()                              #
 def _repaint_all(_theme) -> None:
     for w in list(_LIVE):
         try:
+            hook = getattr(w, "on_theme", None)
+            if hook is not None:
+                hook()
             w.update()
         except RuntimeError:                                                  # objeto C++ já destruído: segue os outros
             _LIVE.discard(w)
@@ -657,7 +660,13 @@ class SessionCard(QWidget):
         lay.addWidget(self.bar)
         lay.addWidget(self.body)
         _themed(self)
+        self.on_theme()
         self.update_view(view, 0.0)
+
+    def on_theme(self) -> None:
+        """O card pinta a superfície com o tema; os rótulos usam o texto do MESMO tema (nunca o cinza herdado do painel)."""
+        c = _color("text")
+        self.setStyleSheet(f"QLabel {{ color: rgb({c.red()},{c.green()},{c.blue()}); }}")
 
     def update_view(self, view: SessionView, now: float) -> None:
         self.view = view
