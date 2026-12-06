@@ -101,6 +101,7 @@ def test_minimize_collapses_to_the_titlebar_and_restore_brings_the_content_back(
     bar, app, tmp = gui
     bar.on_snapshot(snap(tmp))
     bar.toggle_details()
+    bar.details.fit()                                                          # altura assentada (o 1o fit roda antes do 1o layout real)
     full = bar.details.height()
     bar.details.titlebar.btn_min.click()
     assert bar.details.collapsed and bar.details.height() == 30 and not bar.details.scroll.isVisibleTo(bar.details)

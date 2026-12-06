@@ -617,8 +617,8 @@ class TitleBar(QWidget):
 
 
 class Details(QWidget):
-    WIDTH = 560
-    FULL_WIDTH = 920
+    WIDTH = 900                                                  # duas colunas (sessões | cards), como na referência
+    FULL_WIDTH = 1180
 
     def __init__(self, bar: "Bar"):
         super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.Tool)
@@ -694,6 +694,21 @@ class Details(QWidget):
         self.summary.setWordWrap(True)
         self.summary.setStyleSheet("color:rgb(207,211,218);font-size:11px;background:rgb(30,30,36);border:1px solid rgb(58,58,66);border-radius:8px;padding:6px 8px")
         lay.addWidget(self.summary)
+        left, right = QVBoxLayout(), QVBoxLayout()                               # coluna esquerda: sessões; direita: cards de contexto
+        left.setSpacing(4)
+        right.setSpacing(8)
+        for w in (self.sessions_panel, self.roles_card, self.locks_card, self.resources_title, self.resources_panel):
+            lay.removeWidget(w)
+        left.addWidget(self.sessions_panel)
+        left.addStretch(1)
+        for w in (self.roles_card, self.locks_card, self.resources_title, self.resources_panel):
+            right.addWidget(w)
+        right.addStretch(1)
+        self.columns = QHBoxLayout()
+        self.columns.setSpacing(12)
+        self.columns.addLayout(left, 3)
+        self.columns.addLayout(right, 2)
+        lay.insertLayout(lay.indexOf(self.human) + 1, self.columns)
         self.overview = QLabel("Event Store: indisponível · mensagens: indisponíveis")
         self.overview.setWordWrap(True)
         self.overview.setStyleSheet("color:#9facba;font-size:11px;padding:6px 2px")
@@ -831,7 +846,7 @@ class Details(QWidget):
         body_h = lay.totalHeightForWidth(inner_w) if lay.hasHeightForWidth() else lay.sizeHint().height()
         desired = TitleBar.HEIGHT + body_h + 12 + self.footer.sizeHint().height()
         if not self.full_mode:
-            desired = min(desired, 580)
+            desired = min(desired, 640)
         self.setFixedHeight(geo.fit_height(desired, self.area()))
         self.clamp()
 
