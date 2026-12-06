@@ -104,3 +104,11 @@ def test_strip_text_stays_short_with_long_holders_and_many_locks(tmp_path):
     (root / "locks" / "sketchup.lock").write_text("sessao: " + "Y" * 80 + "\n", encoding="utf-8")
     two, tip = p2s_strip_text(collect_p2s(root))
     assert two.endswith("· 2 locks") and "Y" * 80 in tip
+
+
+def test_strip_without_locks_shows_no_lock_text():
+    from agent_bar.p2s_sessions import P2SView
+    from agent_bar.window import p2s_strip_text
+
+    text, tip = p2s_strip_text(P2SView(root="r"))
+    assert text == "Sessões 0" and "locks: livres" in tip

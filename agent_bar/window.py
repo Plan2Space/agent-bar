@@ -70,7 +70,7 @@ AGENT_COLOR = {"Claude": "#d97757", "GitHub": "#e6e6e6"}
 BAR_W = 640
 ENGINE_MAX = 2                                                                   # chips do motor na faixa; o resto vira +N
 TIMER_CSS = f"color:{COLORS[Level.GRAY]};font-size:9px"
-CHIP_CSS = f"color:{AGENT_COLOR['GitHub']};font-size:11px"                           # cronometro pequeno sob o icone
+CHIP_CSS = f"color:{AGENT_COLOR['GitHub']};font-size:11px"                           # rotulo do chip do motor (nome + tempo)
 _CUSTOM: dict[str, QPixmap | None] = {}
 
 
@@ -175,8 +175,11 @@ CHIP_LABEL_MAX = 16                                                          # c
 def chip_text(run: EngineRun, elapsed: str) -> str:
     """Rotulo curto e legivel sozinho: "Testes 3:12", "SketchUp ×2 1:05". Nunca passa de CHIP_LABEL_MAX."""
     count = run.label.rsplit("×", 1)[1] if "×" in run.label else ""
-    text = ENGINE_SHORT.get(run.kind, run.label) + (f" ×{count}" if count else "") + f" {elapsed}"
-    return text if len(text) <= CHIP_LABEL_MAX else text[:CHIP_LABEL_MAX - 1] + "…"
+    name = ENGINE_SHORT.get(run.kind, run.label) + (f" ×{count}" if count else "")
+    room = CHIP_LABEL_MAX - len(elapsed) - 1                                 # o tempo nunca e cortado; o nome encolhe
+    if len(name) > room:
+        name = name[:max(1, room - 1)] + "…"
+    return f"{name} {elapsed}"
 
 
 class EngineChip(QWidget):
@@ -347,11 +350,9 @@ def p2s_strip_text(view) -> tuple[str, str]:
     waiting = [r for r in view.sessions if r.waiting and r.state != "concluída"]
     text = f"Sessões {len(view.sessions)}" + (f" · {len(waiting)} esperando" if waiting else "")
     held = list(view.locks)
-    if not held:
-        pass                                                             # locks livres: so no tooltip (a faixa e curta)
-    elif len(held) == 1:
+    if len(held) == 1:                                                   # locks livres: so no tooltip (a faixa e curta)
         text += f" · {held[0].name.removesuffix('.lock')[:10]}: {held[0].holder.split(' ')[0][:12]}"
-    else:
+    elif held:
         text += f" · {len(held)} locks"
     tip = "\n".join([f"{r.name} — {r.state}" + (f" — esperando: {r.waiting}" if r.waiting else "") for r in view.sessions]
                     + ([] if held else ["locks: livres"]) + [f"{lk.name}: {lk.holder} desde {lk.since.astimezone():%H:%M}" for lk in held] + ["clique na barra para ver o painel"])

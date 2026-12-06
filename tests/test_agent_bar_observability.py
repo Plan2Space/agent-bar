@@ -332,7 +332,7 @@ def test_engine_chip_is_recognisable_on_its_own(gui):  # noqa: F811
     assert w.chip_text(EngineRun("tests", "Testes (pytest)", 1, None), "3:12") == "Testes 3:12"
     assert w.chip_text(EngineRun("sketchup", "SketchUp ×2", 1, None), "1:05") == "SketchUp ×2 1:05"
     long = w.chip_text(EngineRun("x", "Um programa de nome enorme", 1, None), "1:02:33")
-    assert len(long) <= w.CHIP_LABEL_MAX and long.endswith("…")
+    assert len(long) <= w.CHIP_LABEL_MAX and long.endswith("… 1:02:33")      # o tempo nunca e cortado
     tests_run = EngineRun("tests", "Testes (pytest)", 1, None, exe=r"C:\Python\python.exe")
     assert w.engine_pixmap(tests_run).toImage() == w._mono_pixmap(tests_run, 18).toImage()   # nunca o icone do Python
     chip = w.EngineChip(EngineRun("vray", "V-Ray", 9, 100.0, exe=r"C:\x\vray.exe"))
