@@ -705,7 +705,11 @@ def test_every_bar_label_is_readable_in_every_theme_and_mode(gui):  # noqa: F811
     s.host = H.HostSample(taken_s=1.0, cpu_pct=30.0, ram_used_mib=1024.0, ram_total_mib=4096.0)
     from agent_bar.activity import EngineRun
     s.engines = [EngineRun("vray", "V-Ray", 7, time.time() - 187)]                    # chip do motor: texto direto sobre a barra escura
+    from agent_bar import window as _W
+    _orig = _W.render_progress
+    _W.render_progress = lambda runs, now: "Render 5/8"                                 # o rótulo de progresso também é medido
     bar.on_snapshot(s)
+    _W.render_progress = _orig
     bar._tick_clocks(time.time())
     bar.show()
     assert bar.engine_chips, "o teste precisa ter um chip do motor para checar"
@@ -815,3 +819,20 @@ def test_engine_chip_has_a_live_dot_and_vray_mode_only_when_declared(gui):
     chip.run = EngineRun("vray", "V-Ray ×12", 1, 100.0)
     chip.tick(100.0 + 3 * 3600)
     assert len(chip.clock.text()) <= CHIP_LABEL_MAX and chip.clock.text().endswith("3:00:00")
+
+
+def test_bar_shows_render_progress_from_live_spans_and_hides_it_otherwise(gui, monkeypatch):  # noqa: F811
+    import datetime as dt
+    from types import SimpleNamespace
+
+    from agent_bar import window as W
+    bar, app, tmp = gui
+    s = snap(tmp)
+    bar.on_snapshot(s)
+    assert bar.workflow.text() == "" and not bar.workflow.isVisibleTo(bar)
+    monkeypatch.setattr(W, "render_progress", lambda runs, now: "Render 5/8")
+    bar.on_snapshot(s)
+    assert bar.workflow.text() == "Render 5/8" and bar.workflow.isVisibleTo(bar)
+    monkeypatch.setattr(W, "render_progress", lambda runs, now: None)
+    bar.on_snapshot(s)
+    assert bar.workflow.text() == ""
