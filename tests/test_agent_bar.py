@@ -125,14 +125,18 @@ def test_gui_is_frameless_topmost_with_claude_and_github_and_a_cockpit_button(tm
 
     from agent_bar import window as w
     app = QApplication.instance() or QApplication([])
+    from agent_bar import geometry as geo
+    saved = w.screen_bounds
+    w.screen_bounds = lambda: [geo.Rect(0, 0, 4000, 1200)]           # o offscreen tem 800 px; a barra cresce até o conteúdo caber
     bar = w.Bar(*_offline())                                         # C1: nenhum teste sobe a coleta real
     try:
         f = bar.windowFlags()
         assert f & Qt.WindowType.FramelessWindowHint and f & Qt.WindowType.WindowStaysOnTopHint
-        assert (bar.width(), bar.height()) == (w.BAR_W, 65)
+        assert (bar.width(), bar.height()) == (max(w.BAR_W, bar.layout().sizeHint().width()), 65)
         assert set(bar.labels) == {"Claude", "GitHub", "Ollama", "Codex"} and set(w.LOGO_PAINTERS) == set(bar.labels)
         assert bar.cockpit_btn.text() == "Cockpit" and not hasattr(bar, "play") and not hasattr(bar, "step_process")
     finally:
+        w.screen_bounds = saved
         bar.worker.stop()
         app.processEvents()
 
@@ -163,10 +167,14 @@ def gui(tmp_path):
 
     from agent_bar import window as w
     app = QApplication.instance() or QApplication([])
+    from agent_bar import geometry as geo
+    saved = w.screen_bounds
+    w.screen_bounds = lambda: [geo.Rect(0, 0, 4000, 1200)]           # o offscreen tem 800 px; a barra cresce até o conteúdo caber
     bar = w.Bar(*_offline())                                         # C1: nenhum teste sobe a coleta real
     bar.worker.snapshot.disconnect(bar.on_snapshot)                    # sem coleta de fundo: o teste injeta o Snapshot
     bar.worker.stop()
     yield bar, app, tmp_path
+    w.screen_bounds = saved
     bar.details.close()
     app.processEvents()
 

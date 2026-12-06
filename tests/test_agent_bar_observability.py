@@ -872,3 +872,15 @@ def test_local_agent_boxes_follow_minimize_and_the_agents_preference_without_a_n
     bar.settings.bar_mode, bar.settings.show_agents = "custom", False                   # a preferencia so vale no modo personalizado
     bar._apply_group_visibility()
     assert not box.isVisibleTo(bar)
+
+
+def test_bar_has_the_brand_block_with_a_local_logo_and_hides_it_when_minimized(gui):  # noqa: F811
+    bar, app, tmp = gui
+    bar.on_snapshot(snap(tmp))
+    b = bar.brand
+    assert (b.name.text(), b.sub.text()) == ("Plan2Space", "P2S Studio")
+    assert b.logo.pixmap() is not None and not b.logo.pixmap().isNull()             # asset local do repositório
+    assert b.isVisibleTo(bar)
+    bar.settings.minimized = True
+    bar._apply_group_visibility()
+    assert not b.isVisibleTo(bar)
