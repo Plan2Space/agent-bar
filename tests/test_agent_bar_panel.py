@@ -309,3 +309,22 @@ def test_the_bar_and_the_open_panel_are_raised_above_the_taskbar_periodically(gu
     bar._keep_on_top()
     assert raised == [int(bar.winId()), int(bar.details.winId())]
     assert bar.topmost_timer.interval() <= 1000
+
+
+def test_panel_width_shrinks_to_a_narrow_screen_and_keeps_full_size_on_a_wide_one(gui, monkeypatch):  # noqa: F811
+    from agent_bar import geometry as geo
+    bar, app, tmp = gui
+    bar.on_snapshot(snap(tmp))
+    d = bar.details
+    monkeypatch.setattr(type(d), "area", lambda self: geo.Rect(0, 0, 3000, 1400))
+    assert d.target_width() == d.WIDTH
+    d.full_mode = True
+    assert d.target_width() == d.FULL_WIDTH
+    monkeypatch.setattr(type(d), "area", lambda self: geo.Rect(0, 0, 1024, 700))
+    assert d.target_width() == 1024 - 80 and d.target_width() < d.FULL_WIDTH
+    d.full_mode = False
+    d.fit()
+    assert d.width() == min(d.WIDTH, 1024 - 80)
+    monkeypatch.setattr(type(d), "area", lambda self: geo.Rect(0, 0, 800, 600))
+    d.fit()
+    assert d.width() == 800 - 80                                               # tela estreita: encolhe, não corta a coluna

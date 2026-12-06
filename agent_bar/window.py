@@ -836,8 +836,14 @@ class Details(QWidget):
         x, y = geo.place_below(b.x(), b.y(), b.height(), self.width(), self.height(), screen_areas())
         self.move(x, y)
 
+    def target_width(self) -> int:
+        """Largura do modo atual, limitada à área útil do monitor (duas colunas pedem ~900 px; telas estreitas encolhem)."""
+        want = self.FULL_WIDTH if self.full_mode else self.WIDTH
+        return max(360, min(want, int(self.area().width) - 2 * SCREEN_MARGIN))
+
     def fit(self) -> None:
         """Altura = conteudo, limitada a area util do monitor; o excedente rola por dentro (titulo e botoes continuam visiveis)."""
+        self.setFixedWidth(self.target_width())                                  # nunca mais largo que o monitor
         if self.collapsed:
             self.setFixedHeight(TitleBar.HEIGHT)
             return
@@ -873,7 +879,7 @@ class Details(QWidget):
     def toggle_full_mode(self) -> None:
         """Expanded and full are views of this same panel and collector."""
         self.full_mode = not self.full_mode
-        self.setFixedWidth(self.FULL_WIDTH if self.full_mode else self.WIDTH)
+        self.setFixedWidth(self.target_width())
         self.operations.setVisible(self.full_mode)
         self.backlog.setVisible(not self.full_mode)
         self.mode_button.setText("Painel expandido  ↙" if self.full_mode else "Central completa  ↗")
