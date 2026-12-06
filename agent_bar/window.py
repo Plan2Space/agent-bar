@@ -226,9 +226,14 @@ def p2s_strip_text(view) -> tuple[str, str]:
     waiting = [r for r in view.sessions if r.waiting and r.state != "concluída"]
     text = f"Sessões {len(view.sessions)}" + (f" · {len(waiting)} esperando" if waiting else "")
     held = list(view.locks)
-    text += " · " + (", ".join(f"{lk.name.removesuffix('.lock')}: {lk.holder.split(' ')[0]}" for lk in held) if held else "locks livres")
+    if not held:
+        text += " · locks livres"
+    elif len(held) == 1:
+        text += f" · {held[0].name.removesuffix('.lock')[:10]}: {held[0].holder.split(' ')[0][:12]}"
+    else:
+        text += f" · {len(held)} locks"
     tip = "\n".join([f"{r.name} — {r.state}" + (f" — esperando: {r.waiting}" if r.waiting else "") for r in view.sessions]
-                    + [f"{lk.name}: {lk.holder} desde {lk.since:%H:%M}" for lk in held] + ["clique na barra para ver o painel"])
+                    + [f"{lk.name}: {lk.holder} desde {lk.since.astimezone():%H:%M}" for lk in held] + ["clique na barra para ver o painel"])
     return text, tip
 
 
@@ -634,6 +639,7 @@ class Bar(QWidget):
         lay.addWidget(self.pr)
         self.p2s_chip = QLabel("Sessões -")                                      # sessoes P2S visiveis sem abrir o painel
         self.p2s_chip.setStyleSheet(self.pr.styleSheet())
+        self.p2s_chip.setTextFormat(Qt.TextFormat.PlainText)                     # texto vem de arquivo: nunca rich text
         lay.addWidget(self.p2s_chip)
         self.human_badge = QLabel()                                              # contador "para voce" (decisao humana pendente)
         self.human_badge.setVisible(False)
