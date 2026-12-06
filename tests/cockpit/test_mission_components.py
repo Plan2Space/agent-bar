@@ -313,3 +313,29 @@ def test_theme_change_repaints_live_widgets_and_drops_deleted_ones(qapp):
     delete(a)
     M._repaint_all(None)
     assert calls == [1] and a not in M._LIVE and b in M._LIVE
+
+
+def test_session_card_text_is_readable_on_its_own_surface_in_every_theme(qapp, monkeypatch):
+    """O card pinta a superfície com o tema; o texto tem de vir do mesmo tema (regressão: cinza claro do painel sobre rosa claro)."""
+    import re
+    from types import SimpleNamespace
+
+    from PySide6.QtGui import QColor
+
+    from agent_bar.cockpit.ui.theme import catalog as C
+
+    def lum(c):
+        f = lambda v: v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4  # noqa: E731
+        return 0.2126 * f(c.redF()) + 0.7152 * f(c.greenF()) + 0.0722 * f(c.blueF())
+
+    card = M.SessionCard(_view())
+    bad = []
+    for theme in C.THEMES:
+        monkeypatch.setattr(M, "manager", lambda t=theme: SimpleNamespace(current=t, on_change=lambda *_: None))
+        card.on_theme()
+        m = re.search(r"rgb\((\d+),(\d+),(\d+)\)", card.styleSheet())
+        text, surface = QColor(*map(int, m.groups())), QColor(theme.color("surface"))
+        hi, lo = sorted((lum(text), lum(surface)), reverse=True)
+        if (hi + 0.05) / (lo + 0.05) < 4.5:
+            bad.append(theme.key)
+    assert not bad, bad
