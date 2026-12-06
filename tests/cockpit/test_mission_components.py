@@ -185,3 +185,131 @@ def test_theme_hook_survives_a_deleted_widget_and_a_new_manager(qapp):
         assert any(m is Q._MANAGER for m in M._HOOKED_ON)
     finally:
         Q._MANAGER = old
+
+
+# ---------------------------------------------------------------- MC-01b
+NOW = 1_000.0
+
+
+def _view(**kw):
+    base = dict(id="S1", name="Render Final", state=Activity.RUNNING, started=NOW - 1148)
+    base.update(kw)
+    return M.SessionView(**base)
+
+
+def test_failed_step_with_empty_name_and_later_done_steps_use_the_failed_index():
+    steps = [("a", M.StepState.DONE), ("", M.StepState.FAILED), ("c", M.StepState.DONE)]
+    assert M.progress_model(steps).text.startswith("falha na etapa 2 de 3")
+
+
+def test_chip_shows_name_and_time_and_never_cuts_the_time():
+    m = M.session_chip_model(_view(name="Layout Customization Optimizer"), NOW)
+    assert m.text.endswith("19:08") and m.text.startswith("Layout") and "…" in m.text and len(m.text) <= 18
+    assert M.session_chip_model(_view(name="Render"), NOW).text == "Render 19:08"
+
+
+def test_chip_without_start_shows_no_clock_and_unknown_fields_are_absent():
+    m = M.session_chip_model(_view(started=None), NOW)
+    assert m.text == "Render Final" and "tarefa" not in m.tooltip and "modelo" not in m.tooltip
+
+
+def test_chip_tooltip_carries_task_model_stage_wait_heartbeat_and_demo_mark():
+    m = M.session_chip_model(_view(task="renderizando câmera 5/8", model="claude-opus", stage="render",
+                                   waiting_reason="gpu.lock", heartbeat_age_s=7, source="demonstração"), NOW)
+    for part in ("tarefa: renderizando", "modelo: claude-opus", "etapa: render", "espera: gpu.lock",
+                 "heartbeat há 7s", "DEMONSTRAÇÃO", "EXECUTANDO"):
+        assert part in m.tooltip
+
+
+def test_old_heartbeat_downgrades_an_active_session_to_stale():
+    v = _view(heartbeat_age_s=300)
+    assert M.effective_state(v) is Activity.STALE
+    assert M.session_chip_model(v, NOW).role == "text_muted"
+    assert M.effective_state(_view(heartbeat_age_s=5)) is Activity.RUNNING
+    assert M.effective_state(_view(state=Activity.IDLE, heartbeat_age_s=999)) is Activity.IDLE
+    assert M.effective_state(_view()) is Activity.RUNNING                  # no heartbeat info: nothing invented
+
+
+def test_card_rows_only_list_known_fields_and_mark_the_source():
+    rows = dict(M.card_rows(_view(goal="Render fotorrealista", agents=("SketchUp", "V-Ray GPU"),
+                                  links=("o/r#1",), source="checkpoint"), NOW))
+    assert rows["Objetivo"] == "Render fotorrealista" and rows["Agentes"] == "SketchUp, V-Ray GPU"
+    assert rows["Tempo decorrido"] == "19:08" and rows["PRs/issues"] == "o/r#1" and rows["Origem"] == "checkpoint"
+    assert "Modelo" not in rows and "Artefatos" not in rows and "Motivo da espera" not in rows
+
+
+@pytest.mark.parametrize("phase,active", [(M.ExecPhase.OPEN, False), (M.ExecPhase.LOADED, False),
+                                          (M.ExecPhase.EXECUTING, True)])
+def test_only_an_executing_executor_counts_as_activity(phase, active):
+    assert (M.executor_chip_model("V-Ray GPU", phase, 192).state is Activity.RUNNING) is active
+
+
+def test_executor_chip_text_and_unknown_session():
+    m = M.executor_chip_model("V-Ray GPU", M.ExecPhase.EXECUTING, 192)
+    assert m.text == "V-Ray GPU 3:12" and "sessão: desconhecida" in m.tooltip
+    assert "sessão: P2S-A" in M.executor_chip_model("SketchUp", M.ExecPhase.OPEN, None, "P2S-A").tooltip
+    assert M.executor_chip_model("SketchUp", M.ExecPhase.OPEN, None).text == "SketchUp · processo aberto"[:17] + "…"
+
+
+def test_agent_icon_state_words_and_monogram_fallback(qapp, monkeypatch, tmp_path):
+    monkeypatch.setenv("AGENT_BAR_ICONS", str(tmp_path))                # no logo here: draws the monogram
+    ic = M.AgentIcon("Codex")
+    ic.set_state(M.Connectivity.CONNECTED, Activity.RUNNING)
+    assert "conectado" in ic.toolTip() and "executando" in ic.toolTip()
+    ic.show()
+    assert ic.ring.timer.isActive()
+    ic.set_state(M.Connectivity.FAILED, Activity.IDLE)
+    assert not ic.ring.timer.isActive() and "falhou" in ic.toolTip()
+    ic.grab()
+
+
+def test_logo_loader_rejects_path_tricks(qapp, monkeypatch, tmp_path):
+    monkeypatch.setenv("AGENT_BAR_ICONS", str(tmp_path))
+    assert M.logo_pixmap("../x", 16) is None and M.logo_pixmap("", 16) is None
+
+
+def test_session_chip_click_emits_the_id_and_card_expands(qapp):
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+    seen = []
+    c = M.SessionChip(_view(), on_click=seen.append)
+    c.show()
+    QTest.mouseClick(c, Qt.MouseButton.LeftButton, pos=QPoint(5, 5))
+    assert seen == ["S1"]
+    card = M.SessionCard(_view(goal="x", progress=M.progress_model(current=5, total=8, unit="câmeras")))
+    assert not card.body.isVisibleTo(card) and "Objetivo: x" in card.body.text()
+    card.set_expanded(True)
+    assert card.body.isVisibleTo(card) and card.toggle.text() == "▾"
+    assert card.bar.model.fraction == pytest.approx(5 / 8) and card.bar.toolTip().startswith("62%")
+    card.grab()
+
+
+def test_card_progress_bar_is_indeterminate_without_a_measure_and_idle_when_not_active(qapp):
+    card = M.SessionCard(_view())
+    card.show()
+    assert card.bar.model.fraction is None and card.bar.timer.isActive()
+    card.update_view(_view(state=Activity.WAITING_RESOURCE), NOW)
+    assert not card.bar.timer.isActive()
+
+
+def test_hidden_parent_stops_child_animation_and_shows_it_again(qapp):
+    from PySide6.QtWidgets import QWidget
+    parent = QWidget()
+    r = M.ActivityRing(20, parent)
+    r.set_state(Activity.RUNNING)
+    parent.show()
+    assert r.timer.isActive()
+    parent.hide()
+    assert not r.timer.isActive()
+    parent.show()
+    assert r.timer.isActive()
+
+
+def test_theme_change_repaints_live_widgets_and_drops_deleted_ones(qapp):
+    from shiboken6 import delete
+    a, b = M.ActivityRing(), M.ActivityRing()
+    calls = []
+    b.update = lambda *x: calls.append(1)                               # spy on the survivor
+    delete(a)
+    M._repaint_all(None)
+    assert calls == [1] and a not in M._LIVE and b in M._LIVE
