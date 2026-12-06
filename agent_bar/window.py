@@ -66,6 +66,7 @@ from agent_bar.operations_view import OperationsView
 from agent_bar.panel_cards import ResourcesPanel, SessionsPanel, views_from_p2s
 from agent_bar.resource_strip import strip_model
 from agent_bar.session_views import bar_sessions
+from agent_bar.trace_view import live_vray_mode
 
 COLORS = {Level.GREEN: "#3ddc84", Level.BLUE: "#4aa8ff", Level.YELLOW: "#ffc233", Level.RED: "#ff4d4f", Level.GRAY: "#8a8f98"}
 LEVEL_NAME = {Level.GREEN: "conectado", Level.BLUE: "trabalhando", Level.YELLOW: "atencao", Level.RED: "erro", Level.GRAY: "desconectado / sem integracao"}
@@ -197,19 +198,26 @@ class EngineChip(QWidget):
         super().__init__(parent)
         self.run = run
         self.show_timer = True
+        self.mode: str | None = None                                         # "cpu"/"gpu" só quando um span V-Ray vivo declara
         h = QHBoxLayout(self)
         h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(4)
+        self.dot = QLabel("●")                                               # ponto vivo: o processo está na tabela agora
+        self.dot.setStyleSheet("color: rgb(61,220,132); font-size: 8px;")
         self.icon = QLabel()
         self.icon.setPixmap(engine_pixmap(run))
         self.clock = QLabel()                                                # nome curto + cronometro, ao lado do icone
         self.clock.setStyleSheet(CHIP_CSS)
         h.addWidget(self.icon)
         h.addWidget(self.clock)
+        h.addWidget(self.dot)
 
     def tick(self, now: float) -> None:
         elapsed = elapsed_text(None if self.run.started is None else now - self.run.started)
-        self.clock.setText(chip_text(self.run, elapsed) if self.show_timer else chip_text(self.run, "").strip())
+        text = chip_text(self.run, elapsed) if self.show_timer else chip_text(self.run, "").strip()
+        if self.mode and self.run.kind == "vray":
+            text = text.replace("V-Ray", f"V-Ray {self.mode.upper()}", 1)
+        self.clock.setText(text)
         self.setToolTip(f"{self.run.label} — rodando há {elapsed} — pid {self.run.pid}"
                         + (f"\n{self.run.exe}" if self.run.exe else ""))
 
@@ -1359,6 +1367,8 @@ class Bar(QWidget):
                 self.engine_chips[r.kind] = chip
                 self.engines_box.addWidget(chip)
             chip.run = r
+        if "vray" in self.engine_chips:
+            self.engine_chips["vray"].mode = live_vray_mode(getattr(self.snap, "runs", None), dt.datetime.now(dt.timezone.utc))
         self._layout_engines()
         self._tick_clocks()
 

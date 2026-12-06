@@ -734,7 +734,8 @@ def test_every_bar_label_is_readable_in_every_theme_and_mode(gui):  # noqa: F811
                     if inside_chip:                                                  # SessionChip pinta fundo proprio; o chip do motor fica direto sobre a barra e É checado
                         continue
                     m = re.search(r"(?<![-\w])color\s*:\s*([^;]+)", lb.styleSheet())
-                    color = QColor(m.group(1).strip()) if m else lb.palette().windowText().color()
+                    rgb = re.fullmatch(r"rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)", m.group(1).strip()) if m else None
+                    color = QColor(*map(int, rgb.groups())) if rgb else QColor(m.group(1).strip()) if m else lb.palette().windowText().color()
                     if not color.isValid():
                         bad.append(f"{theme.key}/{mode}: cor invalida em {lb.text()[:20]!r}")
                         continue
@@ -799,3 +800,14 @@ def test_bar_session_chips_are_dark_with_readable_text_in_every_theme(gui, monke
     img = next(iter(bar.session_chips.values())).grab().toImage()
     mid = QColor(img.pixelColor(img.width() // 2, 3))                                       # faixa de fundo do chip, longe do texto
     assert _lum(mid) < 0.05, "o chip da barra tem de ser escuro"
+
+
+def test_engine_chip_has_a_live_dot_and_vray_mode_only_when_declared(gui):
+    from agent_bar.activity import EngineRun
+    from agent_bar.window import EngineChip
+    chip = EngineChip(EngineRun("vray", "V-Ray", 1, 100.0))
+    chip.tick(165.0)
+    assert chip.dot.text() == "●" and "CPU" not in chip.clock.text() and "GPU" not in chip.clock.text()
+    chip.mode = "gpu"
+    chip.tick(165.0)
+    assert chip.clock.text().startswith("V-Ray GPU")

@@ -102,3 +102,13 @@ def test_render_without_stated_mode_counts_as_unknown_and_rows_are_capped(tmp_pa
     w = T.build_waterfall(_write(tmp_path, *r), NOW)
     assert w.by_mode["unknown"] == 5 and w.by_mode["cpu"] is None
     assert "linha(s) não mostradas" in T.waterfall_html(w)
+
+
+def test_live_vray_mode_only_from_a_live_span_with_a_declared_mode():
+    import datetime as dt
+    from types import SimpleNamespace
+
+    from agent_bar.trace_view import live_vray_mode
+    now = dt.datetime(2026, 12, 6, 12, 0, tzinfo=dt.timezone.utc)
+    assert live_vray_mode([], now) is None
+    assert live_vray_mode([SimpleNamespace(spans=[])], now) is None

@@ -237,3 +237,16 @@ def _summary(spans: list[dict[str, Any]]) -> dict[str, Any]:
             i -= 1
     return {"total_s": max(t[2] for t in done) - min(t[1] for t in done), "critical_path": path[::-1],
             "critical_path_s": best[-1], "open_spans": open_ids}
+
+
+def live_vray_mode(runs, now: dt.datetime) -> str | None:
+    """"cpu"/"gpu" só se um span V-Ray EM CURSO e fresco declara o modo; senão None (nunca palpite)."""
+    modes = set()
+    for r in getattr(runs, "runs", runs) or []:
+        spans = getattr(r, "spans", None)
+        if not spans:
+            continue
+        for row in build_waterfall(spans, now).rows:
+            if row.state == "live" and row.vray_mode in ("cpu", "gpu"):
+                modes.add(row.vray_mode)
+    return modes.pop() if len(modes) == 1 else None
