@@ -122,3 +122,10 @@ def test_engine_runs_come_from_live_processes_only():
 def test_elapsed_text_is_short_and_honest():
     from agent_bar.activity import elapsed_text
     assert [elapsed_text(x) for x in (42, 187, 3753, None, -5)] == ["42s", "3:07", "1:02:33", "?", "0s"]
+
+
+def test_pytest_rule_counts_only_test_runs():
+    from agent_bar.activity import runs_pytest
+    assert runs_pytest("python -m pytest -q") and runs_pytest('"C:\v\Scripts\pytest.exe" tests')
+    assert not runs_pytest("python -m pip install pytest") and not runs_pytest("python -m pip install pytest-xdist")
+    assert not runs_pytest("python app.py --name pytest")

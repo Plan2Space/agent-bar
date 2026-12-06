@@ -68,6 +68,7 @@ BTN_CSS = ("QPushButton{background:#2a2a30;color:#ddd;border:0;border-radius:6px
 
 AGENT_COLOR = {"Claude": "#d97757", "GitHub": "#e6e6e6"}
 BAR_W = 640
+ENGINE_MAX = 3                                                                   # chips do motor na faixa; o resto vira +N
 TIMER_CSS = f"color:{COLORS[Level.GRAY]};font-size:9px"                           # cronometro pequeno sob o icone
 _CUSTOM: dict[str, QPixmap | None] = {}
 
@@ -757,6 +758,10 @@ class Bar(QWidget):
         self.engines_box = QHBoxLayout()                                         # execucoes do motor (SketchUp, V-Ray, ...)
         self.engines_box.setSpacing(8)
         lay.addLayout(self.engines_box)
+        self.engines_more = QLabel()                                             # "+N" quando ha mais execucoes que cabem
+        self.engines_more.setStyleSheet(self.pr.styleSheet())
+        self.engines_more.setVisible(False)
+        lay.addWidget(self.engines_more)
         self.human_badge = QLabel()                                              # contador "para voce" (decisao humana pendente)
         self.human_badge.setVisible(False)
         lay.addWidget(self.human_badge)
@@ -914,8 +919,10 @@ class Bar(QWidget):
         self.settings.minimized = not self.settings.minimized
         cfg.save(self.settings)
         mini = self.settings.minimized
-        for w in (*self.labels.values(), *self.icons.values(), self.pr, self.cockpit_btn, self.gear):
+        for w in (*self.labels.values(), *self.icons.values(), self.pr, self.cockpit_btn, self.gear, self.p2s_chip):
             w.setVisible(not mini)
+        self._layout_engines()
+        self._tick_clocks()
         self._sync_badge()
         self.resize(44 if mini else BAR_W, 44 if mini else 65)
         if mini:
@@ -1052,13 +1059,25 @@ class Bar(QWidget):
                 self.engine_chips[r.kind] = chip
                 self.engines_box.addWidget(chip)
             chip.run = r
+        self._layout_engines()
         self._tick_clocks()
+
+    def _layout_engines(self) -> None:
+        """No maximo ENGINE_MAX chips na faixa (o resto vira "+N" com a lista no tooltip); minimizado, nenhum."""
+        mini = self.settings.minimized
+        chips = list(self.engine_chips.values())
+        for i, c in enumerate(chips):
+            c.setVisible(not mini and i < ENGINE_MAX)
+        extra = chips[ENGINE_MAX:]
+        self.engines_more.setText(f"+{len(extra)}" if extra else "")
+        self.engines_more.setToolTip("\n".join(c.run.label for c in extra))
+        self.engines_more.setVisible(bool(extra) and not mini)
 
     def _tick_clocks(self, now: float | None = None) -> None:
         t = time.time() if now is None else now
         for name, clock in self.clocks.items():
             since = self.run_since.get(name)
-            clock.setVisible(since is not None)
+            clock.setVisible(since is not None and not self.settings.minimized)
             if since is not None:
                 clock.setText(elapsed_text(t - since))
         for chip in self.engine_chips.values():

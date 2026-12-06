@@ -130,8 +130,19 @@ ENGINE_RULES = (
     ("vray", "V-Ray", re.compile(r"^vray(_\w+)?\.exe$|^vray\.bin$", re.I), None),
     ("blender", "Blender", re.compile(r"^blender\.exe$", re.I), None),
     ("ollama", "Ollama (modelo carregado)", re.compile(r"^ollama(\.exe)?$", re.I), re.compile(r"\brunner\b")),
-    ("tests", "Testes (pytest)", re.compile(r"^pythonw?(\.exe)?$", re.I), re.compile(r"(-m\s+pytest|pytest(\.exe)?\b)")),
+    ("tests", "Testes (pytest)", re.compile(r"^(pythonw?|pytest)(\.exe)?$", re.I), None),
 )
+
+
+_PYTEST_M = re.compile(r"(^|\s)-m\s+pytest(\s|$)")
+
+
+def runs_pytest(cmdline: str) -> bool:
+    """So execucao de testes: `python -m pytest ...` ou o script/exe pytest como programa. `pip install pytest` nao conta."""
+    if _PYTEST_M.search(cmdline):
+        return True
+    toks = [t.strip('"') for t in re.findall(r'"[^"]*"|\S+', cmdline)[:2]]
+    return any(os.path.basename(t).lower() in ("pytest", "pytest.exe", "py.test", "py.test.exe") for t in toks)
 
 
 def _exe_of(cmdline: str) -> str:
@@ -158,7 +169,8 @@ def engine_runs(procs) -> list[EngineRun] | None:
         return None
     out: list[EngineRun] = []
     for kind, label, name_re, cmd_re in ENGINE_RULES:
-        hits = [p for p in procs if name_re.search(p.name or "") and (cmd_re is None or cmd_re.search(p.cmdline or ""))]
+        hits = [p for p in procs if name_re.search(p.name or "") and (cmd_re is None or cmd_re.search(p.cmdline or ""))
+                and (kind != "tests" or runs_pytest(p.cmdline or ""))]
         pids = {p.pid for p in hits}
         hits = [p for p in hits if p.ppid not in pids]                       # raiz de cada arvore
         if not hits:
