@@ -21,6 +21,18 @@ class Settings:
     bar_enabled: bool = False          # D-UX-1: barra flutuante opcional e desligada; o atalho abre o Cockpit (janela principal)
     first_run_done: bool = False       # FR-01: a lista "Vamos preparar o P2S Studio" já foi concluída uma vez
     theme: str = "p2s-escuro"          # DS-01: chave do tema salvo (catálogo em cockpit/ui/theme)
+    bar_mode: str = "normal"           # MC-R20: compact | normal | full | custom
+    show_agents: bool = True           # chaves usadas só no modo custom
+    show_sessions: bool = True
+    show_executors: bool = True
+    show_timers: bool = True
+    show_resources: bool = True
+    show_prs: bool = True
+    show_locks: bool = True
+    show_done: bool = False
+    locked: bool = False               # trava posição e tamanho (não arrasta)
+    icon_px: int = 0                   # 0 = padrão; senão 14..48
+    auto_collapse_s: int = 0           # 0 = nunca; senão fecha o painel após N s sem uso
     theme_favorites: list[str] = field(default_factory=list)   # TE-01: favoritos do modal de Temas
 
 
@@ -29,8 +41,19 @@ def settings_path() -> Path:
     return Path(base)
 
 
+def _int(v, default: int, fix) -> int:
+    """Valor escrito à mão e ilegível volta ao padrão SÓ nesse campo; o resto do settings.json é preservado."""
+    try:
+        return fix(int(v))
+    except (TypeError, ValueError):
+        return default
+
+
 def clamp(s: Settings) -> Settings:
     s.opacity = min(1.0, max(0.3, float(s.opacity)))
+    s.bar_mode = s.bar_mode if s.bar_mode in ("compact", "normal", "full", "custom") else "normal"
+    s.icon_px = _int(s.icon_px, 0, lambda v: 0 if not v else min(48, max(14, v)))
+    s.auto_collapse_s = _int(s.auto_collapse_s, 0, lambda v: min(3600, max(0, v)))
     s.local_interval_s = min(30, max(2, int(s.local_interval_s)))
     s.github_interval_s = min(600, max(15, int(s.github_interval_s)))
     s.backlog_interval_s = min(3600, max(60, int(s.backlog_interval_s)))

@@ -453,3 +453,112 @@ def test_bar_shows_a_heartbeat_only_session_with_its_real_state(gui):  # noqa: F
     chip = bar.session_chips["P2S-S9-X-LIVE"]
     assert chip.view.source == "heartbeat" and chip.view.state.name == "RUNNING"
     assert set(bar.details.sessions_panel.cards) == {"P2S-S9-X-LIVE"}
+
+
+def test_modes_hide_groups_lock_blocks_drag_and_timers_off_removes_times(gui):  # noqa: F811
+    from agent_bar import host_telemetry as H
+    bar, app, tmp = gui
+    s = snap(tmp)
+    s.host = H.HostSample(taken_s=1.0, cpu_pct=30.0, ram_used_mib=1024.0, ram_total_mib=4096.0)
+    s.p2s = _p2s(("P2S-S1-A-RENDER", "RENDER", "aguardando", 60, "revisão"))
+    bar.on_snapshot(s)
+    assert not bar.resources.isHidden() and not bar.pr.isHidden()
+    bar.set_mode("compact")
+    assert bar.resources.isHidden() and bar.pr.isHidden() and not bar.p2s_chip.isHidden() and bar.settings.bar_mode == "compact"
+    bar.set_show("resources", True)
+    assert bar.settings.bar_mode == "custom" and not bar.resources.isHidden() and bar.pr.isHidden()
+    bar.set_show("agents", False)
+    assert all(i.isHidden() for i in bar.icons.values())
+    bar.set_show("sessions", False)
+    assert all(c.isHidden() for c in bar.session_chips.values()) and bar.p2s_chip.isHidden()
+    bar.set_icon_px(36)
+    assert all(i.width() == 36 for i in bar.icons.values())
+    bar.set_locked(True)
+    assert bar._prefs().locked and bar.settings.locked
+    bar.set_mode("full")
+    bar.details.apply_prefs()
+    assert bar.details.sessions_panel.show_done is True
+
+
+def test_locked_bar_does_not_move_but_still_opens_the_panel(gui):  # noqa: F811
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    bar, app, tmp = gui
+    bar.set_locked(True)
+    start = bar.pos()
+    g = QPointF(bar.mapToGlobal(bar.rect().center()))
+    mk = lambda t, off, btns: QMouseEvent(t, QPointF(10, 10), g + QPointF(off, off), Qt.MouseButton.LeftButton,  # noqa: E731
+                                          btns, Qt.KeyboardModifier.NoModifier)
+    bar.mousePressEvent(mk(QEvent.Type.MouseButtonPress, 0, Qt.MouseButton.LeftButton))
+    bar.mouseMoveEvent(mk(QEvent.Type.MouseMove, 80, Qt.MouseButton.LeftButton))
+    assert bar.pos() == start and bar._moved is False
+    bar.mouseReleaseEvent(mk(QEvent.Type.MouseButtonRelease, 80, Qt.MouseButton.NoButton))
+    assert bar.details.isVisible()                                              # clique (sem arrasto) abriu o painel
+    bar.details.close_panel()
+    bar.set_locked(False)
+    bar.mousePressEvent(mk(QEvent.Type.MouseButtonPress, 0, Qt.MouseButton.LeftButton))
+    bar.mouseMoveEvent(mk(QEvent.Type.MouseMove, 40, Qt.MouseButton.LeftButton))
+    assert bar._moved is True
+
+
+def test_locked_panel_titlebar_does_not_drag(gui):  # noqa: F811
+    from PySide6.QtCore import QPoint
+    bar, app, tmp = gui
+    bar.details.open_panel()
+    bar.set_locked(True)
+    tb, before = bar.details.titlebar, bar.details.pos()
+    tb._off = QPoint(5, 5)
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    ev = QMouseEvent(QEvent.Type.MouseMove, QPointF(5, 5), QPointF(before.x() + 300, before.y() + 300),
+                     Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+    tb.mouseMoveEvent(ev)
+    assert bar.details.pos() == before and bar.details.user_moved is False
+
+
+def test_panel_auto_collapses_after_idle_seconds(gui, monkeypatch):  # noqa: F811
+    bar, app, tmp = gui
+    bar.set_auto_collapse(30)
+    bar.details.open_panel()
+    assert bar.details.idle_timer.isActive()
+    monkeypatch.setattr(type(bar.details), "underMouse", lambda self: True)
+    monkeypatch.setattr(type(bar.details), "isActiveWindow", lambda self: False)
+    bar.details._last_use = 0.0
+    bar.details._auto_collapse(now=1000.0)                                      # em uso (mouse em cima): nao fecha e renova o uso
+    assert bar.details.isVisible() and bar.details._last_use == 1000.0
+    monkeypatch.setattr(type(bar.details), "underMouse", lambda self: False)
+    bar.details._auto_collapse(now=1010.0)                                      # 10 s < 30 s: ainda aberto
+    assert bar.details.isVisible()
+    bar.details._auto_collapse(now=1031.0)                                      # 31 s sem uso: fecha e para o timer
+    assert not bar.details.isVisible() and not bar.details.idle_timer.isActive()
+
+
+def test_custom_mode_seeds_from_the_current_mode_and_bad_numbers_keep_the_rest(tmp_path):
+    from agent_bar import layout_prefs as lp
+    from agent_bar import settings as cfg
+    s = cfg.Settings(bar_mode="compact")
+    lp.set_mode(s, "custom", seed=True)
+    assert lp.effective(s).show["resources"] is False and s.bar_mode == "custom"
+    p = tmp_path / "s.json"
+    p.write_text('{"x": 7, "icon_px": "big", "auto_collapse_s": null, "locked": true}', encoding="utf-8")
+    got = cfg.load(p)
+    assert got.x == 7 and got.locked is True and got.icon_px == 0 and got.auto_collapse_s == 0
+
+
+def test_panel_p2s_text_follows_each_flag_independently(gui):  # noqa: F811
+    from agent_bar import window as W
+    bar, app, tmp = gui
+    view = _p2s(("P2S-S1-A-RENDER", "RENDER", "aguardando", 60, "revisão"))
+    full = W.p2s_html(view, None)
+    assert "Sessões P2S" in full and "Locks" in full
+    no_locks = W.p2s_html(view, None, locks=False)
+    assert "Sessões P2S" in no_locks and "Locks" not in no_locks
+    no_sessions = W.p2s_html(view, None, sessions=False)
+    assert "Sessões P2S" not in no_sessions and "Locks" in no_sessions and "P2S-S1-A-RENDER" not in no_sessions
+    assert "atualizado há" in full and "atualizado há" not in W.p2s_html(view, None, timers=False)
+    assert W.p2s_html(view, None, sessions=False, locks=False) == ""
+    s = snap(tmp)
+    s.p2s = view
+    bar.on_snapshot(s)
+    bar.set_show("locks", False)
+    assert "Locks" not in bar.details.p2s.text() and "Sessões P2S" in bar.details.p2s.text()

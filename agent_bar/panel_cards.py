@@ -5,6 +5,7 @@ sistema; "em curso" declarado sem heartbeat cai em "Sem confirmação" (nunca em
 """
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import time
 
@@ -48,6 +49,8 @@ class SessionsPanel(QWidget):
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.cards: dict[str, SessionCard] = {}
+        self.show_timers = True                                                # MC-R20: cronometros ocultos tiram o tempo dos cards
+        self.show_done = False                                                 # MC-R20: "Concluídas" começam ocultas
         self.headers: dict[str, QLabel] = {}
         self._lay = QVBoxLayout(self)
         self._lay.setContentsMargins(0, 0, 0, 0)
@@ -58,6 +61,9 @@ class SessionsPanel(QWidget):
 
     def set_views(self, views: list[SessionView], now: float | None = None) -> None:
         t = time.time() if now is None else now
+        views = [v for v in views if self.show_done or group_of(effective_state(v)) != "idle"]
+        if not self.show_timers:
+            views = [dataclasses.replace(v, started=None) for v in views]
         groups = group_sessions(views)
         keep = {v.id for v in views}
         for sid in [i for i in self.cards if i not in keep]:

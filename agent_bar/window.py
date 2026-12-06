@@ -3,6 +3,7 @@ A coleta roda em thread propria; a UI so recebe `Snapshot` por sinal. Acoes demo
 o resultado REAL aparece na linha de status do painel (nenhum botao aparenta sucesso quando a acao falhou)."""
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import html
 import math
@@ -52,6 +53,7 @@ from PySide6.QtWidgets import (
 from agent_bar import collectors as col
 from agent_bar import controls as ctl
 from agent_bar import geometry as geo
+from agent_bar import layout_prefs as lp
 from agent_bar import settings as cfg
 from agent_bar.activity import LABEL as ACT_LABEL
 from agent_bar.activity import SPINNING, WAITING, Activity, AgentActivity, EngineRun, elapsed_text
@@ -193,6 +195,7 @@ class EngineChip(QWidget):
     def __init__(self, run: EngineRun, parent: QWidget | None = None):
         super().__init__(parent)
         self.run = run
+        self.show_timer = True
         h = QHBoxLayout(self)
         h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(4)
@@ -205,7 +208,7 @@ class EngineChip(QWidget):
 
     def tick(self, now: float) -> None:
         elapsed = elapsed_text(None if self.run.started is None else now - self.run.started)
-        self.clock.setText(chip_text(self.run, elapsed))
+        self.clock.setText(chip_text(self.run, elapsed) if self.show_timer else chip_text(self.run, "").strip())
         self.setToolTip(f"{self.run.label} — rodando há {elapsed} — pid {self.run.pid}"
                         + (f"\n{self.run.exe}" if self.run.exe else ""))
 
@@ -218,8 +221,15 @@ class StatusIcon(QWidget):
     def __init__(self, name: str, parent: QWidget | None = None):
         super().__init__(parent)
         self.name, self.level, self.activity, self.phase = name, Level.GRAY, Activity.UNKNOWN, 0
-        self.setFixedSize(self.SIZE, self.SIZE)
+        self.px = self.SIZE
+        self.setFixedSize(self.px, self.px)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)       # arrastar a barra pelo icone
+
+    def set_px(self, px: int) -> None:
+        if px != self.px:
+            self.px = px
+            self.setFixedSize(px, px)
+            self.update()
 
     @property
     def working(self) -> bool:
@@ -234,7 +244,7 @@ class StatusIcon(QWidget):
     def paintEvent(self, _e) -> None:                                           # noqa: N802
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        size = float(self.SIZE)
+        size = float(self.px)
         inner = size * 0.64                                                     # o logo fica dentro do anel
         off = (size - inner) / 2
         logo = custom_logo(self.name)
@@ -346,7 +356,7 @@ def inbox_html(inbox: Inbox) -> str:
     return f"{head} ({len(inbox.items)}){extra}{when}<br>" + "<br>".join(rows)
 
 
-def p2s_strip_text(view) -> tuple[str, str]:
+def p2s_strip_text(view, locks: bool = True) -> tuple[str, str]:
     """Resumo das sessoes P2S NA PROPRIA barra (sem abrir o painel): (texto curto, tooltip com o detalhe)."""
     if view is None:
         return "Sessões ?", "sessões P2S: não coletado"
@@ -354,7 +364,7 @@ def p2s_strip_text(view) -> tuple[str, str]:
         return "Sessões ?", f"sessões P2S indisponíveis: {view.error}"
     waiting = [r for r in view.sessions if r.waiting and r.state != "concluída"]
     text = f"Sessões {len(view.sessions)}" + (f" · {len(waiting)} esperando" if waiting else "")
-    held = list(view.locks)
+    held = list(view.locks) if locks else []
     if len(held) == 1:                                                   # locks livres: so no tooltip (a faixa e curta)
         text += f" · {held[0].name.removesuffix('.lock')[:10]}: {held[0].holder.split(' ')[0][:12]}"
     elif held:
@@ -364,29 +374,35 @@ def p2s_strip_text(view) -> tuple[str, str]:
     return text, tip
 
 
-def p2s_html(view, q, now: dt.datetime | None = None) -> str:
+def p2s_html(view, q, now: dt.datetime | None = None, *, sessions: bool = True, locks: bool = True, prs: bool = True,
+             timers: bool = True) -> str:
     """Sessoes P2S (CHECKPOINT.md), locks e PRs abertas por repo. So leitura; o que o arquivo nao declara aparece como tal."""
     gray, warn, ok, err = (COLORS[k] for k in (Level.GRAY, Level.YELLOW, Level.GREEN, Level.RED))
     n = now or dt.datetime.now(dt.timezone.utc)
 
     def ago(t: dt.datetime) -> str:
         return age_text(max(0, int((n - t).total_seconds())))
+    out: list[str] = []
     if view is None:
-        out = [f"<b>Sessões P2S</b> <span style='color:{gray}'>não coletado</span>"]
+        out = [f"<b>Sessões P2S</b> <span style='color:{gray}'>não coletado</span>"] if sessions or locks else []
     elif view.error:
-        out = [f"<b>Sessões P2S</b> <span style='color:{err}'>indisponível: {esc(view.error)}</span>"]
+        out = [f"<b>Sessões P2S</b> <span style='color:{err}'>indisponível: {esc(view.error)}</span>"] if sessions or locks else []
     else:
-        out = [f"<b>Sessões P2S</b> {len(view.sessions)}"]
-        for r in view.sessions:
-            wait = f"<br>&nbsp;&nbsp;&nbsp;<span style='color:{warn}'>esperando: {esc(r.waiting)}</span>" if r.waiting else ""
-            out.append(f"&bull; <b>{esc(r.name)}</b> {esc(r.state)} <span style='color:{gray}'>· atualizado há {ago(r.updated)}"
-                       f"<br>&nbsp;&nbsp;&nbsp;{esc(r.title[:80])}</span>{wait}")
-        held = {lk.name: lk for lk in view.locks}
-        names = list(dict.fromkeys(["sketchup.lock", "gpu.lock", *held]))
-        out.append("<b>Locks</b> " + " · ".join(
-            f"{esc(k)}: <span style='color:{warn}'>{esc(held[k].holder)} há {ago(held[k].since)}</span>" if k in held
-            else f"{esc(k)}: <span style='color:{ok}'>livre</span>" for k in names))
-    if q is not None:
+        if sessions:
+            out.append(f"<b>Sessões P2S</b> {len(view.sessions)}")
+            for r in view.sessions:
+                wait = f"<br>&nbsp;&nbsp;&nbsp;<span style='color:{warn}'>esperando: {esc(r.waiting)}</span>" if r.waiting else ""
+                age = f"· atualizado há {ago(r.updated)}" if timers else "·"
+                out.append(f"&bull; <b>{esc(r.name)}</b> {esc(r.state)} <span style='color:{gray}'>{age}"
+                           f"<br>&nbsp;&nbsp;&nbsp;{esc(r.title[:80])}</span>{wait}")
+        if locks:
+            held = {lk.name: lk for lk in view.locks}
+            names = list(dict.fromkeys(["sketchup.lock", "gpu.lock", *held]))
+            since = (lambda lk: f" há {ago(lk.since)}") if timers else (lambda lk: "")
+            out.append("<b>Locks</b> " + " · ".join(
+                f"{esc(k)}: <span style='color:{warn}'>{esc(held[k].holder)}{since(held[k])}</span>" if k in held
+                else f"{esc(k)}: <span style='color:{ok}'>livre</span>" for k in names))
+    if q is not None and prs:
         if q.error and not q.rows:
             out.append(f"<b>PRs por repo</b> <span style='color:{err}'>indisponível: {esc(q.error)}</span>")
         else:
@@ -478,7 +494,7 @@ class TitleBar(QWidget):
             self._off = e.globalPosition().toPoint() - self.panel.frameGeometry().topLeft()
 
     def mouseMoveEvent(self, e) -> None:                                        # noqa: N802
-        if self._off is not None and e.buttons() & Qt.MouseButton.LeftButton:
+        if self._off is not None and not self.panel.bar.settings.locked and e.buttons() & Qt.MouseButton.LeftButton:   # travada: nao arrasta
             self.panel.move_to(e.globalPosition().toPoint() - self._off, user=True)
 
     def mouseReleaseEvent(self, e) -> None:                                     # noqa: N802
@@ -593,6 +609,50 @@ class Details(QWidget):
         flay.addWidget(self.mode_button)
         outer.addWidget(self.footer)
         QShortcut(QKeySequence("Esc"), self, activated=self.close_panel)       # Esc recolhe (fecha o painel; NAO encerra a barra)
+        self._last_use = time.monotonic()
+        self.idle_timer = QTimer(self)                                           # recolhe sozinho (MC-R20): so ligado com o painel aberto
+        self.idle_timer.setInterval(2000)
+        self.idle_timer.timeout.connect(self._auto_collapse)
+
+    def apply_prefs(self) -> None:
+        p = self.bar._prefs()
+        self.sessions_panel.setVisible(p.show["sessions"])
+        self.resources_panel.setVisible(p.show["resources"])
+        self.queue.setVisible(p.show["prs"])
+        self.p2s.setVisible(p.show["sessions"] or p.show["locks"] or p.show["prs"])   # sessoes + locks + PRs por repo, cada um pela sua chave
+        for w in (self.agents, self.legend):
+            w.setVisible(p.show["agents"])
+        self.sessions_panel.show_done = p.show["done"]
+        snap0 = getattr(self.bar, "snap", None)
+        if snap0 is not None:
+            self.p2s.setText(p2s_html(snap0.p2s, snap0.pr_queue, sessions=p.show["sessions"], locks=p.show["locks"],
+                                      prs=p.show["prs"], timers=p.show["timers"]))
+        self.sessions_panel.show_timers = p.show["timers"]
+        snap = getattr(self.bar, "snap", None)
+        if snap is not None:
+            self.sessions_panel.set_views(views_from_p2s(snap.p2s, heartbeats=getattr(snap, "heartbeats", None)))
+        self._sync_idle_timer()
+        self.fit()
+
+    def _sync_idle_timer(self) -> None:
+        on = self.isVisible() and self.bar._prefs().auto_collapse_s > 0
+        if on and not self.idle_timer.isActive():
+            self._last_use = time.monotonic()
+            self.idle_timer.start()
+        elif not on and self.idle_timer.isActive():
+            self.idle_timer.stop()
+
+    def _auto_collapse(self, now: float | None = None) -> None:
+        """Fecha o painel depois de N s sem uso (mouse em cima ou janela ativa contam como uso)."""
+        t = time.monotonic() if now is None else now
+        limit = self.bar._prefs().auto_collapse_s
+        if not self.isVisible() or limit <= 0:
+            self._sync_idle_timer()
+            return
+        if self.underMouse() or self.isActiveWindow():
+            self._last_use = t
+        elif t - self._last_use >= limit:
+            self.close_panel()
 
     # ----------------------------------------------------------------------------------------------- janela / limites
     def keyPressEvent(self, e) -> None:                                         # noqa: N802
@@ -665,6 +725,7 @@ class Details(QWidget):
     def close_panel(self) -> None:
         """Fecha SOMENTE o painel. Nao toca na coleta da barra."""
         self.hide()
+        self._sync_idle_timer()
 
     def toggle_full_mode(self) -> None:
         """Expanded and full are views of this same panel and collector."""
@@ -693,6 +754,7 @@ class Details(QWidget):
         self.raise_()
         self.activateWindow()
         self.setFocus()
+        self._sync_idle_timer()
 
     def paintEvent(self, _e) -> None:                                           # noqa: N802
         p = QPainter(self)
@@ -714,7 +776,9 @@ class Details(QWidget):
             rows.append(f"{dot(a.level, a.name)} <b>{a.name}</b> {esc(a.label)}{pid}<br><span style='color:#8f8f98'>&nbsp;&nbsp;&nbsp;{esc(a.detail)}</span>")
         self.agents.setText("<br>".join(rows))
         self.queue.setText(queue_html(s.pr_queue))
-        self.p2s.setText(p2s_html(s.p2s, s.pr_queue))
+        show = self.bar._prefs().show
+        self.p2s.setText(p2s_html(s.p2s, s.pr_queue, sessions=show["sessions"], locks=show["locks"], prs=show["prs"],
+                                  timers=show["timers"]))
         self.sessions_panel.set_views(views_from_p2s(s.p2s, heartbeats=getattr(s, "heartbeats", None)))
         self.resources_panel.set_resources(getattr(s, "host", None), getattr(s, "gpu", None), time.monotonic())
         self.backlog.setText(board_html(s.board))
@@ -850,8 +914,65 @@ class Bar(QWidget):
         self.topmost_timer.setInterval(500)
         self.topmost_timer.timeout.connect(self._keep_on_top)
         self.topmost_timer.start()
+        self.apply_prefs()
         if own_core:                                                                # barra criada sozinha (testes, compatibilidade)
             self.core.start()
+
+    # ---------------------------------------------------------------------------------------- modos e personalizacao (MC-R20)
+    def _prefs(self) -> "lp.Prefs":
+        return lp.effective(self.settings)
+
+    def apply_prefs(self) -> None:
+        """Aplica modo/visibilidade/tamanho de icone/opacidade/trava. Minimizada: so o icone, qualquer que seja o modo."""
+        p, mini = self._prefs(), self.settings.minimized
+        self.setWindowOpacity(p.opacity)
+        for icon in self.icons.values():
+            icon.set_px(p.icon_px)
+        for w in (*self.labels.values(), *self.icons.values()):
+            w.setVisible(not mini and p.show["agents"])
+        self.pr.setVisible(not mini and p.show["prs"])
+        self.p2s_chip.setVisible(not mini and p.show["sessions"])
+        for w in (self.cockpit_btn, self.gear):
+            w.setVisible(not mini)
+        for c in self.engine_chips.values():
+            c.show_timer = p.show["timers"]
+        if self.snap is not None:
+            self._apply_resources(self.snap)
+            self._apply_sessions(self.snap.p2s, getattr(self.snap, "heartbeats", None))
+        self._layout_sessions()
+        self._layout_engines()
+        self._tick_clocks()
+        self.details.apply_prefs()
+        self._fit_width()
+
+    def set_mode(self, mode: str) -> None:
+        lp.set_mode(self.settings, mode, seed=True)
+        cfg.save(self.settings)
+        self.apply_prefs()
+
+    def set_show(self, key: str, on: bool) -> None:
+        lp.toggle_show(self.settings, key, on)
+        cfg.save(self.settings)
+        self.apply_prefs()
+
+    def set_locked(self, on: bool) -> None:
+        self.settings.locked = on
+        cfg.save(self.settings)
+
+    def set_icon_px(self, px: int) -> None:
+        self.settings.icon_px = px
+        cfg.save(self.settings)
+        self.apply_prefs()
+
+    def set_opacity(self, value: float) -> None:
+        self.settings.opacity = value
+        cfg.save(self.settings)
+        self.apply_prefs()
+
+    def set_auto_collapse(self, seconds: int) -> None:
+        self.settings.auto_collapse_s = seconds
+        cfg.save(self.settings)
+        self.details.apply_prefs()
 
     # -------------------------------------------------------------------------------------------------- posicao/pintura
     def _place(self) -> None:
@@ -900,9 +1021,10 @@ class Bar(QWidget):
     def mousePressEvent(self, e) -> None:                                       # noqa: N802
         if e.button() == Qt.MouseButton.LeftButton:
             self._drag, self._moved = e.globalPosition().toPoint() - self.frameGeometry().topLeft(), False
+            self._pinned = self.settings.locked                                  # travada: o clique abre o painel, nunca arrasta
 
     def mouseMoveEvent(self, e) -> None:                                        # noqa: N802
-        if self._drag is not None and e.buttons() & Qt.MouseButton.LeftButton:
+        if self._drag is not None and not getattr(self, "_pinned", False) and e.buttons() & Qt.MouseButton.LeftButton:
             self._moved = True
             self.move(self._clamped(e.globalPosition().toPoint() - self._drag))
             self._sync_details()
@@ -927,10 +1049,42 @@ class Bar(QWidget):
         h.toggled.connect(self.set_notify_human)
         m.addAction(h)
         m.addAction("Minimizar para icone", self.toggle_minimized)
+        self._customize_menu(m)
         m.addSeparator()
         m.addAction("Ocultar barra (o Cockpit e a coleta continuam)", lambda: self.core.set_bar_enabled(False))
         m.addAction("Sair do P2S Studio (encerra tudo)", self.close_app)
         m.exec(e.globalPos())
+
+    def _customize_menu(self, m: QMenu) -> None:
+        p = self._prefs()
+        mode = m.addMenu("Modo")
+        for key in lp.MODES:
+            a = QAction(lp.MODE_LABEL[key], mode, checkable=True, checked=p.mode == key)
+            a.triggered.connect(lambda _=False, k=key: self.set_mode(k))
+            mode.addAction(a)
+        show = m.addMenu("Mostrar")
+        for key in lp.SHOW_KEYS:
+            a = QAction(lp.SHOW_LABEL[key], show, checkable=True, checked=p.show[key])
+            a.triggered.connect(lambda checked=False, k=key: self.set_show(k, checked))
+            show.addAction(a)
+        lock = QAction("Travar posição e tamanho", m, checkable=True, checked=p.locked)
+        lock.triggered.connect(self.set_locked)
+        m.addAction(lock)
+        icons = m.addMenu("Tamanho do ícone")
+        for px in (0, 16, 22, 28, 36):
+            a = QAction("Padrão" if px == 0 else f"{px} px", icons, checkable=True, checked=self.settings.icon_px == px)
+            a.triggered.connect(lambda _=False, v=px: self.set_icon_px(v))
+            icons.addAction(a)
+        op = m.addMenu("Opacidade")
+        for v in (1.0, 0.88, 0.7, 0.5):
+            a = QAction(f"{round(v * 100)}%", op, checkable=True, checked=abs(self.settings.opacity - v) < 0.01)
+            a.triggered.connect(lambda _=False, x=v: self.set_opacity(x))
+            op.addAction(a)
+        ac = m.addMenu("Recolher o painel sozinho")
+        for sec in (0, 30, 60, 300):
+            a = QAction("Nunca" if sec == 0 else f"após {sec} s sem uso", ac, checkable=True, checked=p.auto_collapse_s == sec)
+            a.triggered.connect(lambda _=False, v=sec: self.set_auto_collapse(v))
+            ac.addAction(a)
 
     # ---------------------------------------------------------------------------------------------------- painel/estado
     def toggle_details(self) -> None:
@@ -963,13 +1117,8 @@ class Bar(QWidget):
         self.settings.minimized = not self.settings.minimized
         cfg.save(self.settings)
         mini = self.settings.minimized
-        for w in (*self.labels.values(), *self.icons.values(), self.pr, self.cockpit_btn, self.gear, self.p2s_chip):
-            w.setVisible(not mini)
-        self._layout_sessions()
-        self._layout_engines()
-        self._tick_clocks()
+        self.apply_prefs()
         self._sync_badge()
-        self._fit_width()
         if mini:
             self.details.hide()
 
@@ -1110,6 +1259,8 @@ class Bar(QWidget):
     def _apply_sessions(self, view, heartbeats=None) -> None:
         """Um chip por sessao P2S ativa (checkpoint). Nada de sessao -> nenhum chip. O clique abre o painel."""
         rows, extra = bar_sessions(view, heartbeats=heartbeats)
+        if not self._prefs().show["timers"]:
+            rows = [dataclasses.replace(r, started=None) for r in rows]          # sem cronometro: nenhum tempo na faixa
         keep = {r.id for r in rows}
         for sid in list(self.session_chips):
             if sid not in keep:
@@ -1134,16 +1285,17 @@ class Bar(QWidget):
         self.resources.setText(m.text)
         self.resources.setToolTip(esc(m.tooltip).replace(chr(10), "<br>"))
         self._resources_visible = m.visible
-        self.resources.setVisible(m.visible and not self.settings.minimized)
+        self.resources.setVisible(m.visible and not self.settings.minimized and self._prefs().show["resources"])
 
     def _layout_sessions(self) -> None:
         mini = self.settings.minimized
-        self.resources.setVisible(getattr(self, "_resources_visible", False) and not mini)
+        self.resources.setVisible(getattr(self, "_resources_visible", False) and not mini and self._prefs().show["resources"])
+        show = self._prefs().show["sessions"]
         for c in self.session_chips.values():
-            c.setVisible(not mini)
+            c.setVisible(not mini and show)
         extra = getattr(self, "_more_sessions", 0)
         self.sessions_more.setText(f"+{extra}" if extra else "")
-        self.sessions_more.setVisible(bool(extra) and not mini)
+        self.sessions_more.setVisible(bool(extra) and not mini and show)
         self._fit_width()
 
     def _fit_width(self) -> None:
@@ -1164,22 +1316,25 @@ class Bar(QWidget):
         """No maximo ENGINE_MAX chips na faixa (o resto vira "+N" com a lista no tooltip); minimizado, nenhum."""
         mini = self.settings.minimized
         chips = list(self.engine_chips.values())
+        show = self._prefs().show["executors"]
         for i, c in enumerate(chips):
-            c.setVisible(not mini and i < ENGINE_MAX)
+            c.setVisible(not mini and show and i < ENGINE_MAX)
         extra = chips[ENGINE_MAX:]
         self.engines_more.setText(f"+{len(extra)}" if extra else "")
         self.engines_more.setToolTip("\n".join(c.run.label for c in extra))
-        self.engines_more.setVisible(bool(extra) and not mini)
+        self.engines_more.setVisible(bool(extra) and not mini and show)
         self._fit_width()
 
     def _tick_clocks(self, now: float | None = None) -> None:
         t = time.time() if now is None else now
+        show = self._prefs().show
         for name, clock in self.clocks.items():
             since = self.run_since.get(name)
-            clock.setVisible(since is not None and not self.settings.minimized)
+            clock.setVisible(since is not None and not self.settings.minimized and show["timers"] and show["agents"])
             if since is not None:
                 clock.setText(elapsed_text(t - since))
         for chip in self.engine_chips.values():
+            chip.show_timer = show["timers"]
             chip.tick(t)
         active = bool(self.run_since or self.engine_chips)
         if active and not self.clock_timer.isActive():
@@ -1235,7 +1390,7 @@ class Bar(QWidget):
                            + (f" (erro: {q.error})" if q.error else ""))
         self._apply_sessions(s.p2s, getattr(s, "heartbeats", None))
         self._apply_resources(s)
-        chip, tip = p2s_strip_text(s.p2s)
+        chip, tip = p2s_strip_text(s.p2s, self._prefs().show["locks"])
         self.p2s_chip.setText(chip)
         self.p2s_chip.setToolTip(tip)
         self._fit_width()                                                          # texto novo dos rotulos muda a largura

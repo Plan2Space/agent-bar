@@ -28,6 +28,7 @@ def test_sessions_panel_headers_cards_and_reuse(qtbot=None):
     from PySide6.QtWidgets import QApplication
     QApplication.instance() or QApplication([])
     p = SessionsPanel()
+    p.show_done = True
     p.set_views([_v("a", Activity.WAITING_DEPENDENCY), _v("b", Activity.UNKNOWN)])
     assert set(p.cards) == {"a", "b"} and p.headers["need"].text() == "Precisa de atenção (1)"
     assert not p.headers["need"].isHidden() and p.headers["run"].isHidden() and p.empty.isHidden()
@@ -70,3 +71,15 @@ def test_vanished_disk_meter_is_removed_and_order_is_stable():
     r.set_resources(H.HostSample(taken_s=2.0, disks=(H.DiskUse("E:\\", 1.0, 2.0),)), gpu, 1.0)
     assert "disk:I:\\" not in r.meters
     r.deleteLater()
+
+
+def test_done_group_is_hidden_unless_asked():
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    p = SessionsPanel()
+    p.set_views([_v("a", Activity.IDLE), _v("b", Activity.UNKNOWN)])
+    assert set(p.cards) == {"b"}
+    p.show_done = True
+    p.set_views([_v("a", Activity.IDLE), _v("b", Activity.UNKNOWN)])
+    assert set(p.cards) == {"a", "b"}
+    p.deleteLater()
