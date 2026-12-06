@@ -55,10 +55,12 @@ from agent_bar import geometry as geo
 from agent_bar import settings as cfg
 from agent_bar.activity import LABEL as ACT_LABEL
 from agent_bar.activity import SPINNING, WAITING, Activity, AgentActivity, EngineRun, elapsed_text
+from agent_bar.cockpit.ui.mission import SessionChip
 from agent_bar.core import AppCore, Worker  # noqa: F401 - Worker reexportado (compatibilidade)
 from agent_bar.inbox import Inbox, human_inbox, waited
 from agent_bar.models import Level, Snapshot
 from agent_bar.operations_view import OperationsView
+from agent_bar.session_views import bar_sessions
 
 COLORS = {Level.GREEN: "#3ddc84", Level.BLUE: "#4aa8ff", Level.YELLOW: "#ffc233", Level.RED: "#ff4d4f", Level.GRAY: "#8a8f98"}
 LEVEL_NAME = {Level.GREEN: "conectado", Level.BLUE: "trabalhando", Level.YELLOW: "atencao", Level.RED: "erro", Level.GRAY: "desconectado / sem integracao"}
@@ -68,6 +70,7 @@ BTN_CSS = ("QPushButton{background:#2a2a30;color:#ddd;border:0;border-radius:6px
 
 AGENT_COLOR = {"Claude": "#d97757", "GitHub": "#e6e6e6"}
 BAR_W = 640
+SCREEN_MARGIN = 40                                                               # a barra nunca passa disto da largura do monitor
 ENGINE_MAX = 2                                                                   # chips do motor na faixa; o resto vira +N
 TIMER_CSS = f"color:{COLORS[Level.GRAY]};font-size:9px"
 CHIP_CSS = f"color:{AGENT_COLOR['GitHub']};font-size:11px"                           # rotulo do chip do motor (nome + tempo)
@@ -746,6 +749,7 @@ class Bar(QWidget):
         self.clocks: dict[str, QLabel] = {}
         self.run_since: dict[str, float] = {}                                    # desde quando a barra ve o agente girando
         self.engine_chips: dict[str, EngineChip] = {}
+        self.session_chips: dict[str, SessionChip] = {}
         lay = QHBoxLayout(self)
         lay.setContentsMargins(16, 6, 12, 6)
         lay.setSpacing(14)
@@ -775,6 +779,13 @@ class Bar(QWidget):
         self.p2s_chip.setStyleSheet(self.pr.styleSheet())
         self.p2s_chip.setTextFormat(Qt.TextFormat.PlainText)                     # texto vem de arquivo: nunca rich text
         lay.addWidget(self.p2s_chip)
+        self.sessions_box = QHBoxLayout()                                        # chips das sessoes P2S ativas (MC-R06)
+        self.sessions_box.setSpacing(6)
+        lay.addLayout(self.sessions_box)
+        self.sessions_more = QLabel()                                            # "+N" quando ha mais sessoes que cabem
+        self.sessions_more.setStyleSheet(self.pr.styleSheet())
+        self.sessions_more.setVisible(False)
+        lay.addWidget(self.sessions_more)
         self.engines_box = QHBoxLayout()                                         # execucoes do motor (SketchUp, V-Ray, ...)
         self.engines_box.setSpacing(8)
         lay.addLayout(self.engines_box)
@@ -941,10 +952,11 @@ class Bar(QWidget):
         mini = self.settings.minimized
         for w in (*self.labels.values(), *self.icons.values(), self.pr, self.cockpit_btn, self.gear, self.p2s_chip):
             w.setVisible(not mini)
+        self._layout_sessions()
         self._layout_engines()
         self._tick_clocks()
         self._sync_badge()
-        self.resize(44 if mini else BAR_W, 44 if mini else 65)
+        self._fit_width()
         if mini:
             self.details.hide()
 
@@ -1082,6 +1094,51 @@ class Bar(QWidget):
         self._layout_engines()
         self._tick_clocks()
 
+    def _apply_sessions(self, view) -> None:
+        """Um chip por sessao P2S ativa (checkpoint). Nada de sessao -> nenhum chip. O clique abre o painel."""
+        rows, extra = bar_sessions(view)
+        keep = {r.id for r in rows}
+        for sid in list(self.session_chips):
+            if sid not in keep:
+                w = self.session_chips.pop(sid)
+                self.sessions_box.removeWidget(w)
+                w.deleteLater()
+        for r in rows:
+            chip = self.session_chips.get(r.id)
+            if chip is None:
+                chip = SessionChip(r, on_click=lambda _sid: self.details.open_panel() if not self.details.isVisible() else None,
+                                   parent=self)
+                self.session_chips[r.id] = chip
+                self.sessions_box.addWidget(chip)
+            else:
+                chip.view = r
+                chip.tick(time.time())
+        self._more_sessions = extra
+        self._layout_sessions()
+
+    def _layout_sessions(self) -> None:
+        mini = self.settings.minimized
+        for c in self.session_chips.values():
+            c.setVisible(not mini)
+        extra = getattr(self, "_more_sessions", 0)
+        self.sessions_more.setText(f"+{extra}" if extra else "")
+        self.sessions_more.setVisible(bool(extra) and not mini)
+        self._fit_width()
+
+    def _fit_width(self) -> None:
+        """Largura segue o conteudo (nada cortado, sem vazio), entre BAR_W e a largura do monitor. Minimizada: icone."""
+        if self.settings.minimized:
+            self.resize(44, 44)
+            return
+        self.layout().invalidate()                                               # conteudo mudou (texto/chips): recalcula
+        want = max(BAR_W, self.layout().sizeHint().width())
+        area = geo.pick_screen(screen_bounds(), self.x(), self.y(), self.width(), self.height())
+        w = min(want, max(BAR_W, area.width - SCREEN_MARGIN))
+        if (w, 65) != (self.width(), self.height()):
+            self.resize(w, 65)
+            self.move(self._clamped(self.pos()))
+            self._sync_details()
+
     def _layout_engines(self) -> None:
         """No maximo ENGINE_MAX chips na faixa (o resto vira "+N" com a lista no tooltip); minimizado, nenhum."""
         mini = self.settings.minimized
@@ -1092,6 +1149,7 @@ class Bar(QWidget):
         self.engines_more.setText(f"+{len(extra)}" if extra else "")
         self.engines_more.setToolTip("\n".join(c.run.label for c in extra))
         self.engines_more.setVisible(bool(extra) and not mini)
+        self._fit_width()
 
     def _tick_clocks(self, now: float | None = None) -> None:
         t = time.time() if now is None else now
@@ -1154,9 +1212,11 @@ class Bar(QWidget):
         self.pr.setText(f"PRs {len(q.rows)}" if not (q.error and not q.rows) else "PRs ?")
         self.pr.setToolTip("fila de PRs da org: " + (", ".join(f"{k} {v}" for k, v in q.counts().items()) or "nenhum aberto")
                            + (f" (erro: {q.error})" if q.error else ""))
+        self._apply_sessions(s.p2s)
         chip, tip = p2s_strip_text(s.p2s)
         self.p2s_chip.setText(chip)
         self.p2s_chip.setToolTip(tip)
+        self._fit_width()                                                          # texto novo dos rotulos muda a largura
         self.gear.setToolTip(f"runtime: {self.runtime_pin.message}" if getattr(self, "runtime_pin", None) else "P2S Studio")
         self.details.update_snapshot(s)
         if self._refresh_pending:

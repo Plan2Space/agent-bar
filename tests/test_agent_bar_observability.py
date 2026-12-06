@@ -338,3 +338,74 @@ def test_engine_chip_is_recognisable_on_its_own(gui):  # noqa: F811
     chip = w.EngineChip(EngineRun("vray", "V-Ray", 9, 100.0, exe=r"C:\x\vray.exe"))
     chip.tick(100.0 + 187)
     assert chip.clock.text() == "V-Ray 3:07" and "V-Ray — rodando há 3:07 — pid 9" in chip.toolTip()
+
+
+# -- MC-02a: chips das sessoes P2S na barra (fonte = checkpoint, nunca gira) --------------------------------------
+def _p2s(*rows):
+    import datetime as dt
+
+    from agent_bar.p2s_sessions import P2SView, SessionRow
+    now = dt.datetime.now(dt.timezone.utc)
+    return P2SView(root="x", sessions=[SessionRow(n, t, st, now - dt.timedelta(seconds=age), wait)
+                                       for n, t, st, age, wait in rows])
+
+
+def test_checkpoint_sessions_map_honestly_and_never_claim_to_run():
+    from agent_bar import session_views as sv
+    from agent_bar.activity import Activity
+    view = _p2s(("P2S-S1-A-RENDER", "RENDER (EM CURSO)", "em curso", 60, None),
+                ("P2S-S1-B-GATES", "GATES aguardando revisão", "aguardando", 120, "aguardando revisão"),
+                ("P2S-S1-C-FEITA", "FEITA DONE", "concluída", 10, None),
+                ("P2S-S1-D-ANTIGA", "ANTIGA", "em curso", 3 * 86400, None))
+    rows, extra = sv.bar_sessions(view)
+    assert [r.name for r in rows] == ["RENDER", "GATES"] and extra == 0           # concluida e antiga fora
+    assert rows[0].state is Activity.UNKNOWN and rows[0].source == "checkpoint"   # "em curso" declarado != executando
+    assert rows[1].state is Activity.WAITING_DEPENDENCY and rows[1].waiting_reason == "aguardando revisão"
+    assert all(r.started is None for r in rows)                                    # sem inicio no checkpoint: sem cronometro
+
+
+def test_more_than_the_strip_holds_becomes_a_counter():
+    from agent_bar import session_views as sv
+    view = _p2s(*[(f"P2S-S{i}", "T", "em curso", 10 + i, None) for i in range(5)])
+    rows, extra = sv.bar_sessions(view)
+    assert len(rows) == sv.CHIP_MAX and extra == 2
+    assert sv.bar_sessions(None) == ([], 0)
+    assert sv.bar_sessions(type(view)(root="x", error="sem pasta")) == ([], 0)
+
+
+def test_bar_shows_one_chip_per_active_session_and_grows_without_cutting(gui, monkeypatch):  # noqa: F811
+    from agent_bar import geometry as geo
+    from agent_bar import window as W
+    monkeypatch.setattr(W, "screen_bounds", lambda: [geo.Rect(0, 0, 4000, 1200)])          # monitor largo: o teto nao interfere
+    bar, app, tmp = gui
+    s = snap(tmp)
+    base = bar.width()
+    s.p2s = _p2s(("P2S-S1-A-RENDER", "RENDER", "em curso", 60, None), ("P2S-S1-B-GATES", "G", "aguardando", 5, "aguardando X"))
+    bar.on_snapshot(s)
+    assert set(bar.session_chips) == {"P2S-S1-A-RENDER", "P2S-S1-B-GATES"}
+    area = geo.pick_screen(W.screen_bounds(), bar.x(), bar.y(), bar.width(), bar.height())
+    assert bar.width() == max(W.BAR_W, min(bar.layout().sizeHint().width(), area.width - W.SCREEN_MARGIN))   # segue o conteudo
+    assert bar.width() >= base and bar.width() <= max(W.BAR_W, area.width - W.SCREEN_MARGIN)             # nunca passa do monitor
+    with_chips = bar.width()
+    chip = bar.session_chips["P2S-S1-B-GATES"]
+    assert "checkpoint" in chip.toolTip() and "aguardando X" in chip.toolTip()
+    s.p2s = _p2s(("P2S-S1-B-GATES", "G", "concluída", 5, None))
+    bar.on_snapshot(s)
+    assert bar.session_chips == {}
+    assert bar.width() == max(W.BAR_W, min(bar.layout().sizeHint().width(), area.width - W.SCREEN_MARGIN))
+    assert bar.width() < with_chips                                                        # sem os chips a faixa encolhe
+
+
+def test_session_chip_click_opens_the_panel_and_minimized_hides_chips(gui):  # noqa: F811
+    bar, app, tmp = gui
+    s = snap(tmp)
+    s.p2s = _p2s(("P2S-S1-A-RENDER", "RENDER", "em curso", 60, None))
+    bar.on_snapshot(s)
+    chip = next(iter(bar.session_chips.values()))
+    chip.on_click(chip.view.id)
+    assert bar.details.isVisible()
+    bar.details.close_panel()
+    bar.toggle_minimized()
+    assert not chip.isVisible() and (bar.width(), bar.height()) == (44, 44)
+    bar.toggle_minimized()
+    assert bar.height() == 65 and bar.width() >= 640
