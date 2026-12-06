@@ -70,7 +70,12 @@ def _run_gui(ns: argparse.Namespace, log: logging.Logger) -> int:
         instance = SingleInstance(lock_dir=log_dir().parent, version=checkout_version(ROOT))
         activate = lambda: _bring_forward(holder.get("bar"), log, holder.get("core"))  # noqa: E731
         quit_for_update = lambda: _quit_for_update(holder.get("bar"), log, holder.get("core"))  # noqa: E731
-        if not instance.acquire(on_activate=activate, on_quit=quit_for_update, notify=False):
+        open_panel = lambda: _open_panel(holder.get("bar"), log, holder.get("core"))  # noqa: E731
+        if not instance.acquire(on_activate=activate, on_quit=quit_for_update, notify=False, on_open_panel=open_panel):
+            if ns.open_panel and instance.running() and not instance.newer_available():
+                instance.send("open-panel")                                   # instancia viva da mesma versao: abre o painel dela e sai
+                log.info("ja existe um P2S Studio aberto: pedido para abrir o painel; esta abertura sai")
+                return 0
             if not _replace_older_instance(app, instance, activate, quit_for_update, log):
                 return 0
         app.aboutToQuit.connect(instance.release)
@@ -162,6 +167,17 @@ def _replace_older_instance(app, instance, activate, quit_for_update, log: loggi
     QMessageBox.warning(None, "P2S Studio", "A versão antiga não fechou em 20 s. Use “Sair do P2S Studio” (ícone da bandeja) nela e abra de novo.")
     log.info("a instancia antiga nao fechou em 20 s; esta abertura sai")
     return False
+
+
+def _open_panel(bar, log: logging.Logger, core=None) -> None:
+    """Pedido local "open-panel": mostra a barra e abre o painel expandido (nao fecha se ja estiver aberto); nao abre o Cockpit."""
+    if bar is None or (core is not None and not core.settings.bar_enabled):
+        log.info("open-panel pedido, mas a barra flutuante esta desligada")
+        return
+    bar.show()
+    bar.raise_()
+    if not bar.details.isVisible():
+        bar.details.open_panel()
 
 
 def _quit_for_update(bar, log: logging.Logger, core=None) -> None:

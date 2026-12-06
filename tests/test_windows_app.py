@@ -239,3 +239,43 @@ def test_a_newer_version_asks_a_real_older_process_to_quit_and_takes_over(qapp, 
     finally:
         if old.poll() is None:
             old.kill()
+
+
+def test_open_panel_request_reaches_only_its_handler_and_an_old_instance_treats_it_as_activate(qapp, tmp_path):
+    from agent_bar.single_instance import SingleInstance
+    key = f"agent-bar-test-{uuid.uuid4().hex[:8]}"
+    events = []
+    first = SingleInstance(key, tmp_path)
+    assert first.acquire(on_activate=lambda: events.append("activate"), on_quit=lambda: events.append("quit"),
+                         on_open_panel=lambda: events.append("open-panel")) is True
+    second = SingleInstance(key, tmp_path)
+    assert second.acquire(on_activate=lambda: None, notify=False) is False
+    assert second.send("open-panel") is True
+    assert _pump(qapp, lambda: events == ["open-panel"])                     # nem activate nem quit
+    first.release()
+    legacy_events = []
+    legacy = SingleInstance(key, tmp_path)                                   # versao sem o handler: pedido desconhecido = activate
+    assert legacy.acquire(on_activate=lambda: legacy_events.append("activate")) is True
+    sender = SingleInstance(key, tmp_path)
+    assert sender.acquire(on_activate=lambda: None, notify=False) is False
+    assert sender.send("open-panel") is True
+    assert _pump(qapp, lambda: legacy_events == ["activate"])
+    legacy.release()
+
+
+def test_open_panel_handler_opens_the_panel_once_and_respects_a_disabled_bar():
+    import logging
+    from types import SimpleNamespace as NS
+
+    from agent_bar import app as A
+    calls = []
+    details = NS(visible=False, isVisible=lambda: details.visible, open_panel=lambda: (calls.append("open"), setattr(details, "visible", True)))
+    bar = NS(show=lambda: calls.append("show"), raise_=lambda: calls.append("raise"), details=details)
+    log = logging.getLogger("t")
+    A._open_panel(bar, log, NS(settings=NS(bar_enabled=True)))
+    A._open_panel(bar, log, NS(settings=NS(bar_enabled=True)))                # ja aberto: nao fecha
+    assert calls.count("open") == 1
+    calls.clear()
+    A._open_panel(bar, log, NS(settings=NS(bar_enabled=False)))
+    A._open_panel(None, log, None)
+    assert calls == []

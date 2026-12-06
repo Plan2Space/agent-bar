@@ -9,7 +9,8 @@ Historico: ate 2026-11-22 a decisao era do QLockFile, mas no Windows o Qt consid
 quando o nome do executavel nao bate com o applicationName (e, no venv, o PID gravado e o do interpretador, nao o do
 lancador) e o apagava: duas instancias chegavam a rodar juntas. O QLockFile continua sendo criado so para a versao antiga.
 
-Mensagens: "activate" (venha para a frente, padrao) ou "quit" (feche-se: ha uma versao nova querendo abrir). A instancia
+Mensagens: "activate" (venha para a frente, padrao), "open-panel" (abra o painel expandido; uma versao sem esta mensagem a trata
+como "activate") ou "quit" (feche-se: ha uma versao nova querendo abrir). A instancia
 viva grava `<chave>.json` (commit do checkout, pid, inicio) para quem chega depois oferecer "versao nova disponivel".
 Nao mata processo nenhum: o "quit" e um pedido que a instancia antiga atende fechando-se normalmente.
 """
@@ -95,7 +96,8 @@ class SingleInstance:
             self._outgoing.append(sock)
         return alive
 
-    def acquire(self, on_activate: Callable[[], None], on_quit: Callable[[], None] | None = None, notify: bool = True) -> bool:
+    def acquire(self, on_activate: Callable[[], None], on_quit: Callable[[], None] | None = None, notify: bool = True,
+                on_open_panel: Callable[[], None] | None = None) -> bool:
         """True = esta e a instancia unica. False = ja existe uma; com `notify`, ela foi avisada para vir para a frente."""
         if self._server is not None:
             return True
@@ -111,7 +113,7 @@ class SingleInstance:
         self._qt_lock.tryLock(0)
         QLocalServer.removeServer(self.key)                                  # servidor orfao de uma instancia que morreu
         self._server = QLocalServer()
-        self._server.newConnection.connect(lambda: self._on_connection(on_activate, on_quit))
+        self._server.newConnection.connect(lambda: self._on_connection(on_activate, on_quit, on_open_panel))
         if not self._server.listen(self.key):
             self._server = None
             self._qt_lock.unlock()
@@ -141,7 +143,8 @@ class SingleInstance:
         running = str((info or {}).get("version") or "")
         return bool(self.version and running and running != self.version)
 
-    def _on_connection(self, on_activate: Callable[[], None], on_quit: Callable[[], None] | None) -> None:
+    def _on_connection(self, on_activate: Callable[[], None], on_quit: Callable[[], None] | None,
+                       on_open_panel: Callable[[], None] | None = None) -> None:
         """Sem leitura bloqueante: acumula o que chegar e decide na primeira linha ou quando o cliente fecha.
         "ping" (sondagem de `running()`) e ignorado; mensagem desconhecida ou vazia = "activate" (comportamento antigo)."""
         while self._server is not None and self._server.hasPendingConnections():
@@ -161,6 +164,8 @@ class SingleInstance:
                     return                                                   # sondagem de `running()`
                 if msg == b"quit" and on_quit is not None:
                     on_quit()
+                elif msg == b"open-panel" and on_open_panel is not None:
+                    on_open_panel()
                 else:                                                        # vazio = cliente fechou antes de entregar: activate
                     on_activate()
 
