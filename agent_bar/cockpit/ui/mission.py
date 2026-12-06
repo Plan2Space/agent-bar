@@ -273,8 +273,8 @@ class ResourceMeter(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         h = self.height()
-        label_w = self.width() * 0.22
-        text_w = self.width() * 0.38
+        label_w = max(34.0, self.width() * 0.14)
+        text_w = self.width() * 0.52
         p.setPen(_color("text"))
         p.drawText(QRectF(0, 0, label_w, h), Qt.AlignmentFlag.AlignVCenter, self.label)
         p.setPen(_color("text_muted") if self.model.fraction is None else _color("text"))

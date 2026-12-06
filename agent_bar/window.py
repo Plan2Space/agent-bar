@@ -617,8 +617,8 @@ class TitleBar(QWidget):
 
 
 class Details(QWidget):
-    WIDTH = 560
-    FULL_WIDTH = 920
+    WIDTH = 900                                                  # duas colunas (sessões | cards), como na referência
+    FULL_WIDTH = 1180
 
     def __init__(self, bar: "Bar"):
         super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.Tool)
@@ -694,6 +694,21 @@ class Details(QWidget):
         self.summary.setWordWrap(True)
         self.summary.setStyleSheet("color:rgb(207,211,218);font-size:11px;background:rgb(30,30,36);border:1px solid rgb(58,58,66);border-radius:8px;padding:6px 8px")
         lay.addWidget(self.summary)
+        left, right = QVBoxLayout(), QVBoxLayout()                               # coluna esquerda: sessões; direita: cards de contexto
+        left.setSpacing(4)
+        right.setSpacing(8)
+        for w in (self.sessions_panel, self.roles_card, self.locks_card, self.resources_title, self.resources_panel):
+            lay.removeWidget(w)
+        left.addWidget(self.sessions_panel)
+        left.addStretch(1)
+        for w in (self.roles_card, self.locks_card, self.resources_title, self.resources_panel):
+            right.addWidget(w)
+        right.addStretch(1)
+        self.columns = QHBoxLayout()
+        self.columns.setSpacing(12)
+        self.columns.addLayout(left, 3)
+        self.columns.addLayout(right, 2)
+        lay.insertLayout(lay.indexOf(self.human) + 1, self.columns)
         self.overview = QLabel("Event Store: indisponível · mensagens: indisponíveis")
         self.overview.setWordWrap(True)
         self.overview.setStyleSheet("color:#9facba;font-size:11px;padding:6px 2px")
@@ -821,8 +836,14 @@ class Details(QWidget):
         x, y = geo.place_below(b.x(), b.y(), b.height(), self.width(), self.height(), screen_areas())
         self.move(x, y)
 
+    def target_width(self) -> int:
+        """Largura do modo atual, limitada à área útil do monitor (duas colunas pedem ~900 px; telas estreitas encolhem)."""
+        want = self.FULL_WIDTH if self.full_mode else self.WIDTH
+        return max(360, min(want, int(self.area().width) - 2 * SCREEN_MARGIN))
+
     def fit(self) -> None:
         """Altura = conteudo, limitada a area util do monitor; o excedente rola por dentro (titulo e botoes continuam visiveis)."""
+        self.setFixedWidth(self.target_width())                                  # nunca mais largo que o monitor
         if self.collapsed:
             self.setFixedHeight(TitleBar.HEIGHT)
             return
@@ -831,7 +852,7 @@ class Details(QWidget):
         body_h = lay.totalHeightForWidth(inner_w) if lay.hasHeightForWidth() else lay.sizeHint().height()
         desired = TitleBar.HEIGHT + body_h + 12 + self.footer.sizeHint().height()
         if not self.full_mode:
-            desired = min(desired, 580)
+            desired = min(desired, 640)
         self.setFixedHeight(geo.fit_height(desired, self.area()))
         self.clamp()
 
@@ -858,7 +879,7 @@ class Details(QWidget):
     def toggle_full_mode(self) -> None:
         """Expanded and full are views of this same panel and collector."""
         self.full_mode = not self.full_mode
-        self.setFixedWidth(self.FULL_WIDTH if self.full_mode else self.WIDTH)
+        self.setFixedWidth(self.target_width())
         self.operations.setVisible(self.full_mode)
         self.backlog.setVisible(not self.full_mode)
         self.mode_button.setText("Painel expandido  ↙" if self.full_mode else "Central completa  ↗")

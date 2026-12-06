@@ -121,10 +121,10 @@ def test_expanded_and_full_modes_reuse_the_same_panel(gui):
     assert bar.details.isVisible() and not bar.details.full_mode
     assert not bar.details.operations.isVisible()
     bar.details.mode_button.click()
-    assert bar.details.full_mode and bar.details.width() == bar.details.FULL_WIDTH
+    assert bar.details.full_mode and bar.details.width() == bar.details.target_width() <= bar.details.FULL_WIDTH   # limitada ao monitor (offscreen = 800 px)
     assert bar.details.operations.isVisible()
     bar.details.mode_button.click()
-    assert not bar.details.full_mode and bar.details.width() == bar.details.WIDTH
+    assert not bar.details.full_mode and bar.details.width() == bar.details.target_width() <= bar.details.WIDTH
     bar.details.close_panel()
     assert bar.isVisible() and not bar.details.isVisible()
 
