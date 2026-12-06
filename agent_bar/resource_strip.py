@@ -28,7 +28,7 @@ def _gib(mib: float | None) -> str:
     return DASH if mib is None else f"{mib / 1024:.1f}".replace(".", ",")
 
 
-def strip_model(host: HostSample | None, gpu: GpuView | None, now_s: float) -> StripModel:
+def strip_model(host: HostSample | None, gpu: GpuView | None, now_s: float, locks: int | None = None) -> StripModel:
     if host is None and gpu is None:
         return StripModel("", "", False)
     parts: list[str] = []
@@ -53,6 +53,10 @@ def strip_model(host: HostSample | None, gpu: GpuView | None, now_s: float) -> S
         else:
             temp = DASH if gpu.temp_c is None else f"{round(gpu.temp_c)} °C"
             parts.append(f"GPU {temp}")
+            if gpu.vram_used_mib is not None and gpu.vram_total_mib:
+                parts.append(f"VRAM {_gib(gpu.vram_used_mib)}/{_gib(gpu.vram_total_mib)} GB")
+            else:
+                parts.append(f"VRAM {DASH}")
             label = f"GPU {gpu.name}:" if gpu.name else "GPU:"
             tips.append(f"{label} {temp}, util {_pct(gpu.util_pct)}, "
                         f"VRAM {_gib(gpu.vram_used_mib)} / {_gib(gpu.vram_total_mib)} GB")
@@ -60,4 +64,6 @@ def strip_model(host: HostSample | None, gpu: GpuView | None, now_s: float) -> S
     else:
         parts.append(f"GPU {DASH}")
         tips.append("GPU: sem leitura (nvidia-smi ausente ou falhou)")
+    parts.append(f"Locks {DASH if locks is None else locks}")
+    tips.append("Locks: arquivos de lock P2S presentes" if locks is not None else "Locks: sem leitura (pasta P2S ausente)")
     return StripModel(" · ".join(parts), "\n".join(tips), True)

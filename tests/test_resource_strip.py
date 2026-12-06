@@ -23,13 +23,13 @@ def test_nothing_read_hides_the_strip():
 
 def test_full_reading_text_and_source_tooltip():
     m = strip_model(_host(), _gpu(), 2.0)
-    assert m.text == "CPU 28% · RAM 59% · E: 71% · GPU 54 °C"
+    assert m.text == "CPU 28% · RAM 59% · E: 71% · GPU 54 °C · VRAM 2,0/16,0 GB · Locks —"
     assert "não é o árbitro" in m.tooltip and "9,4 / 16,0 GB" in m.tooltip
 
 
 def test_unknown_values_are_dashes_never_zero():
     m = strip_model(_host(cpu_pct=None, ram_used_mib=None, disks=()), None, 2.0)
-    assert m.text == "CPU — · RAM — · GPU —" and "0%" not in m.text
+    assert m.text == "CPU — · RAM — · GPU — · Locks —" and "0%" not in m.text
 
 
 def test_stale_gpu_is_not_shown_as_a_number():
@@ -46,3 +46,10 @@ def test_zero_total_disk_is_a_dash_in_the_tooltip():
 def test_gpu_without_a_name_has_a_clean_label():
     m = strip_model(None, G.GpuView(G.SMI_LABEL, 1.0, name=None, temp_c=50.0), 2.0)
     assert m.tooltip.startswith("GPU: 50 °C")
+
+
+def test_locks_count_and_vram_dash_when_unknown():
+    assert strip_model(_host(), _gpu(), 2.0, 2).text.endswith("Locks 2")
+    assert strip_model(_host(), _gpu(), 2.0, 0).text.endswith("Locks 0")
+    g = G.GpuView(G.SMI_LABEL, 1.0, name="RTX", temp_c=50.0)
+    assert "VRAM —" in strip_model(_host(), g, 2.0).text

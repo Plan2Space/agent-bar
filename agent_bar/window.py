@@ -153,6 +153,21 @@ LOCAL_AGENTS = ("Ollama", "Codex")
 STALE_S = 120.0                                                                  # leitura de atividade mais velha que isso = STALE
 
 
+def agent_subline(act: AgentActivity) -> str:
+    """Linha sob o nome (REFERENCE-UI: "ativos"/"ocioso"): só o que a leitura prova. Sem leitura = "sem leitura", nunca "ocioso"."""
+    if act.state in SPINNING and act.running:
+        return f"{act.running} ativo" if act.running == 1 else f"{act.running} ativos"
+    if act.state in SPINNING:
+        return "ativo"
+    if act.state in WAITING:
+        return "aguardando"
+    if act.state is Activity.IDLE:
+        return "ocioso"
+    if act.state is Activity.FAILED:
+        return "falhou"
+    return "sem leitura"
+
+
 def agent_tooltip(a, act: AgentActivity) -> str:
     """Tooltip do logo: conexao numa linha, atividade comprovada e de onde veio cada numero."""
     hb = "nunca" if act.last_heartbeat is None else dt.datetime.fromtimestamp(act.last_heartbeat).strftime("%H:%M:%S")
@@ -275,7 +290,7 @@ class BrandBlock(QWidget):
 class StatusIcon(QWidget):
     """Logo do agente SEMPRE visivel (PNG do dono em %APPDATA%\\agent_bar\\icons ou o desenho padrao) + selo na cor da CONEXAO
     (verde conectado, cinza sem integracao, ambar atencao, vermelho erro); TRABALHANDO = anel girando em volta do logo."""
-    SIZE = 22
+    SIZE = 30
 
     def __init__(self, name: str, parent: QWidget | None = None):
         super().__init__(parent)
@@ -894,6 +909,7 @@ class Bar(QWidget):
         self.brand = BrandBlock()                                                # marca do produto (asset local), antes dos agentes
         lay.addWidget(self.brand)
         self.agent_boxes: dict[str, QWidget] = {}
+        self.sublabels: dict[str, QLabel] = {}
         self._local_live: dict[str, bool] = {}                                   # Ollama/Codex: conexao real vista no ultimo snapshot
         for name in ("Claude", "GitHub", *LOCAL_AGENTS):
             icon = StatusIcon(name)
@@ -912,7 +928,15 @@ class Bar(QWidget):
             chip = QHBoxLayout()
             chip.setSpacing(5)
             chip.addLayout(col_)
-            chip.addWidget(lb)
+            sub = QLabel()                                                       # "2 ativos" / "ocioso" / "sem leitura" (dado real)
+            sub.setStyleSheet("color: rgb(154,165,181); font-size: 11px;")
+            sub.setTextFormat(Qt.TextFormat.PlainText)
+            self.sublabels[name] = sub
+            txt = QVBoxLayout()
+            txt.setSpacing(0)
+            txt.addWidget(lb)
+            txt.addWidget(sub)
+            chip.addLayout(txt)
             if name in LOCAL_AGENTS:                                             # so aparecem quando o snapshot tem leitura real
                 box = QWidget()
                 chip.setContentsMargins(0, 0, 0, 0)
@@ -929,30 +953,40 @@ class Bar(QWidget):
         self.p2s_chip.setStyleSheet(self.pr.styleSheet())
         self.p2s_chip.setTextFormat(Qt.TextFormat.PlainText)                     # texto vem de arquivo: nunca rich text
         lay.addWidget(self.p2s_chip)
+        mid = QVBoxLayout()                                                      # REFERENCE-UI: duas linhas — sessoes em cima, executores embaixo
+        mid.setSpacing(3)
+        row1, row2 = QHBoxLayout(), QHBoxLayout()
+        row1.setSpacing(6)
+        row2.setSpacing(8)
         self.sessions_box = QHBoxLayout()                                        # chips das sessoes P2S ativas (MC-R06)
         self.sessions_box.setSpacing(6)
-        lay.addLayout(self.sessions_box)
+        row1.addLayout(self.sessions_box)
         self.sessions_more = QLabel()                                            # "+N" quando ha mais sessoes que cabem
         self.sessions_more.setStyleSheet(self.pr.styleSheet())
         self.sessions_more.setVisible(False)
-        lay.addWidget(self.sessions_more)
+        row1.addWidget(self.sessions_more)
         self.resources = QLabel()                                                # CPU/RAM/disco/GPU reais (MC-R16)
         self.resources.setStyleSheet(self.pr.styleSheet())
         self.resources.setTextFormat(Qt.TextFormat.PlainText)
         self.resources.setVisible(False)
-        lay.addWidget(self.resources)
         self.engines_box = QHBoxLayout()                                         # execucoes do motor (SketchUp, V-Ray, ...)
         self.engines_box.setSpacing(8)
-        lay.addLayout(self.engines_box)
+        row2.addLayout(self.engines_box)
         self.engines_more = QLabel()                                             # "+N" quando ha mais execucoes que cabem
         self.engines_more.setStyleSheet(self.pr.styleSheet())
         self.engines_more.setVisible(False)
-        lay.addWidget(self.engines_more)
+        row2.addWidget(self.engines_more)
+        row1.addStretch()
+        row2.addStretch()
+        mid.addLayout(row1)
+        mid.addLayout(row2)
+        lay.addLayout(mid)
         self.workflow = QLabel()                                                 # "Render 5/8" (span real) ou "Render 5 câm. concluídas"
         self.workflow.setStyleSheet(self.pr.styleSheet())
         self.workflow.setTextFormat(Qt.TextFormat.PlainText)
         self.workflow.setVisible(False)
         lay.addWidget(self.workflow)
+        lay.addWidget(self.resources)
         self.shed_more = QLabel()                                                # "+N": grupos omitidos por falta de largura (tooltip diz quais)
         self.shed_more.setStyleSheet(self.pr.styleSheet())
         self.shed_more.setVisible(False)
@@ -1025,7 +1059,7 @@ class Bar(QWidget):
         self.setWindowOpacity(p.opacity)
         for icon in self.icons.values():
             icon.set_px(p.icon_px)
-        for w in (*self.labels.values(), *self.icons.values()):
+        for w in (*self.labels.values(), *self.sublabels.values(), *self.icons.values()):
             w.setVisible(not mini and p.show["agents"])
         self.pr.setVisible(not mini and shown["prs"])
         self.brand.setVisible(not mini)
@@ -1407,7 +1441,8 @@ class Bar(QWidget):
             self.run_since.setdefault(a.name, time.time() if now is None else now)
         else:
             self.run_since.pop(a.name, None)
-        self.labels[a.name].setText(f"{a.name} {act.running}" if act.running else a.name)
+        self.labels[a.name].setText(a.name)
+        self.sublabels[a.name].setText(agent_subline(act))
         tip = agent_tooltip(a, act)
         self.labels[a.name].setToolTip(tip)
         self.icons[a.name].setToolTip(tip)
@@ -1470,7 +1505,9 @@ class Bar(QWidget):
         self._layout_sessions()
 
     def _apply_resources(self, s) -> None:
-        m = strip_model(getattr(s, "host", None), getattr(s, "gpu", None), time.monotonic())
+        p2s = getattr(s, "p2s", None)
+        nlocks = len(p2s.locks) if p2s is not None and not getattr(p2s, "error", None) else None
+        m = strip_model(getattr(s, "host", None), getattr(s, "gpu", None), time.monotonic(), nlocks)
         self.resources.setText(m.text)
         self.resources.setToolTip(esc(m.tooltip).replace(chr(10), "<br>"))
         self._resources_visible = m.visible
