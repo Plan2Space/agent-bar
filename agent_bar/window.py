@@ -217,6 +217,21 @@ def inbox_html(inbox: Inbox) -> str:
     return f"{head} ({len(inbox.items)}){extra}{when}<br>" + "<br>".join(rows)
 
 
+def p2s_strip_text(view) -> tuple[str, str]:
+    """Resumo das sessoes P2S NA PROPRIA barra (sem abrir o painel): (texto curto, tooltip com o detalhe)."""
+    if view is None:
+        return "Sessões ?", "sessões P2S: não coletado"
+    if view.error:
+        return "Sessões ?", f"sessões P2S indisponíveis: {view.error}"
+    waiting = [r for r in view.sessions if r.waiting and r.state != "concluída"]
+    text = f"Sessões {len(view.sessions)}" + (f" · {len(waiting)} esperando" if waiting else "")
+    held = list(view.locks)
+    text += " · " + (", ".join(f"{lk.name.removesuffix('.lock')}: {lk.holder.split(' ')[0]}" for lk in held) if held else "locks livres")
+    tip = "\n".join([f"{r.name} — {r.state}" + (f" — esperando: {r.waiting}" if r.waiting else "") for r in view.sessions]
+                    + [f"{lk.name}: {lk.holder} desde {lk.since:%H:%M}" for lk in held] + ["clique na barra para ver o painel"])
+    return text, tip
+
+
 def p2s_html(view, q, now: dt.datetime | None = None) -> str:
     """Sessoes P2S (CHECKPOINT.md), locks e PRs abertas por repo. So leitura; o que o arquivo nao declara aparece como tal."""
     gray, warn, ok, err = (COLORS[k] for k in (Level.GRAY, Level.YELLOW, Level.GREEN, Level.RED))
@@ -617,6 +632,9 @@ class Bar(QWidget):
         self.pr = QLabel("PRs -")
         self.pr.setStyleSheet("color:#bdbdc4;font-size:12px")
         lay.addWidget(self.pr)
+        self.p2s_chip = QLabel("Sessões -")                                      # sessoes P2S visiveis sem abrir o painel
+        self.p2s_chip.setStyleSheet(self.pr.styleSheet())
+        lay.addWidget(self.p2s_chip)
         self.human_badge = QLabel()                                              # contador "para voce" (decisao humana pendente)
         self.human_badge.setVisible(False)
         lay.addWidget(self.human_badge)
@@ -913,6 +931,9 @@ class Bar(QWidget):
         self.pr.setText(f"PRs {len(q.rows)}" if not (q.error and not q.rows) else "PRs ?")
         self.pr.setToolTip("fila de PRs da org: " + (", ".join(f"{k} {v}" for k, v in q.counts().items()) or "nenhum aberto")
                            + (f" (erro: {q.error})" if q.error else ""))
+        chip, tip = p2s_strip_text(s.p2s)
+        self.p2s_chip.setText(chip)
+        self.p2s_chip.setToolTip(tip)
         self.gear.setToolTip(f"runtime: {self.runtime_pin.message}" if getattr(self, "runtime_pin", None) else "P2S Studio")
         self.details.update_snapshot(s)
         if self._refresh_pending:
