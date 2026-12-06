@@ -104,6 +104,7 @@ class Snapshot:
     activity: dict = field(default_factory=dict)       # nome do agente -> activity.AgentActivity (separado da conexao)
     p2s: object | None = None                          # p2s_sessions.P2SView (sessoes + locks), so leitura
     host: object | None = None                         # host_telemetry.HostSample (CPU/RAM/discos reais); None = nao lido
+    gpu: object | None = None                          # gpu_telemetry.GpuView (arbitro ou nvidia-smi rotulado); None = UNKNOWN
 
     def agents(self) -> list[AgentStatus]:
         return [self.claude, self.github]
