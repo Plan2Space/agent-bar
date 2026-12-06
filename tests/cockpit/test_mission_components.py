@@ -75,6 +75,7 @@ def qapp():
 
 def test_ring_timer_runs_only_while_spinning(qapp):
     r = M.ActivityRing()
+    r.show()
     r.set_state(Activity.RUNNING)
     assert r.timer.isActive()
     r.set_state(Activity.WAITING_DEPENDENCY)
@@ -104,6 +105,7 @@ def test_meter_and_progress_widgets(qapp):
     assert "59%" in m.toolTip()
     m.grab()
     w = M.WorkflowProgress()
+    w.show()
     w.set_progress()
     assert w.timer.isActive() and w.model.fraction is None           # indeterminate animates
     w.set_progress(current=1, total=4, unit="etapas")
@@ -125,3 +127,61 @@ def test_widgets_repaint_on_theme_change_without_holding_them(qapp):
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     gc.collect()
     assert len(M._LIVE) == before                                    # the theme hook does not keep widgets alive
+
+
+# ---------------------------------------------------------------- review fixes (PR #262)
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_non_finite_telemetry_is_unknown_not_a_crash(bad):
+    assert M.meter_model(bad).text == "desconhecido"
+    assert M.meter_model(5, bad, "GB").text == "desconhecido"
+    assert M.progress_model(current=bad, total=8, unit="x").fraction is None
+    assert M.progress_model(current=1, total=bad, unit="x").fraction is None
+
+
+def test_invalid_limit_is_treated_as_no_limit():
+    assert M.meter_model(5, -4, "GB").fraction is None and M.meter_model(5, 0, "GB").text == "5 GB"
+    assert M.progress_model(current=1, total=-2, unit="x").fraction is None
+    assert M.progress_model(current=0, total=0, unit="x").text == "em andamento"
+
+
+def test_progress_text_for_finished_and_failed_steps_is_in_words():
+    done = [("a", M.StepState.DONE), ("b", M.StepState.DONE)]
+    assert M.progress_model(done).text == "2 de 2 etapas concluídas"
+    failed = [("a", M.StepState.DONE), ("b", M.StepState.FAILED), ("c", M.StepState.PENDING)]
+    p = M.progress_model(failed)
+    assert p.text == "falha na etapa 2 de 3: b" and p.fraction == pytest.approx(1 / 3)
+
+
+def test_animation_timers_stop_when_hidden_and_resume_when_shown(qapp):
+    r = M.ActivityRing()
+    r.set_state(Activity.RUNNING)
+    assert not r.timer.isActive()                                      # never shown: no animation
+    r.show()
+    assert r.timer.isActive()
+    r.hide()
+    assert not r.timer.isActive()
+    r.show()
+    assert r.timer.isActive()
+    w = M.WorkflowProgress()
+    w.set_progress()
+    assert not w.timer.isActive()
+    w.show()
+    assert w.timer.isActive()
+    w.hide()
+    assert not w.timer.isActive()
+
+
+def test_theme_hook_survives_a_deleted_widget_and_a_new_manager(qapp):
+    from agent_bar.cockpit.ui.theme import qt as Q
+    a, b = M.ActivityRing(), M.ActivityRing()
+    from shiboken6 import delete
+    delete(a)
+    M._repaint_all(None)                                               # must not raise; b still repaints
+    assert b in M._LIVE
+    old = Q._MANAGER
+    try:
+        Q._MANAGER = Q.ThemeManager(load_key=lambda: "plan2space", save_key=lambda _k: None)
+        M.ActivityRing()
+        assert any(m is Q._MANAGER for m in M._HOOKED_ON)
+    finally:
+        Q._MANAGER = old

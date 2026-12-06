@@ -13,6 +13,7 @@ SessionCard, ExecutorChip e TraceWaterfall vêm na MC-01b.
 """
 from __future__ import annotations
 
+import math
 import weakref
 from dataclasses import dataclass
 from enum import Enum
@@ -26,16 +27,24 @@ from agent_bar.cockpit.ui.theme.qt import manager
 
 # ------------------------------------------------------------------------------------------------ tema vivo
 _LIVE: "weakref.WeakSet[QWidget]" = weakref.WeakSet()
-_HOOKED = False
+_HOOKED_ON: list = []                                                         # gerenciadores que já têm o gancho
+
+
+def _repaint_all(_theme) -> None:
+    for w in list(_LIVE):
+        try:
+            w.update()
+        except RuntimeError:                                                  # objeto C++ já destruído: segue os outros
+            _LIVE.discard(w)
 
 
 def _themed(widget: QWidget) -> None:
     """Registra o widget para repintar quando o tema mudar (sem guardar referência forte)."""
-    global _HOOKED
     _LIVE.add(widget)
-    if not _HOOKED:
-        manager().on_change(lambda _t: [w.update() for w in list(_LIVE)])
-        _HOOKED = True
+    mgr = manager()
+    if not any(m is mgr for m in _HOOKED_ON):
+        mgr.on_change(_repaint_all)
+        _HOOKED_ON.append(mgr)
 
 
 def _color(role: str) -> QColor:
@@ -143,13 +152,25 @@ class ActivityRing(QWidget):
 
     def set_state(self, state: Activity) -> None:
         self.state = state
-        if self.mode is RingMode.SPINNING:
+        self._sync_timer()
+        self.setToolTip(LABEL[state])
+        self.update()
+
+    def _sync_timer(self) -> None:
+        """Anima só girando E visível (MC-R24)."""
+        if self.mode is RingMode.SPINNING and self.isVisible():
             if not self.timer.isActive():
                 self.timer.start()
         else:
             self.timer.stop()
-        self.setToolTip(LABEL[state])
-        self.update()
+
+    def showEvent(self, e) -> None:  # noqa: N802 (Qt)
+        super().showEvent(e)
+        self._sync_timer()
+
+    def hideEvent(self, e) -> None:  # noqa: N802 (Qt)
+        super().hideEvent(e)
+        self._sync_timer()
 
     def _step(self) -> None:
         self.angle = (self.angle + 12) % 360
@@ -191,8 +212,10 @@ def _num(v: float) -> str:
 def meter_model(value: float | None, limit: float | None = None, unit: str = "%", age_s: float | None = None,
                 stale_s: float = 6.0, warn: float = 0.75, danger: float = 0.9) -> MeterModel:
     """`value` em `unit`; com `limit` vira fração value/limit, sem `limit` só vale para `%`. `stale_s` = GPU-R03."""
-    if value is None:
+    if value is None or not math.isfinite(value) or (limit is not None and not math.isfinite(limit)):
         return MeterModel("desconhecido", None, "text_muted")
+    if limit is not None and limit <= 0:
+        limit = None                                                          # limite inválido = sem limite
     if age_s is not None and age_s > stale_s:
         return MeterModel(f"telemetria vencida ({elapsed_text(age_s)})", None, "text_muted")
     if limit:
@@ -263,14 +286,20 @@ def progress_model(steps: list[tuple[str, StepState]] | None = None, current: fl
     """Progresso só com medida: unidade explícita (`current/total/unit`) ou etapas DECLARADAS pelo produtor.
 
     Sem nenhum dos dois: indeterminado. Nunca inventa percentual (MC-R14, OBS-R2)."""
-    if current is not None and total and unit:
+    if (current is not None and total and unit and math.isfinite(current) and math.isfinite(total)
+            and total > 0):
         frac = min(max(current / total, 0.0), 1.0)
         return ProgressModel(frac, f"{round(frac * 100)}% ({_num(current)}/{_num(total)} {unit})")
     if steps:
         done = sum(1 for _, s in steps if s is StepState.DONE)
-        cur = next((name for name, s in steps if s in (StepState.CURRENT, StepState.FAILED)), None)
+        failed = next((name for name, s in steps if s is StepState.FAILED), None)
+        if failed:
+            return ProgressModel(done / len(steps), f"falha na etapa {done + 1} de {len(steps)}: {failed}")
+        if done == len(steps):
+            return ProgressModel(1.0, f"{done} de {len(steps)} etapas concluídas")
+        cur = next((name for name, s in steps if s is StepState.CURRENT), None)
         where = f": {cur}" if cur else ""
-        return ProgressModel(done / len(steps), f"etapa {min(done + 1, len(steps))} de {len(steps)}{where}")
+        return ProgressModel(done / len(steps), f"etapa {done + 1} de {len(steps)}{where}")
     return ProgressModel(None, "em andamento")
 
 
@@ -282,6 +311,7 @@ class WorkflowProgress(QWidget):
         self.model = progress_model()
         self.steps: list[tuple[str, StepState]] = []
         self.offset = 0.0
+        self.animating = False
         self.timer = QTimer(self)
         self.timer.setInterval(60)
         self.timer.timeout.connect(self._step)
@@ -294,12 +324,25 @@ class WorkflowProgress(QWidget):
         self.steps = list(steps or [])
         self.model = progress_model(self.steps, current, total, unit)
         self.setToolTip(self.model.text)
-        if self.model.fraction is None and active:
+        self.animating = self.model.fraction is None and active
+        self._sync_timer()
+        self.update()
+
+    def _sync_timer(self) -> None:
+        """Faixa deslizante só se indeterminada, ativa E visível (MC-R24)."""
+        if self.animating and self.isVisible():
             if not self.timer.isActive():
                 self.timer.start()
         else:
             self.timer.stop()
-        self.update()
+
+    def showEvent(self, e) -> None:  # noqa: N802 (Qt)
+        super().showEvent(e)
+        self._sync_timer()
+
+    def hideEvent(self, e) -> None:  # noqa: N802 (Qt)
+        super().hideEvent(e)
+        self._sync_timer()
 
     def _step(self) -> None:
         self.offset = (self.offset + 0.03) % 1.3
@@ -338,8 +381,8 @@ class LockIndicator(StatusIndicator):
     """Pílula de lock; reaproveita a pintura do StatusIndicator com texto próprio."""
 
     def __init__(self, name: str, parent: QWidget | None = None):
-        self.name = name
-        self._model = lock_text(name, None, None)
+        self.name = name                                                      # antes do super: o __init__ do pai chama
+        self._model = lock_text(name, None, None)                             # pill() -> _model
         super().__init__(Activity.IDLE, parent)
 
     def set_lock(self, holder: str | None, held_s: float | None, stale: bool = False) -> None:
