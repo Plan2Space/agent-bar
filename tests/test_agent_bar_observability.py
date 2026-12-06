@@ -562,7 +562,7 @@ def test_panel_p2s_text_follows_each_flag_independently(gui):  # noqa: F811
     s.p2s = view
     bar.on_snapshot(s)
     bar.set_show("locks", False)
-    assert "Locks" not in bar.details.p2s.text() and "Sessões P2S" in bar.details.p2s.text()
+    assert "Locks" not in bar.details.p2s.text() and "Sessões P2S" not in bar.details.p2s.text()   # sessoes = cards; texto so de locks
 
 
 
@@ -912,3 +912,20 @@ def test_bar_is_pill_shaped_radius_is_half_the_height(gui):  # noqa: F811
     bar = gui[0]
     assert bar.pill_radius() == min(bar.height(), bar.width()) / 2.0 - 1
     assert bar.pill_radius() > 16
+
+
+def test_summary_footer_counts_sessions_and_says_unavailable_when_unread():
+    from agent_bar import window as W
+    view = _p2s(("P2S-S1-A-RENDER", "RENDER", "aguardando", 60, "revisão"), ("P2S-S1-B-X", "X", "concluída", 60, ""))
+    html = W.summary_html(view, None)
+    assert "Sessões totais:</b> 2" in html and "1 aguardando" in html and "1 concluída(s)" in html
+    assert "PRs por repo:</b> indisponível" in html and "Última atualização" in html
+    assert "Sessões totais:</b> —" in W.summary_html(None, None)
+
+
+def test_banner_is_green_only_when_the_read_is_good_and_nothing_waits():
+    from agent_bar import window as W
+    from agent_bar.inbox import Inbox
+    ok = Inbox(state="lido", reason="")
+    assert W.banner_style(ok) == W.BANNER_OK
+    assert W.banner_style(Inbox(state="indisponivel", reason="x")) == W.BANNER_WAIT

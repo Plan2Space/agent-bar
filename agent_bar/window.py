@@ -488,6 +488,46 @@ def p2s_html(view, q, now: dt.datetime | None = None, *, sessions: bool = True, 
     return "<br>".join(out)
 
 
+BANNER_OK = "color:rgb(230,230,230);font-size:12px;background:rgb(22,48,34);border:1px solid rgb(61,160,100);border-radius:10px;padding:8px"
+BANNER_WAIT = "color:rgb(230,230,230);font-size:12px;background:rgb(42,37,22);border:1px solid rgb(90,74,31);border-radius:10px;padding:8px"
+
+
+def banner_style(inbox: Inbox) -> str:
+    """Verde SÓ quando a leitura é boa e nada espera o Felipe; leitura indisponível ou pendência = âmbar (nunca verde por omissão)."""
+    return BANNER_OK if inbox.state == "lido" and not inbox.items and not inbox.unreadable else BANNER_WAIT
+
+
+def summary_html(view, q, now: dt.datetime | None = None, updated: dt.datetime | None = None) -> str:
+    """Rodapé do painel: PRs por repo · Sessões totais (por estado declarado) · Última atualização. Ausente = "—" / "indisponível"."""
+    n = now or dt.datetime.now(dt.timezone.utc)
+    parts: list[str] = []
+    if q is None or (q.error and not q.rows):
+        parts.append("<b>PRs por repo:</b> indisponível")
+    else:
+        by: dict[str, int] = {}
+        for r in q.rows:
+            key = (r.repo or "?").split("/")[-1]
+            by[key] = by.get(key, 0) + 1
+        parts.append("<b>PRs por repo:</b> " + (" · ".join(f"{esc(k)} {v}" for k, v in sorted(by.items())) or "nenhuma aberta"))
+    if view is None or view.error:
+        parts.append("<b>Sessões totais:</b> —")
+    else:
+        rows = view.sessions
+        groups = {"em curso": 0, "aguardando": 0, "bloqueada": 0, "concluída": 0}
+        other = 0
+        for r in rows:
+            if r.state in groups:
+                groups[r.state] += 1
+            else:
+                other += 1
+        detail = [f"{groups['em curso']} em curso (declarado)", f"{groups['aguardando'] + groups['bloqueada']} aguardando",
+                  f"{groups['concluída']} concluída(s)"] + ([f"{other} sem estado"] if other else [])
+        parts.append(f"<b>Sessões totais:</b> {len(rows)} ({' · '.join(detail)})")
+    when = (updated or n).astimezone().strftime("%H:%M:%S")
+    parts.append(f"<b>Última atualização:</b> {when}")
+    return "  &nbsp;|&nbsp;  ".join(parts)
+
+
 def queue_html(q) -> str:
     """Fila de PRs: contagens por situacao, os que pedem acao com link e o erro explicito quando a leitura falha (nunca um 0 inventado)."""
     if q.error and not q.rows:
@@ -641,6 +681,11 @@ class Details(QWidget):
         self.p2s.setWordWrap(True)
         self.p2s.setStyleSheet(self.queue.styleSheet())
         lay.insertWidget(lay.indexOf(self.human) + 1, self.p2s)                  # logo abaixo de "Precisa de voce"
+        self.summary = QLabel()                                                  # PRs por repo · Sessões totais · Última atualização
+        self.summary.setTextFormat(Qt.TextFormat.RichText)
+        self.summary.setWordWrap(True)
+        self.summary.setStyleSheet("color:rgb(207,211,218);font-size:11px;background:rgb(30,30,36);border:1px solid rgb(58,58,66);border-radius:8px;padding:6px 8px")
+        lay.addWidget(self.summary)
         self.overview = QLabel("Event Store: indisponível · mensagens: indisponíveis")
         self.overview.setWordWrap(True)
         self.overview.setStyleSheet("color:#9facba;font-size:11px;padding:6px 2px")
@@ -693,14 +738,15 @@ class Details(QWidget):
         self.sessions_panel.setVisible(p.show["sessions"])
         self.resources_panel.setVisible(p.show["resources"])
         self.queue.setVisible(p.show["prs"])
-        self.p2s.setVisible(p.show["sessions"] or p.show["locks"] or p.show["prs"])   # sessoes + locks + PRs por repo, cada um pela sua chave
+        self.p2s.setVisible(p.show["locks"])                                      # so locks aqui; sessoes = cards, PRs/sessoes = rodape
+        self.summary.setVisible(p.show["sessions"] or p.show["prs"])
         for w in (self.agents, self.legend):
             w.setVisible(p.show["agents"])
         self.sessions_panel.show_done = p.show["done"]
         snap0 = getattr(self.bar, "snap", None)
         if snap0 is not None:
-            self.p2s.setText(p2s_html(snap0.p2s, snap0.pr_queue, sessions=p.show["sessions"], locks=p.show["locks"],
-                                      prs=p.show["prs"], timers=p.show["timers"]))
+            self.p2s.setText(p2s_html(snap0.p2s, snap0.pr_queue, sessions=False, locks=p.show["locks"], prs=False,
+                                      timers=p.show["timers"]))
         self.sessions_panel.show_timers = p.show["timers"]
         snap = getattr(self.bar, "snap", None)
         if snap is not None:
@@ -843,7 +889,9 @@ class Details(QWidget):
         self.status.setTextFormat(Qt.TextFormat.RichText)
 
     def update_snapshot(self, s: Snapshot) -> None:
-        self.human.setText(inbox_html(getattr(self.bar, "inbox", None) or human_inbox(s.approvals)))
+        inbox = getattr(self.bar, "inbox", None) or human_inbox(s.approvals)
+        self.human.setText(inbox_html(inbox))
+        self.human.setStyleSheet(banner_style(inbox))
         rows = []
         for a in s.agents():
             pid = f" <span style='color:#8a8f98'>pid {a.pid}</span>" if a.pid else ""
@@ -851,8 +899,8 @@ class Details(QWidget):
         self.agents.setText("<br>".join(rows))
         self.queue.setText(queue_html(s.pr_queue))
         show = self.bar._prefs().show
-        self.p2s.setText(p2s_html(s.p2s, s.pr_queue, sessions=show["sessions"], locks=show["locks"], prs=show["prs"],
-                                  timers=show["timers"]))
+        self.p2s.setText(p2s_html(s.p2s, s.pr_queue, sessions=False, locks=show["locks"], prs=False, timers=show["timers"]))
+        self.summary.setText(summary_html(s.p2s, s.pr_queue))
         self.sessions_panel.set_views(views_from_p2s(s.p2s, heartbeats=getattr(s, "heartbeats", None)))
         self.resources_panel.set_resources(getattr(s, "host", None), getattr(s, "gpu", None), time.monotonic())
         self.backlog.setText(board_html(s.board))
