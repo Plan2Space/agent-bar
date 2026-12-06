@@ -1199,6 +1199,7 @@ class Bar(QWidget):
             g = QGuiApplication.primaryScreen().availableGeometry()
             self.move(g.right() - self.width() - 24, g.top() + 24)
         self._restore_screen_layout()
+        self._fit_width()                                                            # a largura foi calculada em outro monitor: refaz neste (sem vazar da tela)
         for screen in QGuiApplication.screens():                                     # monitor/resolucao mudou: a barra nunca fica fora da tela
             screen.geometryChanged.connect(lambda *_: self._reclamp())
 
@@ -1213,6 +1214,7 @@ class Bar(QWidget):
         self._fit_width()
 
     def _reclamp(self) -> None:
+        self._fit_width()
         self.move(self._clamped(self.pos()))
         self._sync_details()
 
@@ -1642,6 +1644,12 @@ class Bar(QWidget):
                 self.layout().invalidate()
             w = min(max(limit, self.layout().sizeHint().width()), max(limit, cap))   # esgotou o que da pra omitir: cresce em vez de cortar
         else:
+            for key in self.SHED_ORDER:                                          # largura automatica que passa do monitor: omite em vez de vazar da tela
+                if self.layout().sizeHint().width() <= cap:
+                    break
+                self._shed.add(key)
+                self._apply_group_visibility()
+                self.layout().invalidate()
             w = min(max(BAR_W, self.layout().sizeHint().width()), max(BAR_W, cap))
         if (w, 65) != (self.width(), self.height()):
             self.resize(w, 65)
