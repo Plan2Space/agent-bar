@@ -207,6 +207,23 @@ def collect_codex(procs: list[Proc] | None, installed: Callable[[], bool] = lamb
     return AgentStatus("Codex", Level.GRAY, "Login nao verificado", "CLI instalada; nenhum processo vivo")
 
 
+def local_activity(ollama: AgentStatus, codex: AgentStatus, procs: list[Proc] | None) -> dict:
+    """Atividade de Ollama/Codex (separada da conexao). Runner = modelo carregado, NAO inferencia: nunca gira o anel.
+    Codex vivo sem fonte de atividade = UNKNOWN (nao se sabe o que faz); sem processo = IDLE."""
+    from agent_bar.activity import Activity, AgentActivity
+
+    out = {}
+    if ollama.level is Level.GREEN:
+        n = sum(1 for p in procs or [] if p.name.lower().startswith("ollama") and re.search(r"\brunner", p.cmdline))
+        out["Ollama"] = AgentActivity(Activity.IDLE, lines=[f"{n} modelo(s) carregado(s) (runner na tabela de processos)" if n
+                                                           else "nenhum modelo carregado", "inferencia em curso: sem fonte (nao medida)"])
+    if codex.label == "Sessao viva":
+        out["Codex"] = AgentActivity(Activity.UNKNOWN, lines=["processo codex vivo; o que ele faz nao e observavel"])
+    elif codex.level is not Level.GRAY or codex.label == "Login nao verificado":
+        out["Codex"] = AgentActivity(Activity.IDLE, lines=["nenhum processo codex vivo"])
+    return out
+
+
 def collect_github_status(gh: Callable[[list[str]], tuple[int, str]] = run_gh, queue: PrQueue | None = None,
                           board: Board | None = None) -> AgentStatus:
     """GitHub alcançável = uma leitura REAL desta coleta deu certo (fila de PRs da org ou Project). `gh auth status` sozinho
@@ -479,6 +496,7 @@ def collect_snapshot(procs_fn=list_processes, gh=run_gh, cache: GithubCache | No
     store = Path(observation.db_path) if observation.db_path else None
     afetch = lambda: _approvals_for(pr_queue, runs, store, memo=approval_memo, gh=gh)  # noqa: E731
     approvals = approval_cache.get("approvals:" + ",".join(f"{a}#{b}" for a, b in refs), afetch) if approval_cache else afetch()
+    ollama, codex = collect_ollama(procs), collect_codex(procs)
     from agent_bar import activity as act
 
     c_act = act.claude_activity(claude_projects_dir(), act.claude_background_dir(), p2s=p2s,
@@ -487,5 +505,5 @@ def collect_snapshot(procs_fn=list_processes, gh=run_gh, cache: GithubCache | No
     return Snapshot(at=n.isoformat(), claude=claude, github=github, backlog=counts, backlog_error=board.error,
                     backlog_synced=board.synced, observation=observation, pr_queue=pr_queue, runs=runs, board=board,
                     approvals=approvals, benchmark=benchmark, p2s=p2s,
-                    activity={"Claude": c_act, "GitHub": g_act},
-                    engines=act.engine_runs(procs), host=host, ollama=collect_ollama(procs), codex=collect_codex(procs), gpu=gpu, heartbeats=read_heartbeats(store))
+                    activity={"Claude": c_act, "GitHub": g_act, **local_activity(ollama, codex, procs)},
+                    engines=act.engine_runs(procs), host=host, ollama=ollama, codex=codex, gpu=gpu, heartbeats=read_heartbeats(store))
