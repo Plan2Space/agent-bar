@@ -601,8 +601,9 @@ def test_locked_or_minimized_bar_has_no_resize_edge_and_narrow_width_sheds_low_p
     bar.set_locked(False)
     bar.settings.bar_w = 420
     bar._fit_width()
-    assert bar.width() == 420 and "resources" in bar._shed and bar.resources.isHidden()
-    assert bar.layout().sizeHint().width() <= 420 or "sessions" in bar._shed        # nada cortado: omite grupos, nao texto
+    assert "resources" in bar._shed and bar.resources.isHidden()
+    assert bar.width() == max(420, bar.layout().sizeHint().width())                # nada cortado: omite grupos e, esgotados, cresce
+    assert bar.shed_more.text().startswith("+") and "resources" in bar.shed_more.toolTip()   # o que sumiu e avisado
     bar.settings.bar_w = 0
     bar._fit_width()
     assert bar._shed == set() and not bar.resources.isHidden()
@@ -620,3 +621,20 @@ def test_bar_remembers_width_per_monitor_and_adopts_it(gui, monkeypatch):  # noq
     bar.settings.screen_layouts["B@200x200"] = {"x": 0, "y": 0, "w": 520}
     bar._adopt_screen_layout()
     assert bar.settings.bar_w == 520
+
+
+def test_double_click_on_edge_does_not_toggle_panel_and_layout_cap_is_lru(gui, monkeypatch):  # noqa: F811
+    bar, app, tmp = gui
+    bar.on_snapshot(snap(tmp))
+    from PySide6.QtCore import Qt
+    L, N = Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton
+    shown = bar.details.isVisible()
+    bar.mousePressEvent(_mouse("press", 1, bar.x() + 1, L))
+    bar.mouseReleaseEvent(_mouse("release", 1, bar.x() + 1, N))
+    bar.mouseDoubleClickEvent(_mouse("dbl", 1, bar.x() + 1, L))
+    bar.mouseReleaseEvent(_mouse("release", 1, bar.x() + 1, N))
+    assert bar.details.isVisible() == shown and bar.settings.bar_w == 0
+    monkeypatch.setattr(type(bar), "_screen_key", lambda self: "KNEW")
+    bar.settings.screen_layouts = {f"K{i}": {"x": 0, "y": 0, "w": 400} for i in range(16)}
+    bar._save_screen_layout()
+    assert "KNEW" in bar.settings.screen_layouts and "K0" not in bar.settings.screen_layouts
