@@ -297,7 +297,7 @@ def test_snapshot_end_to_end_has_only_live_sources_and_no_secrets(monkeypatch):
     assert [a.name for a in s.agents()] == ["Claude", "GitHub"] and s.claude.level is Level.GREEN
     assert s.backlog["Ready"] == 5 and s.backlog_error is None
     d = s.diagnostic()
-    for legacy in ("heartbeat", "kill switch", "PR atual", "executor", "DRY_RUN", "Codex", "Listener"):
+    for legacy in ("heartbeat", "kill switch", "PR atual", "executor", "DRY_RUN", "Listener"):
         assert legacy not in d, legacy
     assert "ghp_" not in d and "token" not in d.lower()
 

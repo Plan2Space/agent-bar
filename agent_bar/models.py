@@ -106,9 +106,15 @@ class Snapshot:
     host: object | None = None                         # host_telemetry.HostSample (CPU/RAM/discos reais); None = nao lido
     heartbeats: dict | None = None                    # session_id -> session_heartbeat/1.0 mais novo (EventStore, so leitura)
     gpu: object | None = None                          # gpu_telemetry.GpuView (arbitro ou nvidia-smi rotulado); None = UNKNOWN
+    ollama: AgentStatus | None = None                  # conectividade do servidor local (coletor real); None = nao coletado
+    codex: AgentStatus | None = None                   # CLI/processo; None = nao coletado
 
     def agents(self) -> list[AgentStatus]:
         return [self.claude, self.github]
+
+    def local_agents(self) -> list[AgentStatus]:
+        """Ollama e Codex: conectividade honesta, separada da atividade. Fora de agents() até haver logo local e ícone."""
+        return [a for a in (self.ollama, self.codex) if a is not None]
 
     def diagnostic(self) -> str:
         """Texto para a area de transferencia. Sem segredos: so estado observado."""
@@ -116,6 +122,7 @@ class Snapshot:
             return "indisponivel" if v is None else f"{v}{suffix}"
         rows = [f"P2S Studio snapshot {self.at}"]
         rows += [a.line() + (f" | cmd: {a.command}" if a.command else "") + (f" | inicio: {a.since}" if a.since else "") for a in self.agents()]
+        rows += [a.line() for a in self.local_agents()]
         rows += ["backlog: " + (", ".join(f"{k}={n(v)}" for k, v in self.backlog.items()) if self.backlog else "indisponivel")
                  + (f" (erro: {self.backlog_error})" if self.backlog_error else f" (sync {self.backlog_synced or 'nunca'})"),
                  f"Project: {self.board.title or '?'} · {self.board.url or '?'} · {self.board.node_id or '?'}"
