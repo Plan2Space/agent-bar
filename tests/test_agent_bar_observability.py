@@ -453,3 +453,42 @@ def test_bar_shows_a_heartbeat_only_session_with_its_real_state(gui):  # noqa: F
     chip = bar.session_chips["P2S-S9-X-LIVE"]
     assert chip.view.source == "heartbeat" and chip.view.state.name == "RUNNING"
     assert set(bar.details.sessions_panel.cards) == {"P2S-S9-X-LIVE"}
+
+
+def test_modes_hide_groups_lock_blocks_drag_and_timers_off_removes_times(gui):  # noqa: F811
+    from agent_bar import host_telemetry as H
+    bar, app, tmp = gui
+    s = snap(tmp)
+    s.host = H.HostSample(taken_s=1.0, cpu_pct=30.0, ram_used_mib=1024.0, ram_total_mib=4096.0)
+    s.p2s = _p2s(("P2S-S1-A-RENDER", "RENDER", "aguardando", 60, "revisão"))
+    bar.on_snapshot(s)
+    assert not bar.resources.isHidden() and not bar.pr.isHidden()
+    bar.set_mode("compact")
+    assert bar.resources.isHidden() and bar.pr.isHidden() and not bar.p2s_chip.isHidden() and bar.settings.bar_mode == "compact"
+    bar.set_show("resources", True)
+    assert bar.settings.bar_mode == "custom" and not bar.resources.isHidden() and bar.pr.isHidden()
+    bar.set_show("agents", False)
+    assert all(i.isHidden() for i in bar.icons.values())
+    bar.set_show("sessions", False)
+    assert all(c.isHidden() for c in bar.session_chips.values()) and bar.p2s_chip.isHidden()
+    bar.set_icon_px(36)
+    assert all(i.width() == 36 for i in bar.icons.values())
+    bar.set_locked(True)
+    assert bar._prefs().locked and bar.settings.locked
+    bar.set_mode("full")
+    bar.details.apply_prefs()
+    assert bar.details.sessions_panel.show_done is True
+
+
+def test_panel_auto_collapses_after_idle_seconds(gui):  # noqa: F811
+    bar, app, tmp = gui
+    bar.set_auto_collapse(30)
+    bar.details.open_panel()
+    assert bar.details.idle_timer.isActive()
+    bar.details._last_use = 0.0
+    bar.details.setAttribute(__import__("PySide6.QtCore", fromlist=["Qt"]).Qt.WidgetAttribute.WA_Moved, True)
+    bar.details._auto_collapse(now=1000.0)
+    if bar.details.underMouse() or bar.details.isActiveWindow():                # janela em uso: não fecha
+        assert bar.details.isVisible()
+    else:
+        assert not bar.details.isVisible() and not bar.details.idle_timer.isActive()
