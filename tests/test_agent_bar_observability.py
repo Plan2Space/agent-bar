@@ -929,3 +929,19 @@ def test_banner_is_green_only_when_the_read_is_good_and_nothing_waits():
     ok = Inbox(state="lido", reason="")
     assert W.banner_style(ok) == W.BANNER_OK
     assert W.banner_style(Inbox(state="indisponivel", reason="x")) == W.BANNER_WAIT
+
+
+def test_locks_card_states_free_busy_and_unread():
+    from agent_bar.panel_cards import lock_states
+    from agent_bar.p2s_sessions import LockRow, P2SView
+    import datetime as dt
+    now = dt.datetime(2026, 12, 6, 12, 0, tzinfo=dt.timezone.utc)
+    free = {r[0]: r[1] for r in lock_states(P2SView(root="x"), now)}
+    assert free == {"SketchUp lock": "livre", "gpu.lock (V-Ray GPU)": "livre"}
+    busy = lock_states(P2SView(root="x", locks=[LockRow("sketchup.lock", "S1", now - dt.timedelta(minutes=5))]), now)
+    assert busy[0][1] == "ocupado" and "S1" in busy[0][2] and "5 min" in busy[0][2] and busy[1][1] == "livre"
+    unread = lock_states(None, now)
+    assert [r[1] for r in unread] == ["sem leitura", "sem leitura"]               # nunca "livre" sem leitura
+    assert lock_states(P2SView(root="x", error="sem pasta"), now)[0][1] == "sem leitura"
+    extra = lock_states(P2SView(root="x", locks=[LockRow("other.lock", "S2", now)]), now)
+    assert extra[-1][0] == "other.lock" and extra[-1][1] == "ocupado"

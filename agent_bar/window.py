@@ -64,7 +64,7 @@ from agent_bar.core import AppCore, Worker  # noqa: F401 - Worker reexportado (c
 from agent_bar.inbox import Inbox, human_inbox, waited
 from agent_bar.models import Level, Snapshot
 from agent_bar.operations_view import OperationsView
-from agent_bar.panel_cards import ResourcesPanel, SessionsPanel, views_from_p2s
+from agent_bar.panel_cards import LocksCard, ResourcesPanel, SessionsPanel, card_title, views_from_p2s
 from agent_bar.resource_strip import strip_model
 from agent_bar.session_views import bar_sessions
 from agent_bar.trace_view import live_vray_mode, render_progress
@@ -653,6 +653,8 @@ class Details(QWidget):
         lay.addWidget(self.human)
         self.sessions_panel = SessionsPanel(self.body)                          # cards por estado (MC-R07)
         lay.addWidget(self.sessions_panel)
+        self.resources_title = card_title("Uso de recursos (atual)")
+        lay.addWidget(self.resources_title)
         self.resources_panel = ResourcesPanel(self.body)                        # medidores reais (MC-R16)
         lay.addWidget(self.resources_panel)
         self.agents, self.backlog = QLabel(), QLabel()
@@ -680,7 +682,9 @@ class Details(QWidget):
         self.p2s.setTextFormat(Qt.TextFormat.RichText)
         self.p2s.setWordWrap(True)
         self.p2s.setStyleSheet(self.queue.styleSheet())
-        lay.insertWidget(lay.indexOf(self.human) + 1, self.p2s)                  # logo abaixo de "Precisa de voce"
+        self.p2s.setVisible(False)                                               # texto de sessoes/locks/PRs substituido por componentes
+        self.locks_card = LocksCard(self.body)                                   # "Recursos e locks" (selo livre/ocupado)
+        lay.insertWidget(lay.indexOf(self.human) + 1, self.locks_card)
         self.summary = QLabel()                                                  # PRs por repo · Sessões totais · Última atualização
         self.summary.setTextFormat(Qt.TextFormat.RichText)
         self.summary.setWordWrap(True)
@@ -737,16 +741,16 @@ class Details(QWidget):
         p = self.bar._prefs()
         self.sessions_panel.setVisible(p.show["sessions"])
         self.resources_panel.setVisible(p.show["resources"])
+        self.resources_title.setVisible(p.show["resources"])
         self.queue.setVisible(p.show["prs"])
-        self.p2s.setVisible(p.show["locks"])                                      # so locks aqui; sessoes = cards, PRs/sessoes = rodape
+        self.locks_card.setVisible(p.show["locks"])                              # sessoes = cards, PRs/sessoes = rodape
         self.summary.setVisible(p.show["sessions"] or p.show["prs"])
         for w in (self.agents, self.legend):
             w.setVisible(p.show["agents"])
         self.sessions_panel.show_done = p.show["done"]
         snap0 = getattr(self.bar, "snap", None)
         if snap0 is not None:
-            self.p2s.setText(p2s_html(snap0.p2s, snap0.pr_queue, sessions=False, locks=p.show["locks"], prs=False,
-                                      timers=p.show["timers"]))
+            self.locks_card.set_locks(snap0.p2s)
         self.sessions_panel.show_timers = p.show["timers"]
         snap = getattr(self.bar, "snap", None)
         if snap is not None:
@@ -899,7 +903,7 @@ class Details(QWidget):
         self.agents.setText("<br>".join(rows))
         self.queue.setText(queue_html(s.pr_queue))
         show = self.bar._prefs().show
-        self.p2s.setText(p2s_html(s.p2s, s.pr_queue, sessions=False, locks=show["locks"], prs=False, timers=show["timers"]))
+        self.locks_card.set_locks(s.p2s)
         self.summary.setText(summary_html(s.p2s, s.pr_queue))
         self.sessions_panel.set_views(views_from_p2s(s.p2s, heartbeats=getattr(s, "heartbeats", None)))
         self.resources_panel.set_resources(getattr(s, "host", None), getattr(s, "gpu", None), time.monotonic())
