@@ -23,6 +23,7 @@ from agent_bar.approvals import ApprovalBoard, PrApproval, approvers_text
 from agent_bar.benchmark import BenchmarkView
 from agent_bar.observability import Observation
 from agent_bar.runs import RunsView
+from agent_bar.trace_view import build_waterfall, waterfall_html
 
 
 def _time(epoch: float) -> str:
@@ -293,6 +294,8 @@ class OperationsView(QWidget):
                             + f"</span> <span style='color:#9aa5b5'>(C4 v{_clean(r.geometry_version)})</span>")
             elif r.geometry_version and r.geometry_version.startswith("1."):
                 rows.append(f"&nbsp;&nbsp;<span style='color:#9aa5b5'>continuidade não medida (C4 v{_clean(r.geometry_version)})</span>")
+            if r.spans:
+                rows.append("&nbsp;&nbsp;" + waterfall_html(build_waterfall(r.spans, dt.datetime.now(dt.timezone.utc))))
             if r.plan_override:
                 rows.append("&nbsp;&nbsp;<span style='color:#ffc233'>plano forçado (plan_override): execução de teste do caminho de erro</span>")
             if r.failed_checks:

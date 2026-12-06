@@ -16,6 +16,8 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from agent_bar.trace_view import read_engine_spans
+
 SUPPORTED_MAJOR = "1"
 _SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 _REQUIRED = ("run_id", "started_at", "engine", "artifacts", "status")
@@ -87,6 +89,7 @@ class RunView:
     geometry_version: str | None = None                         # schema_version do geometry_report lido
     continuity: Continuity | None = None                        # so no C4 v2; v1 = "nao medida"
     plan_override: bool | None = None                           # execucao com plano forcado (ex.: erro de planner injetado)
+    spans: list = field(default_factory=list)                   # spans.jsonl do motor (MC-12), lido no worker; vazio = nao medido
 
     @property
     def duration_s(self) -> int | None:
@@ -186,6 +189,7 @@ def read_run(run_dir: Path) -> RunView:
     r = RunView(str(m.get("run_id") or run_dir.name), str(m.get("status") or "?"), run_dir,
                 started_at=str(m.get("started_at") or ""), finished_at=str(m.get("finished_at") or ""))
     r.report_paths["manifest"] = mpath
+    r.spans = read_engine_spans(run_dir)
     r.problems += [f"manifest sem o campo {k}" for k in _REQUIRED if k not in m]
     if r.run_id != run_dir.name:
         r.problems.append(f"run_id {r.run_id} difere da pasta {run_dir.name}")
