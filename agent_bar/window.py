@@ -953,30 +953,40 @@ class Bar(QWidget):
         self.p2s_chip.setStyleSheet(self.pr.styleSheet())
         self.p2s_chip.setTextFormat(Qt.TextFormat.PlainText)                     # texto vem de arquivo: nunca rich text
         lay.addWidget(self.p2s_chip)
+        mid = QVBoxLayout()                                                      # REFERENCE-UI: duas linhas — sessoes em cima, executores embaixo
+        mid.setSpacing(3)
+        row1, row2 = QHBoxLayout(), QHBoxLayout()
+        row1.setSpacing(6)
+        row2.setSpacing(8)
         self.sessions_box = QHBoxLayout()                                        # chips das sessoes P2S ativas (MC-R06)
         self.sessions_box.setSpacing(6)
-        lay.addLayout(self.sessions_box)
+        row1.addLayout(self.sessions_box)
         self.sessions_more = QLabel()                                            # "+N" quando ha mais sessoes que cabem
         self.sessions_more.setStyleSheet(self.pr.styleSheet())
         self.sessions_more.setVisible(False)
-        lay.addWidget(self.sessions_more)
+        row1.addWidget(self.sessions_more)
         self.resources = QLabel()                                                # CPU/RAM/disco/GPU reais (MC-R16)
         self.resources.setStyleSheet(self.pr.styleSheet())
         self.resources.setTextFormat(Qt.TextFormat.PlainText)
         self.resources.setVisible(False)
-        lay.addWidget(self.resources)
         self.engines_box = QHBoxLayout()                                         # execucoes do motor (SketchUp, V-Ray, ...)
         self.engines_box.setSpacing(8)
-        lay.addLayout(self.engines_box)
+        row2.addLayout(self.engines_box)
         self.engines_more = QLabel()                                             # "+N" quando ha mais execucoes que cabem
         self.engines_more.setStyleSheet(self.pr.styleSheet())
         self.engines_more.setVisible(False)
-        lay.addWidget(self.engines_more)
+        row2.addWidget(self.engines_more)
+        row1.addStretch()
+        row2.addStretch()
+        mid.addLayout(row1)
+        mid.addLayout(row2)
+        lay.addLayout(mid)
         self.workflow = QLabel()                                                 # "Render 5/8" (span real) ou "Render 5 câm. concluídas"
         self.workflow.setStyleSheet(self.pr.styleSheet())
         self.workflow.setTextFormat(Qt.TextFormat.PlainText)
         self.workflow.setVisible(False)
         lay.addWidget(self.workflow)
+        lay.addWidget(self.resources)
         self.shed_more = QLabel()                                                # "+N": grupos omitidos por falta de largura (tooltip diz quais)
         self.shed_more.setStyleSheet(self.pr.styleSheet())
         self.shed_more.setVisible(False)
@@ -1495,7 +1505,9 @@ class Bar(QWidget):
         self._layout_sessions()
 
     def _apply_resources(self, s) -> None:
-        m = strip_model(getattr(s, "host", None), getattr(s, "gpu", None), time.monotonic())
+        p2s = getattr(s, "p2s", None)
+        nlocks = len(p2s.locks) if p2s is not None and not getattr(p2s, "error", None) else None
+        m = strip_model(getattr(s, "host", None), getattr(s, "gpu", None), time.monotonic(), nlocks)
         self.resources.setText(m.text)
         self.resources.setToolTip(esc(m.tooltip).replace(chr(10), "<br>"))
         self._resources_visible = m.visible
