@@ -374,29 +374,35 @@ def p2s_strip_text(view, locks: bool = True) -> tuple[str, str]:
     return text, tip
 
 
-def p2s_html(view, q, now: dt.datetime | None = None) -> str:
+def p2s_html(view, q, now: dt.datetime | None = None, *, sessions: bool = True, locks: bool = True, prs: bool = True,
+             timers: bool = True) -> str:
     """Sessoes P2S (CHECKPOINT.md), locks e PRs abertas por repo. So leitura; o que o arquivo nao declara aparece como tal."""
     gray, warn, ok, err = (COLORS[k] for k in (Level.GRAY, Level.YELLOW, Level.GREEN, Level.RED))
     n = now or dt.datetime.now(dt.timezone.utc)
 
     def ago(t: dt.datetime) -> str:
         return age_text(max(0, int((n - t).total_seconds())))
+    out: list[str] = []
     if view is None:
-        out = [f"<b>Sessões P2S</b> <span style='color:{gray}'>não coletado</span>"]
+        out = [f"<b>Sessões P2S</b> <span style='color:{gray}'>não coletado</span>"] if sessions or locks else []
     elif view.error:
-        out = [f"<b>Sessões P2S</b> <span style='color:{err}'>indisponível: {esc(view.error)}</span>"]
+        out = [f"<b>Sessões P2S</b> <span style='color:{err}'>indisponível: {esc(view.error)}</span>"] if sessions or locks else []
     else:
-        out = [f"<b>Sessões P2S</b> {len(view.sessions)}"]
-        for r in view.sessions:
-            wait = f"<br>&nbsp;&nbsp;&nbsp;<span style='color:{warn}'>esperando: {esc(r.waiting)}</span>" if r.waiting else ""
-            out.append(f"&bull; <b>{esc(r.name)}</b> {esc(r.state)} <span style='color:{gray}'>· atualizado há {ago(r.updated)}"
-                       f"<br>&nbsp;&nbsp;&nbsp;{esc(r.title[:80])}</span>{wait}")
-        held = {lk.name: lk for lk in view.locks}
-        names = list(dict.fromkeys(["sketchup.lock", "gpu.lock", *held]))
-        out.append("<b>Locks</b> " + " · ".join(
-            f"{esc(k)}: <span style='color:{warn}'>{esc(held[k].holder)} há {ago(held[k].since)}</span>" if k in held
-            else f"{esc(k)}: <span style='color:{ok}'>livre</span>" for k in names))
-    if q is not None:
+        if sessions:
+            out.append(f"<b>Sessões P2S</b> {len(view.sessions)}")
+            for r in view.sessions:
+                wait = f"<br>&nbsp;&nbsp;&nbsp;<span style='color:{warn}'>esperando: {esc(r.waiting)}</span>" if r.waiting else ""
+                age = f"· atualizado há {ago(r.updated)}" if timers else "·"
+                out.append(f"&bull; <b>{esc(r.name)}</b> {esc(r.state)} <span style='color:{gray}'>{age}"
+                           f"<br>&nbsp;&nbsp;&nbsp;{esc(r.title[:80])}</span>{wait}")
+        if locks:
+            held = {lk.name: lk for lk in view.locks}
+            names = list(dict.fromkeys(["sketchup.lock", "gpu.lock", *held]))
+            since = (lambda lk: f" há {ago(lk.since)}") if timers else (lambda lk: "")
+            out.append("<b>Locks</b> " + " · ".join(
+                f"{esc(k)}: <span style='color:{warn}'>{esc(held[k].holder)}{since(held[k])}</span>" if k in held
+                else f"{esc(k)}: <span style='color:{ok}'>livre</span>" for k in names))
+    if q is not None and prs:
         if q.error and not q.rows:
             out.append(f"<b>PRs por repo</b> <span style='color:{err}'>indisponível: {esc(q.error)}</span>")
         else:
@@ -613,10 +619,14 @@ class Details(QWidget):
         self.sessions_panel.setVisible(p.show["sessions"])
         self.resources_panel.setVisible(p.show["resources"])
         self.queue.setVisible(p.show["prs"])
-        self.p2s.setVisible(p.show["sessions"] or p.show["locks"])               # texto de sessoes + locks + PRs por repo
+        self.p2s.setVisible(p.show["sessions"] or p.show["locks"] or p.show["prs"])   # sessoes + locks + PRs por repo, cada um pela sua chave
         for w in (self.agents, self.legend):
             w.setVisible(p.show["agents"])
         self.sessions_panel.show_done = p.show["done"]
+        snap0 = getattr(self.bar, "snap", None)
+        if snap0 is not None:
+            self.p2s.setText(p2s_html(snap0.p2s, snap0.pr_queue, sessions=p.show["sessions"], locks=p.show["locks"],
+                                      prs=p.show["prs"], timers=p.show["timers"]))
         self.sessions_panel.show_timers = p.show["timers"]
         snap = getattr(self.bar, "snap", None)
         if snap is not None:
@@ -766,7 +776,9 @@ class Details(QWidget):
             rows.append(f"{dot(a.level, a.name)} <b>{a.name}</b> {esc(a.label)}{pid}<br><span style='color:#8f8f98'>&nbsp;&nbsp;&nbsp;{esc(a.detail)}</span>")
         self.agents.setText("<br>".join(rows))
         self.queue.setText(queue_html(s.pr_queue))
-        self.p2s.setText(p2s_html(s.p2s, s.pr_queue))
+        show = self.bar._prefs().show
+        self.p2s.setText(p2s_html(s.p2s, s.pr_queue, sessions=show["sessions"], locks=show["locks"], prs=show["prs"],
+                                  timers=show["timers"]))
         self.sessions_panel.set_views(views_from_p2s(s.p2s, heartbeats=getattr(s, "heartbeats", None)))
         self.resources_panel.set_resources(getattr(s, "host", None), getattr(s, "gpu", None), time.monotonic())
         self.backlog.setText(board_html(s.board))

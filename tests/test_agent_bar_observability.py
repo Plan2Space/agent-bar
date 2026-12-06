@@ -543,3 +543,22 @@ def test_custom_mode_seeds_from_the_current_mode_and_bad_numbers_keep_the_rest(t
     p.write_text('{"x": 7, "icon_px": "big", "auto_collapse_s": null, "locked": true}', encoding="utf-8")
     got = cfg.load(p)
     assert got.x == 7 and got.locked is True and got.icon_px == 0 and got.auto_collapse_s == 0
+
+
+def test_panel_p2s_text_follows_each_flag_independently(gui):  # noqa: F811
+    from agent_bar import window as W
+    bar, app, tmp = gui
+    view = _p2s(("P2S-S1-A-RENDER", "RENDER", "aguardando", 60, "revisão"))
+    full = W.p2s_html(view, None)
+    assert "Sessões P2S" in full and "Locks" in full
+    no_locks = W.p2s_html(view, None, locks=False)
+    assert "Sessões P2S" in no_locks and "Locks" not in no_locks
+    no_sessions = W.p2s_html(view, None, sessions=False)
+    assert "Sessões P2S" not in no_sessions and "Locks" in no_sessions and "P2S-S1-A-RENDER" not in no_sessions
+    assert "atualizado há" in full and "atualizado há" not in W.p2s_html(view, None, timers=False)
+    assert W.p2s_html(view, None, sessions=False, locks=False) == ""
+    s = snap(tmp)
+    s.p2s = view
+    bar.on_snapshot(s)
+    bar.set_show("locks", False)
+    assert "Locks" not in bar.details.p2s.text() and "Sessões P2S" in bar.details.p2s.text()
