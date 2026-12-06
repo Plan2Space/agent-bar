@@ -179,7 +179,7 @@ def _manifest_path(run_dir: Path) -> Path:
 
 def _has_run_marker(d: Path) -> bool:
     """Execucao = manifesto publicado OU spans.jsonl (o motor so grava o manifesto no fim; render em curso so tem spans)."""
-    return any((d / n).exists() for n in (*MANIFEST_NAMES, SPANS_FILE))
+    return any((d / n).is_file() for n in (*MANIFEST_NAMES, SPANS_FILE))
 
 
 def read_run(run_dir: Path) -> RunView:
@@ -278,9 +278,9 @@ def collect_runs(runs_dir: Path | None, limit: int = 10) -> RunsView:
     except OSError as exc:
         return RunsView("sem_dados", f"pasta de execucoes ilegivel: {type(exc).__name__}", str(runs_dir))
     if not dirs:
-        return RunsView("sem_dados", f"nenhuma execucao com run_manifest.json/manifest.json em {runs_dir}", str(runs_dir))
+        return RunsView("sem_dados", f"nenhuma execucao com run_manifest.json/manifest.json/spans.jsonl em {runs_dir}", str(runs_dir))
     runs = [read_run(d) for d in dirs]
-    runs.sort(key=lambda r: (r.started_at, r.run_id), reverse=True)
+    runs.sort(key=lambda r: (r.status == "SEM_MANIFESTO", r.started_at, r.run_id), reverse=True)   # em andamento (so spans) primeiro: nunca cortado pelo limite
     for r in runs[:limit]:                                   # spans so das execucoes exibidas (no worker, nunca na GUI)
         r.spans = read_engine_spans(r.dir)
     return RunsView("lido", f"{len(runs)} execucao(oes) lida(s) de {runs_dir}", str(runs_dir), runs[:limit])
