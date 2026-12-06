@@ -104,11 +104,22 @@ def test_render_without_stated_mode_counts_as_unknown_and_rows_are_capped(tmp_pa
     assert "linha(s) não mostradas" in T.waterfall_html(w)
 
 
-def test_live_vray_mode_only_from_a_live_span_with_a_declared_mode():
-    import datetime as dt
+def _run(spans):
     from types import SimpleNamespace
+    return SimpleNamespace(spans=spans)
 
-    from agent_bar.trace_view import live_vray_mode
-    now = dt.datetime(2026, 12, 6, 12, 0, tzinfo=dt.timezone.utc)
-    assert live_vray_mode([], now) is None
-    assert live_vray_mode([SimpleNamespace(spans=[])], now) is None
+
+def test_live_vray_mode_reads_a_fresh_open_span_and_never_guesses(tmp_path):
+    gpu = _write(tmp_path, _line("span_started", "r1", 0, name="render", stage="render", camera="c1", vray_mode="gpu"))
+    assert T.live_vray_mode([_run(gpu)], NOW) == "gpu"
+    assert T.live_vray_mode(type("RV", (), {"runs": [_run(gpu)]})(), NOW) == "gpu"          # RunsView
+    assert T.live_vray_mode([_run(gpu)], T0 + dt.timedelta(hours=3)) is None               # arquivo parado = sem confirmação
+    closed = _write(tmp_path, _line("span_started", "r1", 0, name="render", stage="render", camera="c1", vray_mode="gpu"),
+                    _line("span_finished", "r1", 0, 5, name="render", stage="render", camera="c1", vray_mode="gpu"))
+    assert T.live_vray_mode([_run(closed)], NOW) is None
+    unknown = _write(tmp_path, _line("span_started", "r1", 0, name="render", stage="render", camera="c1", vray_mode="unknown"))
+    assert T.live_vray_mode([_run(unknown)], NOW) is None
+    mixed = _write(tmp_path, _line("span_started", "r1", 0, name="a", stage="render", camera="c1", vray_mode="gpu"),
+                   _line("span_started", "r2", 1, name="b", stage="render", camera="c2", vray_mode="cpu"))
+    assert T.live_vray_mode([_run(mixed)], NOW) is None
+    assert T.live_vray_mode([], NOW) is None and T.live_vray_mode([_run([])], NOW) is None

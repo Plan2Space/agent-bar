@@ -811,3 +811,7 @@ def test_engine_chip_has_a_live_dot_and_vray_mode_only_when_declared(gui):
     chip.mode = "gpu"
     chip.tick(165.0)
     assert chip.clock.text().startswith("V-Ray GPU")
+    from agent_bar.window import CHIP_LABEL_MAX
+    chip.run = EngineRun("vray", "V-Ray ×12", 1, 100.0)
+    chip.tick(100.0 + 3 * 3600)
+    assert len(chip.clock.text()) <= CHIP_LABEL_MAX and chip.clock.text().endswith("3:00:00")

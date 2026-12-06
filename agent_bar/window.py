@@ -181,10 +181,10 @@ OWN_ICON_KINDS = {"sketchup", "vray", "blender", "ollama"}                  # te
 CHIP_LABEL_MAX = 16                                                          # caracteres visiveis por chip (nome + tempo)
 
 
-def chip_text(run: EngineRun, elapsed: str) -> str:
+def chip_text(run: EngineRun, elapsed: str, mode: str | None = None) -> str:
     """Rotulo curto e legivel sozinho: "Testes 3:12", "SketchUp ×2 1:05". Nunca passa de CHIP_LABEL_MAX."""
     count = run.label.rsplit("×", 1)[1] if "×" in run.label else ""
-    name = ENGINE_SHORT.get(run.kind, run.label) + (f" ×{count}" if count else "")
+    name = ENGINE_SHORT.get(run.kind, run.label) + (f" {mode.upper()}" if mode and run.kind == "vray" else "") + (f" ×{count}" if count else "")
     room = CHIP_LABEL_MAX - len(elapsed) - 1                                 # o tempo nunca e cortado; o nome encolhe
     if len(name) > room:
         name = name[:max(1, room - 1)] + "…"
@@ -214,9 +214,7 @@ class EngineChip(QWidget):
 
     def tick(self, now: float) -> None:
         elapsed = elapsed_text(None if self.run.started is None else now - self.run.started)
-        text = chip_text(self.run, elapsed) if self.show_timer else chip_text(self.run, "").strip()
-        if self.mode and self.run.kind == "vray":
-            text = text.replace("V-Ray", f"V-Ray {self.mode.upper()}", 1)
+        text = chip_text(self.run, elapsed, self.mode) if self.show_timer else chip_text(self.run, "", self.mode).strip()
         self.clock.setText(text)
         self.setToolTip(f"{self.run.label} — rodando há {elapsed} — pid {self.run.pid}"
                         + (f"\n{self.run.exe}" if self.run.exe else ""))
