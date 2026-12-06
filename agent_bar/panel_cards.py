@@ -85,6 +85,7 @@ class SessionsPanel(QWidget):
                 if card is None:
                     card = SessionCard(v, self)
                     self.cards[v.id] = card
+                    card.update_view(v, t)
                 else:
                     card.update_view(v, t)
                 self._lay.removeWidget(card)
@@ -101,6 +102,7 @@ class ResourcesPanel(QWidget):
         self._lay.setContentsMargins(0, 0, 0, 0)
         self._lay.setSpacing(2)
         self.meters: dict[str, ResourceMeter] = {}
+        self._order = ("cpu", "ram")                                          # fixos; discos vêm depois; GPU por último
         self.source = QLabel()
         self.source.setTextFormat(Qt.TextFormat.PlainText)
         self.source.setWordWrap(True)
@@ -112,8 +114,13 @@ class ResourcesPanel(QWidget):
         if m is None:
             m = ResourceMeter(label, self)
             self.meters[key] = m
-            self._lay.insertWidget(len(self.meters) - 1, m)
+            self._lay.addWidget(m)
         return m
+
+    def _reorder(self, keys: list[str]) -> None:
+        for i, k in enumerate(keys):
+            self._lay.removeWidget(self.meters[k])
+            self._lay.insertWidget(i, self.meters[k])
 
     def set_resources(self, host: HostSample | None, gpu: GpuView | None, now_s: float) -> None:
         self._meter("cpu", "CPU").set_value(None if host is None else host.cpu_pct)
@@ -122,9 +129,15 @@ class ResourcesPanel(QWidget):
             ram.set_value(None)
         else:
             ram.set_value(host.ram_used_mib / 1024, host.ram_total_mib / 1024, "GB")
-        for d in (host.disks if host else ()):
+        disks = list(host.disks if host else ())
+        for d in disks:
             self._meter(f"disk:{d.name}", d.name.rstrip("\\")).set_value(
                 d.used_mib / 1024 if d.total_mib else None, d.total_mib / 1024 if d.total_mib else None, "GB")
+        live = {f"disk:{d.name}" for d in disks}
+        for k in [k for k in self.meters if k.startswith("disk:") and k not in live]:   # disco que sumiu: não mantém valor velho
+            w = self.meters.pop(k)
+            self._lay.removeWidget(w)
+            w.deleteLater()
         age = None if gpu is None else gpu.age_s(now_s)
         g_temp, g_vram = self._meter("gpu_temp", "GPU °C"), self._meter("gpu_vram", "VRAM")
         g_temp.set_value(None if gpu is None else gpu.temp_c, 100.0, "°C", age)
@@ -132,5 +145,6 @@ class ResourcesPanel(QWidget):
             g_vram.set_value(None)
         else:
             g_vram.set_value(gpu.vram_used_mib / 1024, gpu.vram_total_mib / 1024, "GB", age)
+        self._reorder(["cpu", "ram", *sorted(k for k in self.meters if k.startswith("disk:")), "gpu_temp", "gpu_vram"])
         self.source.setText("GPU: sem leitura" if gpu is None else f"GPU via {gpu.source}"
                             + (f" (vencida há {age:.0f} s)" if age is not None and age > STALE_S else ""))
