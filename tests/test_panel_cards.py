@@ -54,3 +54,19 @@ def test_resources_panel_unknown_is_not_zero():
     r.set_resources(host, gpu, 30.0)                                       # GPU vencida
     assert r.meters["gpu_temp"].model.fraction is None and "vencida" in r.source.text()
     r.deleteLater()
+
+
+def test_vanished_disk_meter_is_removed_and_order_is_stable():
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    r = ResourcesPanel()
+    gpu = G.GpuView(G.SMI_LABEL, 1.0, temp_c=60.0)
+    r.set_resources(None, gpu, 1.0)                                         # GPU antes do host
+    host = H.HostSample(taken_s=1.0, cpu_pct=10.0, disks=(H.DiskUse("E:\\", 1.0, 2.0), H.DiskUse("I:\\", 1.0, 2.0)))
+    r.set_resources(host, gpu, 1.0)
+    order = [r._lay.itemAt(i).widget() for i in range(r._lay.count())]
+    keys = [k for w in order for k, m in r.meters.items() if m is w]
+    assert keys == ["cpu", "ram", "disk:E:\\", "disk:I:\\", "gpu_temp", "gpu_vram"]
+    r.set_resources(H.HostSample(taken_s=2.0, disks=(H.DiskUse("E:\\", 1.0, 2.0),)), gpu, 1.0)
+    assert "disk:I:\\" not in r.meters
+    r.deleteLater()
