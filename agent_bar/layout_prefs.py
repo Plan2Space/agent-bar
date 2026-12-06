@@ -44,9 +44,15 @@ def effective(settings) -> Prefs:
                  max(0, int(settings.auto_collapse_s)))
 
 
-def set_mode(settings, mode: str) -> None:
-    if mode in MODES:
-        settings.bar_mode = mode
+def set_mode(settings, mode: str, seed: bool = False) -> None:
+    """`seed=True`: ao ir para Personalizado, parte do que o modo atual mostra (a tela não muda de repente)."""
+    if mode not in MODES:
+        return
+    if mode == "custom" and seed and settings.bar_mode != "custom":
+        cur = effective(settings).show
+        for k in SHOW_KEYS:
+            setattr(settings, f"show_{k}", cur[k])
+    settings.bar_mode = mode
 
 
 def toggle_show(settings, key: str, on: bool) -> None:

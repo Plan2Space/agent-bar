@@ -480,15 +480,66 @@ def test_modes_hide_groups_lock_blocks_drag_and_timers_off_removes_times(gui):  
     assert bar.details.sessions_panel.show_done is True
 
 
-def test_panel_auto_collapses_after_idle_seconds(gui):  # noqa: F811
+def test_locked_bar_does_not_move_but_still_opens_the_panel(gui):  # noqa: F811
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    bar, app, tmp = gui
+    bar.set_locked(True)
+    start = bar.pos()
+    g = QPointF(bar.mapToGlobal(bar.rect().center()))
+    mk = lambda t, off, btns: QMouseEvent(t, QPointF(10, 10), g + QPointF(off, off), Qt.MouseButton.LeftButton,  # noqa: E731
+                                          btns, Qt.KeyboardModifier.NoModifier)
+    bar.mousePressEvent(mk(QEvent.Type.MouseButtonPress, 0, Qt.MouseButton.LeftButton))
+    bar.mouseMoveEvent(mk(QEvent.Type.MouseMove, 80, Qt.MouseButton.LeftButton))
+    assert bar.pos() == start and bar._moved is False
+    bar.mouseReleaseEvent(mk(QEvent.Type.MouseButtonRelease, 80, Qt.MouseButton.NoButton))
+    assert bar.details.isVisible()                                              # clique (sem arrasto) abriu o painel
+    bar.details.close_panel()
+    bar.set_locked(False)
+    bar.mousePressEvent(mk(QEvent.Type.MouseButtonPress, 0, Qt.MouseButton.LeftButton))
+    bar.mouseMoveEvent(mk(QEvent.Type.MouseMove, 40, Qt.MouseButton.LeftButton))
+    assert bar._moved is True
+
+
+def test_locked_panel_titlebar_does_not_drag(gui):  # noqa: F811
+    from PySide6.QtCore import QPoint
+    bar, app, tmp = gui
+    bar.details.open_panel()
+    bar.set_locked(True)
+    tb, before = bar.details.titlebar, bar.details.pos()
+    tb._off = QPoint(5, 5)
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    ev = QMouseEvent(QEvent.Type.MouseMove, QPointF(5, 5), QPointF(before.x() + 300, before.y() + 300),
+                     Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+    tb.mouseMoveEvent(ev)
+    assert bar.details.pos() == before and bar.details.user_moved is False
+
+
+def test_panel_auto_collapses_after_idle_seconds(gui, monkeypatch):  # noqa: F811
     bar, app, tmp = gui
     bar.set_auto_collapse(30)
     bar.details.open_panel()
     assert bar.details.idle_timer.isActive()
+    monkeypatch.setattr(type(bar.details), "underMouse", lambda self: True)
+    monkeypatch.setattr(type(bar.details), "isActiveWindow", lambda self: False)
     bar.details._last_use = 0.0
-    bar.details.setAttribute(__import__("PySide6.QtCore", fromlist=["Qt"]).Qt.WidgetAttribute.WA_Moved, True)
-    bar.details._auto_collapse(now=1000.0)
-    if bar.details.underMouse() or bar.details.isActiveWindow():                # janela em uso: não fecha
-        assert bar.details.isVisible()
-    else:
-        assert not bar.details.isVisible() and not bar.details.idle_timer.isActive()
+    bar.details._auto_collapse(now=1000.0)                                      # em uso (mouse em cima): nao fecha e renova o uso
+    assert bar.details.isVisible() and bar.details._last_use == 1000.0
+    monkeypatch.setattr(type(bar.details), "underMouse", lambda self: False)
+    bar.details._auto_collapse(now=1010.0)                                      # 10 s < 30 s: ainda aberto
+    assert bar.details.isVisible()
+    bar.details._auto_collapse(now=1031.0)                                      # 31 s sem uso: fecha e para o timer
+    assert not bar.details.isVisible() and not bar.details.idle_timer.isActive()
+
+
+def test_custom_mode_seeds_from_the_current_mode_and_bad_numbers_keep_the_rest(tmp_path):
+    from agent_bar import layout_prefs as lp
+    from agent_bar import settings as cfg
+    s = cfg.Settings(bar_mode="compact")
+    lp.set_mode(s, "custom", seed=True)
+    assert lp.effective(s).show["resources"] is False and s.bar_mode == "custom"
+    p = tmp_path / "s.json"
+    p.write_text('{"x": 7, "icon_px": "big", "auto_collapse_s": null, "locked": true}', encoding="utf-8")
+    got = cfg.load(p)
+    assert got.x == 7 and got.locked is True and got.icon_px == 0 and got.auto_collapse_s == 0

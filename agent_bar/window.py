@@ -488,7 +488,7 @@ class TitleBar(QWidget):
             self._off = e.globalPosition().toPoint() - self.panel.frameGeometry().topLeft()
 
     def mouseMoveEvent(self, e) -> None:                                        # noqa: N802
-        if self._off is not None and e.buttons() & Qt.MouseButton.LeftButton:
+        if self._off is not None and not self.panel.bar.settings.locked and e.buttons() & Qt.MouseButton.LeftButton:   # travada: nao arrasta
             self.panel.move_to(e.globalPosition().toPoint() - self._off, user=True)
 
     def mouseReleaseEvent(self, e) -> None:                                     # noqa: N802
@@ -613,9 +613,11 @@ class Details(QWidget):
         self.sessions_panel.setVisible(p.show["sessions"])
         self.resources_panel.setVisible(p.show["resources"])
         self.queue.setVisible(p.show["prs"])
+        self.p2s.setVisible(p.show["sessions"] or p.show["locks"])               # texto de sessoes + locks + PRs por repo
         for w in (self.agents, self.legend):
             w.setVisible(p.show["agents"])
         self.sessions_panel.show_done = p.show["done"]
+        self.sessions_panel.show_timers = p.show["timers"]
         snap = getattr(self.bar, "snap", None)
         if snap is not None:
             self.sessions_panel.set_views(views_from_p2s(snap.p2s, heartbeats=getattr(snap, "heartbeats", None)))
@@ -932,7 +934,7 @@ class Bar(QWidget):
         self._fit_width()
 
     def set_mode(self, mode: str) -> None:
-        lp.set_mode(self.settings, mode)
+        lp.set_mode(self.settings, mode, seed=True)
         cfg.save(self.settings)
         self.apply_prefs()
 
@@ -1313,13 +1315,14 @@ class Bar(QWidget):
 
     def _tick_clocks(self, now: float | None = None) -> None:
         t = time.time() if now is None else now
+        show = self._prefs().show
         for name, clock in self.clocks.items():
             since = self.run_since.get(name)
-            clock.setVisible(since is not None and not self.settings.minimized and self._prefs().show["timers"] and self._prefs().show["agents"])
+            clock.setVisible(since is not None and not self.settings.minimized and show["timers"] and show["agents"])
             if since is not None:
                 clock.setText(elapsed_text(t - since))
         for chip in self.engine_chips.values():
-            chip.show_timer = self._prefs().show["timers"]
+            chip.show_timer = show["timers"]
             chip.tick(t)
         active = bool(self.run_since or self.engine_chips)
         if active and not self.clock_timer.isActive():

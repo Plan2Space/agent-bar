@@ -41,11 +41,19 @@ def settings_path() -> Path:
     return Path(base)
 
 
+def _int(v, default: int, fix) -> int:
+    """Valor escrito à mão e ilegível volta ao padrão SÓ nesse campo; o resto do settings.json é preservado."""
+    try:
+        return fix(int(v))
+    except (TypeError, ValueError):
+        return default
+
+
 def clamp(s: Settings) -> Settings:
     s.opacity = min(1.0, max(0.3, float(s.opacity)))
     s.bar_mode = s.bar_mode if s.bar_mode in ("compact", "normal", "full", "custom") else "normal"
-    s.icon_px = 0 if not s.icon_px else min(48, max(14, int(s.icon_px)))
-    s.auto_collapse_s = min(3600, max(0, int(s.auto_collapse_s)))
+    s.icon_px = _int(s.icon_px, 0, lambda v: 0 if not v else min(48, max(14, v)))
+    s.auto_collapse_s = _int(s.auto_collapse_s, 0, lambda v: min(3600, max(0, v)))
     s.local_interval_s = min(30, max(2, int(s.local_interval_s)))
     s.github_interval_s = min(600, max(15, int(s.github_interval_s)))
     s.backlog_interval_s = min(3600, max(60, int(s.backlog_interval_s)))
