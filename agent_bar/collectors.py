@@ -20,6 +20,8 @@ from pathlib import Path
 from typing import Callable
 
 from agent_bar import gh_exe
+from agent_bar.gpu_telemetry import GpuMeter
+from agent_bar.host_telemetry import HostMeter
 from agent_bar.models import (
     PR_STATE_ORDER,
     AgentStatus,
@@ -397,6 +399,10 @@ def _approvals_for(pr_queue: PrQueue, runs, store_path, memo=None, gh=run_gh):
     return ap.collect_approvals(gh, refs, runs=runs, store_path=store_path, memo=memo, versions=versions or None)
 
 
+_GPU = GpuMeter()                                                               # arbitro se existir; senao nvidia-smi rotulado
+_HOST = HostMeter()                                                             # guarda a leitura anterior de CPU (worker so)
+
+
 def collect_snapshot(procs_fn=list_processes, gh=run_gh, cache: GithubCache | None = None, backlog_cache: GithubCache | None = None,
                      now: dt.datetime | None = None, queue_cache: GithubCache | None = None,
                      claude_login: Callable[[], bool | None] | None = None, targets: Targets | None = None,
@@ -430,6 +436,8 @@ def collect_snapshot(procs_fn=list_processes, gh=run_gh, cache: GithubCache | No
     from agent_bar.p2s_sessions import collect_p2s
 
     p2s = collect_p2s()
+    host = _HOST.read()
+    gpu = _GPU.read()
     refs = [(r.repo, r.number) for r in pr_queue.rows if r.repo and r.state != "rascunho"]
     store = Path(observation.db_path) if observation.db_path else None
     afetch = lambda: _approvals_for(pr_queue, runs, store, memo=approval_memo, gh=gh)  # noqa: E731
@@ -443,4 +451,4 @@ def collect_snapshot(procs_fn=list_processes, gh=run_gh, cache: GithubCache | No
                     backlog_synced=board.synced, observation=observation, pr_queue=pr_queue, runs=runs, board=board,
                     approvals=approvals, benchmark=benchmark, p2s=p2s,
                     activity={"Claude": c_act, "GitHub": g_act},
-                    engines=act.engine_runs(procs))
+                    engines=act.engine_runs(procs), host=host, gpu=gpu)

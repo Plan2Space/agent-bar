@@ -54,6 +54,9 @@ def no_host_state(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("AGENT_BAR_P2S_ROOT", str(empty / "p2s"))
     monkeypatch.setenv("AGENT_BAR_CLAUDE_TASKS", str(empty / "tasks"))
     monkeypatch.setenv("AGENT_BAR_SETTINGS", str(empty / "settings.json"))   # nenhum teste grava o settings.json real do dono
+    monkeypatch.delenv("AGENT_BAR_GPU_DB", raising=False)
+    from agent_bar import collectors, gpu_telemetry  # coleta nao consulta a GPU real: UNKNOWN
+    monkeypatch.setattr(collectors, "_GPU", gpu_telemetry.GpuMeter(arbiter=lambda: None, exe=lambda: None))
 
 
 @pytest.fixture(autouse=True)
