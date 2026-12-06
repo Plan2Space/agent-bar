@@ -10,7 +10,7 @@ import datetime as dt
 import time
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from agent_bar.activity import Activity
 from agent_bar.cockpit.ui.mission import ResourceMeter, SessionCard, SessionView, effective_state
@@ -154,3 +154,127 @@ class ResourcesPanel(QWidget):
         self._reorder(["cpu", "ram", *sorted(k for k in self.meters if k.startswith("disk:")), "gpu_temp", "gpu_vram"])
         self.source.setText("GPU: sem leitura" if gpu is None else f"GPU via {gpu.source}"
                             + (f" (vencida há {age:.0f} s)" if age is not None and age > STALE_S else ""))
+
+
+CARD_CSS = ("QFrame#card{background:rgb(26,28,34);border:1px solid rgb(52,56,66);border-radius:10px}"
+            "QLabel{background:transparent}")
+BADGE_FREE = "color:rgb(61,220,132);background:rgb(22,48,34);border:1px solid rgb(61,160,100);border-radius:9px;padding:1px 8px;font-size:11px"
+BADGE_BUSY = "color:rgb(255,194,51);background:rgb(48,40,18);border:1px solid rgb(120,96,30);border-radius:9px;padding:1px 8px;font-size:11px"
+BADGE_UNKNOWN = "color:rgb(154,165,181);background:rgb(34,36,42);border:1px solid rgb(70,74,84);border-radius:9px;padding:1px 8px;font-size:11px"
+LOCK_ROWS: tuple[tuple[str, str], ...] = (("sketchup.lock", "SketchUp lock"), ("gpu.lock", "gpu.lock (V-Ray GPU)"))
+
+
+def card_title(text: str) -> QLabel:
+    t = QLabel(text)
+    t.setTextFormat(Qt.TextFormat.PlainText)
+    t.setStyleSheet("font-weight:bold;font-size:13px;color:rgb(230,230,230)")
+    return t
+
+
+def lock_states(view: P2SView | None, now: dt.datetime | None = None) -> list[tuple[str, str, str, str]]:
+    """(rótulo, estado, detalhe, estilo). Sem leitura do P2S = 'sem leitura' (nunca 'livre' por omissão)."""
+    t = now or dt.datetime.now(dt.timezone.utc)
+    held = {} if view is None or view.error else {lk.name: lk for lk in view.locks}
+    out = []
+    for fname, label in LOCK_ROWS:
+        if view is None or view.error:
+            out.append((label, "sem leitura", "pasta de locks P2S não lida", BADGE_UNKNOWN))
+        elif fname in held:
+            lk = held[fname]
+            mins = max(0, int((t - lk.since).total_seconds() // 60))
+            out.append((label, "ocupado", f"{lk.holder} · há {mins} min", BADGE_BUSY))
+        else:
+            out.append((label, "livre", "", BADGE_FREE))
+    for fname, lk in ({} if view is None or view.error else {lk.name: lk for lk in view.locks}).items():
+        if fname not in dict(LOCK_ROWS):
+            mins = max(0, int((t - lk.since).total_seconds() // 60))
+            out.append((fname, "ocupado", f"{lk.holder} · há {mins} min", BADGE_BUSY))
+    return out
+
+
+class LocksCard(QWidget):
+    """Card "Recursos e locks": uma linha por lock com selo livre/ocupado/sem leitura (só leitura do P2S)."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self._frame = QFrame(self)
+        self._frame.setObjectName("card")
+        self._frame.setStyleSheet(CARD_CSS)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(self._frame)
+        self._lay = QVBoxLayout(self._frame)
+        self._lay.setContentsMargins(12, 10, 12, 10)
+        self._lay.setSpacing(6)
+        self._lay.addWidget(card_title("Recursos e locks"))
+        self._rows: list[QWidget] = []
+
+    def set_locks(self, view: P2SView | None, now: dt.datetime | None = None) -> None:
+        for w in self._rows:
+            self._lay.removeWidget(w)
+            w.deleteLater()
+        self._rows = []
+        for label, state, detail, style in lock_states(view, now):
+            row = QWidget()
+            h = QHBoxLayout(row)
+            h.setContentsMargins(0, 0, 0, 0)
+            name = QLabel(f"{label}:")
+            name.setTextFormat(Qt.TextFormat.PlainText)
+            badge = QLabel(state)
+            badge.setStyleSheet(style)
+            badge.setTextFormat(Qt.TextFormat.PlainText)
+            h.addWidget(name)
+            h.addWidget(badge)
+            if detail:
+                d = QLabel(detail)
+                d.setTextFormat(Qt.TextFormat.PlainText)
+                d.setStyleSheet("color:rgb(154,165,181);font-size:11px")
+                h.addWidget(d)
+            h.addStretch()
+            self._lay.addWidget(row)
+            self._rows.append(row)
+
+
+class RolesCard(QWidget):
+    """Card "Agentes & papéis": nome + papel DECLARADO (agent_roles.json). Rodapé diz a origem; nunca vira telemetria."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._frame = QFrame(self)
+        self._frame.setObjectName("card")
+        self._frame.setStyleSheet(CARD_CSS)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(self._frame)
+        self._lay = QVBoxLayout(self._frame)
+        self._lay.setContentsMargins(12, 10, 12, 10)
+        self._lay.setSpacing(5)
+        self._lay.addWidget(card_title("Agentes & papéis"))
+        self._rows: list[QWidget] = []
+
+    def set_roles(self, roles) -> None:
+        for w in self._rows:
+            self._lay.removeWidget(w)
+            w.deleteLater()
+        self._rows = []
+        for name, role in roles.roles.items():
+            row = QLabel(f"<b>{_esc(name)}:</b> {_esc(role)}")
+            row.setTextFormat(Qt.TextFormat.RichText)
+            row.setWordWrap(True)
+            self._lay.addWidget(row)
+            self._rows.append(row)
+        note = {"declarado": f"papéis declarados em {roles.path.name} (não é telemetria)",
+                "padrão": f"papéis padrão (sem {roles.path.name}); edite o arquivo para declarar os seus",
+                "ilegível": f"{roles.path.name} ilegível ({roles.problem}): usando papéis padrão"}[roles.source]
+        foot = QLabel(note)
+        foot.setTextFormat(Qt.TextFormat.PlainText)
+        foot.setWordWrap(True)
+        foot.setStyleSheet("color:rgb(154,165,181);font-size:10px")
+        foot.setToolTip(str(roles.path))
+        self._lay.addWidget(foot)
+        self._rows.append(foot)
+
+
+def _esc(text: str) -> str:
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
