@@ -28,6 +28,7 @@ from PySide6.QtGui import (
     QAction,
     QColor,
     QGuiApplication,
+    QIcon,
     QKeySequence,
     QPainter,
     QPalette,
@@ -240,6 +241,35 @@ class EngineChip(QWidget):
         self.clock.setText(text)
         self.setToolTip(f"{self.run.label} — rodando há {elapsed} — pid {self.run.pid}"
                         + (f"\n{self.run.exe}" if self.run.exe else ""))
+
+
+BRAND_ICON = Path(__file__).resolve().parents[1] / "launchers" / "agent_bar.ico"          # asset do próprio repositório (sem download)
+
+
+class BrandBlock(QWidget):
+    """"Plan2Space / P2S Studio" com o logo do app (REFERENCE-UI). Sem o asset, só o texto: nunca um logo inventado."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        h = QHBoxLayout(self)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(8)
+        self.logo = QLabel()
+        if BRAND_ICON.is_file():
+            pm = QIcon(str(BRAND_ICON)).pixmap(30, 30)
+            if not pm.isNull():
+                self.logo.setPixmap(pm)
+        self.logo.setVisible(self.logo.pixmap() is not None and not self.logo.pixmap().isNull())
+        col = QVBoxLayout()
+        col.setSpacing(0)
+        self.name = QLabel("Plan2Space")
+        self.name.setStyleSheet("color: rgb(240,240,240); font-size: 14px; font-weight: 700;")
+        self.sub = QLabel("P2S Studio")
+        self.sub.setStyleSheet("color: rgb(189,189,196); font-size: 11px;")
+        col.addWidget(self.name)
+        col.addWidget(self.sub)
+        h.addWidget(self.logo)
+        h.addLayout(col)
 
 
 class StatusIcon(QWidget):
@@ -861,6 +891,8 @@ class Bar(QWidget):
         lay = QHBoxLayout(self)
         lay.setContentsMargins(16, 6, 12, 6)
         lay.setSpacing(14)
+        self.brand = BrandBlock()                                                # marca do produto (asset local), antes dos agentes
+        lay.addWidget(self.brand)
         self.agent_boxes: dict[str, QWidget] = {}
         self._local_live: dict[str, bool] = {}                                   # Ollama/Codex: conexao real vista no ultimo snapshot
         for name in ("Claude", "GitHub", *LOCAL_AGENTS):
@@ -996,6 +1028,7 @@ class Bar(QWidget):
         for w in (*self.labels.values(), *self.icons.values()):
             w.setVisible(not mini and p.show["agents"])
         self.pr.setVisible(not mini and shown["prs"])
+        self.brand.setVisible(not mini)
         for name, box in self.agent_boxes.items():                               # segue minimizar e a preferencia "agentes"
             box.setVisible(self._local_live.get(name, False) and not mini and shown["agents"])
         self.p2s_chip.setVisible(not mini and shown["sessions"])
@@ -1493,6 +1526,7 @@ class Bar(QWidget):
     def _apply_group_visibility(self) -> None:
         mini, shown = self.settings.minimized, self._shown()
         self.pr.setVisible(not mini and shown["prs"])
+        self.brand.setVisible(not mini)
         for name, box in self.agent_boxes.items():                               # segue minimizar e a preferencia "agentes"
             box.setVisible(self._local_live.get(name, False) and not mini and shown["agents"])
         self.resources.setVisible(getattr(self, "_resources_visible", False) and not mini and shown["resources"])
