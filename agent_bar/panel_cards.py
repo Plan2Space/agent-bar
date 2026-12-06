@@ -26,6 +26,14 @@ _NEED = {Activity.WAITING_RESOURCE, Activity.WAITING_DEPENDENCY, Activity.RATE_L
 _RUN = {Activity.RUNNING, Activity.BACKGROUND_RUNNING}
 
 
+HISTORY_AFTER_S = 24 * 3600.0
+
+
+def is_history(v: SessionView) -> bool:
+    """Checkpoint velho (>24 h) sem nenhum heartbeat: não é "sem confirmação" corrente, é histórico."""
+    return v.source == "checkpoint" and v.heartbeat_age_s is None and (v.updated_age_s or 0.0) > HISTORY_AFTER_S
+
+
 def group_of(state: Activity) -> str:
     return "need" if state in _NEED else "run" if state in _RUN else "idle" if state is Activity.IDLE else "unk"
 
@@ -58,10 +66,20 @@ class SessionsPanel(QWidget):
         self.empty = QLabel("Nenhuma sessão P2S declarada")
         self.empty.setTextFormat(Qt.TextFormat.PlainText)
         self._lay.addWidget(self.empty)
+        self.history = QLabel()
+        self.history.setTextFormat(Qt.TextFormat.PlainText)
+        self.history.setStyleSheet("font-size:11px;padding-top:6px;color:palette(mid)")
+        self.history.setVisible(False)
+        self._lay.addWidget(self.history)
 
     def set_views(self, views: list[SessionView], now: float | None = None) -> None:
         t = time.time() if now is None else now
         views = [v for v in views if self.show_done or group_of(effective_state(v)) != "idle"]
+        old = [v for v in views if is_history(v)]
+        views = [v for v in views if not is_history(v)]
+        self.history.setText(f"Histórico ({len(old)})")
+        self.history.setToolTip("Sessões só com checkpoint de mais de 24 h e sem heartbeat: " + ", ".join(v.name for v in old))
+        self.history.setVisible(bool(old))
         if not self.show_timers:
             views = [dataclasses.replace(v, started=None) for v in views]
         groups = group_sessions(views)
@@ -70,7 +88,7 @@ class SessionsPanel(QWidget):
             w = self.cards.pop(sid)
             self._lay.removeWidget(w)
             w.deleteLater()
-        self.empty.setVisible(not views)
+        self.empty.setVisible(not views and not old)
         idx = 1
         for key, title in GROUPS:
             items = groups[key]
@@ -97,6 +115,8 @@ class SessionsPanel(QWidget):
                 self._lay.removeWidget(card)
                 self._lay.insertWidget(idx, card)
                 idx += 1
+        self._lay.removeWidget(self.history)
+        self._lay.addWidget(self.history)
 
 
 class ResourcesPanel(QWidget):
@@ -118,7 +138,7 @@ class ResourcesPanel(QWidget):
     def _meter(self, key: str, label: str) -> ResourceMeter:
         m = self.meters.get(key)
         if m is None:
-            m = ResourceMeter(label, self)
+            m = ResourceMeter(label, self, icon=key.split(":")[0].replace("gpu_temp", "gpu").replace("gpu_vram", "vram"))
             self.meters[key] = m
             self._lay.addWidget(m)
         return m
