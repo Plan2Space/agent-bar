@@ -705,7 +705,11 @@ def test_every_bar_label_is_readable_in_every_theme_and_mode(gui):  # noqa: F811
     s.host = H.HostSample(taken_s=1.0, cpu_pct=30.0, ram_used_mib=1024.0, ram_total_mib=4096.0)
     from agent_bar.activity import EngineRun
     s.engines = [EngineRun("vray", "V-Ray", 7, time.time() - 187)]                    # chip do motor: texto direto sobre a barra escura
+    from agent_bar import window as _W
+    _orig = _W.render_progress
+    _W.render_progress = lambda runs, now: "Render 5/8"                                 # o rótulo de progresso também é medido
     bar.on_snapshot(s)
+    _W.render_progress = _orig
     bar._tick_clocks(time.time())
     bar.show()
     assert bar.engine_chips, "o teste precisa ter um chip do motor para checar"

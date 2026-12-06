@@ -267,9 +267,10 @@ def render_progress(runs, now: dt.datetime) -> str | None:
         rows = [x for x in build_waterfall(spans, now).rows if x.camera]
         if not any(x.state == "live" for x in rows):
             continue
-        done = len({x.camera for x in rows if x.state == "ok"})
-        totals = {s.get("unit_total") for s in spans if s.get("stage") == "render" and s.get("unit_total")}
-        if len(totals) == 1:
-            return f"Render {done}/{totals.pop()}"
-        return f"Render {done} câm. concluídas"
+        render = [x for x in spans if x.get("stage") == "render" and x.get("camera")]
+        done = len({x["camera"] for x in render if x.get("end") and x.get("outcome") == "OK"})   # só render concluído com sucesso
+        totals = {x.get("unit_total") for x in render if x.get("unit_total")}
+        if len(totals) == 1 and done <= next(iter(totals)):
+            return f"Render {done}/{next(iter(totals))}"
+        return "Render: 1 câmera concluída" if done == 1 else f"Render: {done} câmeras concluídas"   # indeterminado
     return None
