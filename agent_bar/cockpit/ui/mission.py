@@ -368,6 +368,9 @@ class WorkflowProgress(QWidget):
         failed = any(s is StepState.FAILED for _, s in self.steps)
         p.setBrush(_color("danger" if failed else "success"))
         if self.model.fraction is None:
+            if not self.animating:                                            # sem medida e sem atividade: só o trilho (nunca um trecho verde parado)
+                p.end()
+                return
             x = (self.offset - 0.3) * r.width()
             p.drawRoundedRect(QRectF(max(0.0, x), 0, min(r.width() * 0.3, r.width() - max(0.0, x)), r.height()),
                               rad, rad)
@@ -705,7 +708,7 @@ class SessionCard(QWidget):
         active = st in SPINNING
         model = view.progress if view.progress is not None else progress_model()
         self.bar.set_model(model, active)
-        self.ptext.setText(model.text)
+        self.ptext.setText(model.text if model.fraction is not None or active else "sem medida")
         self.body.setText("\n".join(f"{k}: {v}" for k, v in card_rows(view, now)))
         self.update()
 
