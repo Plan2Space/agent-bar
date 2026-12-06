@@ -235,3 +235,23 @@ def test_full_view_lists_failed_checks_and_the_forced_plan(gui, tmp_path):  # no
     s.runs = rn.collect_runs(root)
     text = _full(bar, s).cards["runs"].text()
     assert "checks reprovados: opening.door_01.width" in text and "plan_override" in text
+
+
+def test_run_in_progress_is_not_cut_by_the_limit_even_with_many_manifest_runs(tmp_path):
+    from agent_bar.runs import collect_runs
+    for i in range(12):
+        make_run(tmp_path, f"done-{i:02d}", started=f"2026-11-20T10:{i:02d}:00Z")
+    live = tmp_path / "live"
+    live.mkdir()
+    (live / "spans.jsonl").write_text("", encoding="utf-8")
+    view = collect_runs(tmp_path)
+    assert len(view.runs) == 10 and view.runs[0].status == "SEM_MANIFESTO" and view.runs[0].run_id == "live"
+
+
+def test_spans_next_to_an_invalid_manifest_do_not_mask_the_broken_manifest(tmp_path):
+    from agent_bar.runs import collect_runs
+    d = tmp_path / "r"
+    d.mkdir()
+    (d / "spans.jsonl").write_text("", encoding="utf-8")
+    (d / "manifest.json").write_text("{not json", encoding="utf-8")
+    assert collect_runs(tmp_path).runs[0].status == "MANIFEST_ILEGIVEL"

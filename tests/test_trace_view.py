@@ -153,3 +153,22 @@ def test_render_progress_never_shows_done_above_total_and_rejects_bad_totals(tmp
     for bad in (0, -1, 10_001, 2.5, "3"):
         got = T.render_progress([_run(_write(tmp_path, _line("span_started", "r1", 0, name="a", stage="render", camera="c1", unit_total=bad)))], NOW)
         assert got == "Render: 0 câmeras concluídas", bad
+
+
+def test_run_in_progress_without_manifest_is_listed_and_shows_render_progress(tmp_path):
+    from agent_bar.runs import collect_runs
+    run = tmp_path / "live-1"
+    run.mkdir()
+    _write(run, _line("span_started", "r1", 0, name="entardecer_frente", stage="render", camera="frente",
+                      vray_mode="cpu", unit_index=1, unit_total=3))
+    view = collect_runs(tmp_path)
+    assert view.runs and view.runs[0].status == "SEM_MANIFESTO"
+    assert any("manifesto ainda nao publicado" in p for p in view.runs[0].problems)
+    assert T.render_progress(view, T0 + dt.timedelta(seconds=2)) == "Render 0/3"
+    assert T.live_vray_mode(view, T0 + dt.timedelta(seconds=2)) == "cpu"
+
+
+def test_dir_without_manifest_or_spans_is_still_not_a_run(tmp_path):
+    from agent_bar.runs import collect_runs
+    (tmp_path / "empty").mkdir()
+    assert collect_runs(tmp_path).state == "sem_dados"
