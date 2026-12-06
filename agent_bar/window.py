@@ -1617,6 +1617,7 @@ class Bar(QWidget):
     def _fit_width(self) -> None:
         """Largura segue o conteudo (nada cortado, sem vazio), entre BAR_W e a largura do monitor. Minimizada: icone."""
         if self.settings.minimized:
+            self.setMinimumSize(0, 0)                                            # o minimo imposto pela largura normal nao segura o icone
             self.resize(44, 44)
             return
         if getattr(self, "_fitting", False):
@@ -1632,6 +1633,7 @@ class Bar(QWidget):
         manual = self.settings.bar_w
         cap = max(geo.MIN_BAR_W, area.width - SCREEN_MARGIN)
         self._shed = set()
+        self._shed_agents = set()
         self._apply_group_visibility()
         self.layout().invalidate()                                               # conteudo mudou (texto/chips): recalcula
         if manual:
@@ -1642,6 +1644,7 @@ class Bar(QWidget):
                 self._shed.add(key)
                 self._apply_group_visibility()
                 self.layout().invalidate()
+            self._shed_agent_boxes(limit)
             w = min(max(limit, self.layout().sizeHint().width()), max(limit, cap))   # esgotou o que da pra omitir: cresce em vez de cortar
         else:
             for key in self.SHED_ORDER:                                          # largura automatica que passa do monitor: omite em vez de vazar da tela
@@ -1650,18 +1653,32 @@ class Bar(QWidget):
                 self._shed.add(key)
                 self._apply_group_visibility()
                 self.layout().invalidate()
+            self._shed_agent_boxes(cap)
             w = min(max(BAR_W, self.layout().sizeHint().width()), max(BAR_W, cap))
         if (w, 65) != (self.width(), self.height()):
+            self.layout().activate()                                             # minimo velho (grupos recem-omitidos) seguraria a janela larga demais
             self.resize(w, 65)
             self.move(self._clamped(self.pos()))
             self._sync_details()
+
+    def _shed_agent_boxes(self, limit: int) -> None:
+        """Os grupos ja foram omitidos e ainda nao cabe (monitor estreito): omite os agentes, do ultimo para o primeiro, ate caber.
+        O primeiro agente fica sempre; o que sumiu vira "+N" com a lista no tooltip."""
+        live = [n for n in self.agent_boxes if self._local_live.get(n, False)]
+        for name in reversed(live[1:]):
+            if self.layout().sizeHint().width() <= limit:
+                break
+            self._shed_agents.add(name)
+            self._apply_group_visibility()
+            self.layout().invalidate()
 
     def _apply_group_visibility(self) -> None:
         mini, shown = self.settings.minimized, self._shown()
         self.pr.setVisible(not mini and shown["prs"])
         self.brand.setVisible(not mini)
         for name, box in self.agent_boxes.items():                               # segue minimizar e a preferencia "agentes"
-            box.setVisible(self._local_live.get(name, False) and not mini and shown["agents"])
+            box.setVisible(self._local_live.get(name, False) and not mini and shown["agents"]
+                           and name not in getattr(self, "_shed_agents", ()))
         self.resources.setVisible(getattr(self, "_resources_visible", False) and not mini and shown["resources"])
         self.p2s_chip.setVisible(not mini and shown["sessions"])
         for c in self.session_chips.values():
@@ -1672,6 +1689,7 @@ class Bar(QWidget):
         self.engines_more.setVisible(bool(self.engines_more.text()) and not mini and shown["executors"])
         self.workflow.setVisible(bool(self.workflow.text()) and not mini and shown["executors"])
         hidden = [k for k in self.SHED_ORDER if k in getattr(self, "_shed", ()) and self._prefs().show.get(k, True)]
+        hidden += [n for n in self.agent_boxes if n in getattr(self, "_shed_agents", ())]
         self.shed_more.setText(f"+{len(hidden)}" if hidden else "")
         self.shed_more.setToolTip("Omitido por falta de largura: " + ", ".join(hidden) if hidden else "")
         self.shed_more.setVisible(bool(hidden) and not mini)

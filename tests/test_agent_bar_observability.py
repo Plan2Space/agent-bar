@@ -964,3 +964,22 @@ def test_bar_wider_than_a_narrow_secondary_monitor_shrinks_and_stays_on_it(gui, 
     bar.settings.bar_w = 1313                                                     # largura guardada para o monitor grande
     bar._reclamp()
     assert bar.width() <= small.width - W.SCREEN_MARGIN and bar.x() + bar.width() <= small.right
+
+
+def test_visible_bar_shrinks_to_a_narrow_monitor_even_with_a_stale_layout_minimum(gui, monkeypatch):  # noqa: F811
+    """Real window (shown): a width computed on the big monitor kept the window wider than the 864 px one because the layout
+    minimum was stale after groups were shed; the fit must reactivate the layout and end inside the monitor."""
+    from agent_bar import geometry as geo
+    from agent_bar import window as W
+    bar, app, tmp = gui
+    bar.on_snapshot(snap(tmp))
+    bar.show()
+    app.processEvents()
+    assert bar.width() > 800                                                       # largura natural no monitor grande
+    small = geo.Rect(0, 0, 600, 900)
+    monkeypatch.setattr(W, "screen_bounds", lambda: [small])
+    bar.settings.bar_w = 0
+    bar._reclamp()
+    app.processEvents()
+    assert bar.width() <= max(W.BAR_W, small.width - W.SCREEN_MARGIN)
+    assert bar.shed_more.text().startswith("+") and bar.shed_more.toolTip()       # o que sumiu e avisado
