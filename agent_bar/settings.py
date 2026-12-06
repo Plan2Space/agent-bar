@@ -33,6 +33,8 @@ class Settings:
     locked: bool = False               # trava posição e tamanho (não arrasta)
     icon_px: int = 0                   # 0 = padrão; senão 14..48
     auto_collapse_s: int = 0           # 0 = nunca; senão fecha o painel após N s sem uso
+    bar_w: int = 0                     # MC-R19: largura escolhida pelas bordas (0 = segue o conteudo)
+    screen_layouts: dict = field(default_factory=dict)   # MC-R19: chave do monitor -> {"x","y","w"}
     theme_favorites: list[str] = field(default_factory=list)   # TE-01: favoritos do modal de Temas
 
 
@@ -49,10 +51,23 @@ def _int(v, default: int, fix) -> int:
         return default
 
 
+def _layouts(v) -> dict:
+    """So entradas bem formadas {x, y, w} inteiras; o resto some (arquivo editado a mao nao quebra a barra)."""
+    out: dict = {}
+    for k, e in (v.items() if isinstance(v, dict) else []):
+        try:
+            out[str(k)[:120]] = {"x": int(e["x"]), "y": int(e["y"]), "w": max(0, int(e.get("w", 0)))}
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+    return dict(list(out.items())[:16])
+
+
 def clamp(s: Settings) -> Settings:
     s.opacity = min(1.0, max(0.3, float(s.opacity)))
     s.bar_mode = s.bar_mode if s.bar_mode in ("compact", "normal", "full", "custom") else "normal"
     s.icon_px = _int(s.icon_px, 0, lambda v: 0 if not v else min(48, max(14, v)))
+    s.bar_w = _int(s.bar_w, 0, lambda v: 0 if v <= 0 else max(320, min(8000, v)))
+    s.screen_layouts = _layouts(s.screen_layouts)
     s.auto_collapse_s = _int(s.auto_collapse_s, 0, lambda v: min(3600, max(0, v)))
     s.local_interval_s = min(30, max(2, int(s.local_interval_s)))
     s.github_interval_s = min(600, max(15, int(s.github_interval_s)))

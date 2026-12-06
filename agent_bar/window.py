@@ -815,6 +815,8 @@ class Bar(QWidget):
         self.settings = settings
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setWindowOpacity(settings.opacity)
+        self.setMouseTracking(True)                                               # cursor de borda sem botao apertado
+        self._resize = None
         self.resize(BAR_W, 65)
         self.labels: dict[str, QLabel] = {}
         self.icons: dict[str, StatusIcon] = {}
@@ -870,6 +872,10 @@ class Bar(QWidget):
         self.engines_more.setStyleSheet(self.pr.styleSheet())
         self.engines_more.setVisible(False)
         lay.addWidget(self.engines_more)
+        self.shed_more = QLabel()                                                # "+N": grupos omitidos por falta de largura (tooltip diz quais)
+        self.shed_more.setStyleSheet(self.pr.styleSheet())
+        self.shed_more.setVisible(False)
+        lay.addWidget(self.shed_more)
         self.human_badge = QLabel()                                              # contador "para voce" (decisao humana pendente)
         self.human_badge.setVisible(False)
         lay.addWidget(self.human_badge)
@@ -890,6 +896,8 @@ class Bar(QWidget):
         self.snap: Snapshot | None = None
         self._drag: QPoint | None = None
         self._moved = False
+        for w in self.findChildren(QLabel):                                      # cursor de borda tambem sobre os filhos
+            w.setMouseTracking(True)
         self._levels: dict[str, Level] = {}
         self.anim_timer = QTimer(self)                                               # anima os logos so enquanto alguem trabalha
         self.anim_timer.setInterval(90)
@@ -922,16 +930,24 @@ class Bar(QWidget):
     def _prefs(self) -> "lp.Prefs":
         return lp.effective(self.settings)
 
+    SHED_ORDER = ("resources", "prs", "executors", "sessions")          # o que vira "+N"/some primeiro quando falta largura
+
+    def _shown(self) -> dict[str, bool]:
+        """O que aparece AGORA: as preferencias menos o que foi omitido por falta de largura (MC-R21), sem mexer nas preferencias."""
+        shed = getattr(self, "_shed", ())
+        return {k: v and k not in shed for k, v in self._prefs().show.items()}
+
     def apply_prefs(self) -> None:
         """Aplica modo/visibilidade/tamanho de icone/opacidade/trava. Minimizada: so o icone, qualquer que seja o modo."""
         p, mini = self._prefs(), self.settings.minimized
+        shown = self._shown()
         self.setWindowOpacity(p.opacity)
         for icon in self.icons.values():
             icon.set_px(p.icon_px)
         for w in (*self.labels.values(), *self.icons.values()):
             w.setVisible(not mini and p.show["agents"])
-        self.pr.setVisible(not mini and p.show["prs"])
-        self.p2s_chip.setVisible(not mini and p.show["sessions"])
+        self.pr.setVisible(not mini and shown["prs"])
+        self.p2s_chip.setVisible(not mini and shown["sessions"])
         for w in (self.cockpit_btn, self.gear):
             w.setVisible(not mini)
         for c in self.engine_chips.values():
@@ -1018,25 +1034,98 @@ class Bar(QWidget):
         p.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 16, 16)
 
     # ------------------------------------------------------------------------------------------------------- mouse
+    def _edge_at(self, local_x: int) -> str | None:
+        """Borda horizontal sob o mouse; nenhuma se travada ou minimizada."""
+        if self.settings.locked or self.settings.minimized:
+            return None
+        return geo.edge_hit(local_x, self.width())
+
     def mousePressEvent(self, e) -> None:                                       # noqa: N802
         if e.button() == Qt.MouseButton.LeftButton:
+            edge = self._edge_at(int(e.position().x()))
+            if edge:                                                             # MC-R19: arrastar a borda muda a largura
+                self._resize = (edge, int(e.globalPosition().x()), self.x(), self.width())
+                self._drag = None
+                return
             self._drag, self._moved = e.globalPosition().toPoint() - self.frameGeometry().topLeft(), False
             self._pinned = self.settings.locked                                  # travada: o clique abre o painel, nunca arrasta
 
+    def mouseDoubleClickEvent(self, e) -> None:                                 # noqa: N802
+        if e.button() == Qt.MouseButton.LeftButton and self._edge_at(int(e.position().x())):
+            self.settings.bar_w = 0                                              # duplo clique na borda: volta a seguir o conteudo
+            self._resize = None
+            self._save_screen_layout()
+            self._fit_width()
+
     def mouseMoveEvent(self, e) -> None:                                        # noqa: N802
+        rz = getattr(self, "_resize", None)
+        if rz is not None and e.buttons() & Qt.MouseButton.LeftButton:
+            edge, gx, left, width = rz
+            area = geo.pick_screen(screen_bounds(), self.x(), self.y(), self.width(), self.height())
+            nl, nw = geo.resize_horizontal(left, width, edge, int(e.globalPosition().x()) - gx, area, margin=0)
+            capw = max(geo.MIN_BAR_W, area.width - SCREEN_MARGIN)
+            if nw > capw:                                                        # o teto nao pode mexer na borda oposta
+                nl = nl + nw - capw if edge == "left" else nl
+                nw = capw
+            self.settings.bar_w = nw
+            self.move(nl, self.y())
+            self._fit_width()
+            self._sync_details()
+            return
+        if not e.buttons():                                                      # cursor de redimensionar so sobre a borda
+            self.setCursor(Qt.CursorShape.SizeHorCursor if self._edge_at(int(e.position().x())) else Qt.CursorShape.ArrowCursor)
         if self._drag is not None and not getattr(self, "_pinned", False) and e.buttons() & Qt.MouseButton.LeftButton:
             self._moved = True
             self.move(self._clamped(e.globalPosition().toPoint() - self._drag))
             self._sync_details()
 
+    def leaveEvent(self, e) -> None:                                            # noqa: N802
+        self.setCursor(Qt.CursorShape.ArrowCursor)
+        super().leaveEvent(e)
+
     def mouseReleaseEvent(self, e) -> None:                                     # noqa: N802
         if e.button() == Qt.MouseButton.LeftButton:
+            if getattr(self, "_resize", None) is None and self._drag is None:    # soltou um clique que nao comecou aqui (ex.: 2o clique do duplo)
+                return
+            if getattr(self, "_resize", None) is not None:
+                self._resize = None
+                self.settings.x, self.settings.y = self.x(), self.y()
+                self._save_screen_layout()
+                return
             if not self._moved:
                 self.toggle_details()
             else:
                 self.settings.x, self.settings.y = self.x(), self.y()
-                cfg.save(self.settings)
+                self._adopt_screen_layout()
+                self.settings.x, self.settings.y = self.x(), self.y()
+                self._save_screen_layout()
             self._drag = None
+
+    # ------------------------------------------------------------------------------------ por monitor (MC-R19)
+    def _screen_key(self) -> str | None:
+        scr = QGuiApplication.screenAt(self.frameGeometry().center())
+        if scr is None:
+            return None
+        g = scr.geometry()
+        return geo.screen_key(scr.name(), g.width(), g.height())
+
+    def _save_screen_layout(self) -> None:
+        """Guarda posicao e largura NESTE monitor e salva. Nao mexe em outros monitores."""
+        key = self._screen_key()
+        if key is not None:
+            layouts = dict(self.settings.screen_layouts)
+            layouts.pop(key, None)                                               # reinsere no fim: o mais recente nunca e expulso
+            layouts[key] = {"x": self.x(), "y": self.y(), "w": self.settings.bar_w}
+            self.settings.screen_layouts = dict(list(layouts.items())[-16:])
+        cfg.save(self.settings)
+
+    def _adopt_screen_layout(self) -> None:
+        """Soltou a barra em outro monitor que ja tem tamanho guardado: adota a largura dele."""
+        key = self._screen_key()
+        saved = self.settings.screen_layouts.get(key) if key else None
+        if saved is not None and saved["w"] != self.settings.bar_w:
+            self.settings.bar_w = saved["w"]
+            self._fit_width()
 
     def contextMenuEvent(self, e) -> None:                                      # noqa: N802
         m = QMenu(self)
@@ -1285,12 +1374,12 @@ class Bar(QWidget):
         self.resources.setText(m.text)
         self.resources.setToolTip(esc(m.tooltip).replace(chr(10), "<br>"))
         self._resources_visible = m.visible
-        self.resources.setVisible(m.visible and not self.settings.minimized and self._prefs().show["resources"])
+        self.resources.setVisible(m.visible and not self.settings.minimized and self._shown()["resources"])
 
     def _layout_sessions(self) -> None:
         mini = self.settings.minimized
-        self.resources.setVisible(getattr(self, "_resources_visible", False) and not mini and self._prefs().show["resources"])
-        show = self._prefs().show["sessions"]
+        self.resources.setVisible(getattr(self, "_resources_visible", False) and not mini and self._shown()["resources"])
+        show = self._shown()["sessions"]
         for c in self.session_chips.values():
             c.setVisible(not mini and show)
         extra = getattr(self, "_more_sessions", 0)
@@ -1303,20 +1392,58 @@ class Bar(QWidget):
         if self.settings.minimized:
             self.resize(44, 44)
             return
-        self.layout().invalidate()                                               # conteudo mudou (texto/chips): recalcula
-        want = max(BAR_W, self.layout().sizeHint().width())
+        if getattr(self, "_fitting", False):
+            return
+        self._fitting = True
+        try:
+            self._fit_width_inner()
+        finally:
+            self._fitting = False
+
+    def _fit_width_inner(self) -> None:
         area = geo.pick_screen(screen_bounds(), self.x(), self.y(), self.width(), self.height())
-        w = min(want, max(BAR_W, area.width - SCREEN_MARGIN))
+        manual = self.settings.bar_w
+        cap = max(geo.MIN_BAR_W, area.width - SCREEN_MARGIN)
+        self._shed = set()
+        self._apply_group_visibility()
+        self.layout().invalidate()                                               # conteudo mudou (texto/chips): recalcula
+        if manual:
+            limit = min(max(geo.MIN_BAR_W, manual), cap)
+            for key in self.SHED_ORDER:                                          # falta largura: omite o de menor prioridade, nunca corta texto
+                if self.layout().sizeHint().width() <= limit:
+                    break
+                self._shed.add(key)
+                self._apply_group_visibility()
+                self.layout().invalidate()
+            w = min(max(limit, self.layout().sizeHint().width()), max(limit, cap))   # esgotou o que da pra omitir: cresce em vez de cortar
+        else:
+            w = min(max(BAR_W, self.layout().sizeHint().width()), max(BAR_W, cap))
         if (w, 65) != (self.width(), self.height()):
             self.resize(w, 65)
             self.move(self._clamped(self.pos()))
             self._sync_details()
 
+    def _apply_group_visibility(self) -> None:
+        mini, shown = self.settings.minimized, self._shown()
+        self.pr.setVisible(not mini and shown["prs"])
+        self.resources.setVisible(getattr(self, "_resources_visible", False) and not mini and shown["resources"])
+        self.p2s_chip.setVisible(not mini and shown["sessions"])
+        for c in self.session_chips.values():
+            c.setVisible(not mini and shown["sessions"])
+        self.sessions_more.setVisible(bool(getattr(self, "_more_sessions", 0)) and not mini and shown["sessions"])
+        for i, c in enumerate(self.engine_chips.values()):
+            c.setVisible(not mini and shown["executors"] and i < ENGINE_MAX)
+        self.engines_more.setVisible(bool(self.engines_more.text()) and not mini and shown["executors"])
+        hidden = [k for k in self.SHED_ORDER if k in getattr(self, "_shed", ()) and self._prefs().show.get(k, True)]
+        self.shed_more.setText(f"+{len(hidden)}" if hidden else "")
+        self.shed_more.setToolTip("Omitido por falta de largura: " + ", ".join(hidden) if hidden else "")
+        self.shed_more.setVisible(bool(hidden) and not mini)
+
     def _layout_engines(self) -> None:
         """No maximo ENGINE_MAX chips na faixa (o resto vira "+N" com a lista no tooltip); minimizado, nenhum."""
         mini = self.settings.minimized
         chips = list(self.engine_chips.values())
-        show = self._prefs().show["executors"]
+        show = self._shown()["executors"]
         for i, c in enumerate(chips):
             c.setVisible(not mini and show and i < ENGINE_MAX)
         extra = chips[ENGINE_MAX:]
