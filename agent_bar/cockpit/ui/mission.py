@@ -562,12 +562,27 @@ def card_rows(v: SessionView, now: float) -> list[tuple[str, str]]:
     return rows
 
 
-class SessionChip(QWidget):
-    """Chip clicável de uma sessão ativa: letra, nome curto, cronômetro. O clique emite `clicked(session_id)`."""
+# Chip na BARRA (fundo escuro fixo, sem tema): superfície escura, texto claro e a cor do estado só como acento (REFERENCE-UI).
+BAR_CHIP_SURFACE = (34, 34, 42)
+BAR_CHIP_TEXT = (236, 236, 240)
+BAR_CHIP_ACCENT = {"success": (61, 220, 132), "info": (167, 139, 250), "warning": (255, 194, 51), "danger": (255, 107, 109),
+                   "text_muted": (154, 165, 181)}
 
-    def __init__(self, view: SessionView, on_click=None, parent: QWidget | None = None):
+
+def bar_chip_colors(role: str) -> tuple[QColor, QColor, QColor]:
+    """(superfície, texto, acento) do chip da barra. Independe do tema: a barra pinta o próprio fundo escuro."""
+    a = BAR_CHIP_ACCENT.get(role, BAR_CHIP_ACCENT["text_muted"])
+    return QColor(*BAR_CHIP_SURFACE), QColor(*BAR_CHIP_TEXT), QColor(*a)
+
+
+class SessionChip(QWidget):
+    """Chip clicável de uma sessão ativa: letra, nome curto, cronômetro. O clique emite `clicked(session_id)`.
+    `on_dark=True` (barra flutuante): cores fixas escuras em vez dos tokens do tema."""
+
+    def __init__(self, view: SessionView, on_click=None, parent: QWidget | None = None, on_dark: bool = False):
         super().__init__(parent)
         self.view = view
+        self.on_dark = on_dark
         self.on_click = on_click
         self.model = session_chip_model(view, 0.0)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -587,19 +602,22 @@ class SessionChip(QWidget):
         super().mouseReleaseEvent(e)
 
     def paintEvent(self, _e) -> None:  # noqa: N802 (Qt)
-        c = _color(self.model.role)
+        if self.on_dark:
+            surface, text, c = bar_chip_colors(self.model.role)
+        else:
+            surface, text, c = _color("surface"), _color("text"), _color(self.model.role)
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         p.setPen(QPen(c, 1))
-        p.setBrush(_color("surface"))
+        p.setBrush(surface)
         p.drawRoundedRect(r, 6, 6)
         badge = QRectF(4, 4, r.height() - 7, r.height() - 7)
         fill = QColor(c)
         fill.setAlpha(60)
         p.setBrush(fill)
         p.drawRoundedRect(badge, 4, 4)
-        p.setPen(_color("text"))
+        p.setPen(text)
         p.drawText(badge, Qt.AlignmentFlag.AlignCenter, self.model.letter)
         p.drawText(QRectF(badge.right() + 6, 0, r.width() - badge.right() - 8, r.height()),
                    Qt.AlignmentFlag.AlignVCenter, self.model.text)

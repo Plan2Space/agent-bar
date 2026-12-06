@@ -1377,7 +1377,7 @@ class Bar(QWidget):
             chip = self.session_chips.get(r.id)
             if chip is None:
                 chip = SessionChip(r, on_click=lambda _sid: self.details.open_panel() if not self.details.isVisible() else None,
-                                   parent=self)
+                                   parent=self, on_dark=True)                     # a barra tem fundo escuro fixo
                 self.session_chips[r.id] = chip
                 self.sessions_box.addWidget(chip)
             else:
