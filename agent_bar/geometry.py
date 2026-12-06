@@ -66,3 +66,34 @@ def place_below(anchor_x: int, anchor_y: int, anchor_h: int, w: int, h: int, scr
     below = anchor_y + anchor_h + gap
     y = below if below + h + MARGIN <= area.bottom else anchor_y - h - gap
     return clamp_window(anchor_x, y, w, h, area)
+
+
+# --------------------------------------------------------------------------------------- redimensionar pelas bordas (MC-R19)
+EDGE_PX = 6                                    # espessura da borda que arrasta
+MIN_BAR_W = 320                                # menos que isto nao cabe nem o icone + 1 grupo
+
+
+def edge_hit(x: int, w: int, edge_px: int = EDGE_PX) -> str | None:
+    """"left"/"right" quando o ponto (x local) esta na borda horizontal da barra; senao None. Largura < 3 bordas = sem borda."""
+    if w < 3 * edge_px:
+        return None
+    return "left" if x < edge_px else "right" if x >= w - edge_px else None
+
+
+def resize_horizontal(left: int, width: int, edge: str, dx: int, area: Rect, margin: int = MARGIN,
+                      min_w: int = MIN_BAR_W) -> tuple[int, int]:
+    """(left, width) apos arrastar a borda `dx` pixels, sem sair da area util e sem passar de [min_w, area.width - 2*margin].
+    A borda oposta fica parada."""
+    right = left + width
+    if edge == "right":
+        right = min(max(right + dx, left + min_w), area.right - margin)
+        right = max(right, left + min_w)
+    else:
+        left = max(min(left + dx, right - min_w), area.left + margin)
+        left = min(left, right - min_w)
+    return left, right - left
+
+
+def screen_key(name: str, w: int, h: int) -> str:
+    """Chave estavel do monitor para guardar posicao/tamanho por monitor (nome + resolucao logica)."""
+    return f"{name}@{w}x{h}"
