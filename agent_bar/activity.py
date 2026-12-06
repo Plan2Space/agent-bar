@@ -114,6 +114,73 @@ def claude_activity(projects: Path, tasks: Path | None = None, p2s=None, session
     return AgentActivity(state, running + (bg or 0), bg or 0, len(waits), hb, lines, t)
 
 
+@dataclass
+class EngineRun:
+    """Execucao do motor visivel na tabela de processos agora (o processo e a prova; nada e inferido)."""
+    kind: str                  # chave estavel: sketchup | vray | blender | ollama | tests
+    label: str
+    pid: int
+    started: float | None      # epoch do inicio do processo (cronometro); None = desconhecido
+    exe: str = ""              # caminho do executavel (o icone vem dele, local)
+
+
+# (kind, rotulo, nome do processo, exige no cmdline). Ordem = ordem na barra.
+ENGINE_RULES = (
+    ("sketchup", "SketchUp", re.compile(r"^sketchup\.exe$", re.I), None),
+    ("vray", "V-Ray", re.compile(r"^vray(_\w+)?\.exe$|^vray\.bin$", re.I), None),
+    ("blender", "Blender", re.compile(r"^blender\.exe$", re.I), None),
+    ("ollama", "Ollama (modelo carregado)", re.compile(r"^ollama(\.exe)?$", re.I), re.compile(r"\brunner\b")),
+    ("tests", "Testes (pytest)", re.compile(r"^pythonw?(\.exe)?$", re.I), re.compile(r"(-m\s+pytest|pytest(\.exe)?\b)")),
+)
+
+
+def _exe_of(cmdline: str) -> str:
+    c = cmdline.strip()
+    if c.startswith('"'):
+        return c[1:].split('"', 1)[0]
+    return c.split(" ", 1)[0]
+
+
+def _epoch(iso: str | None) -> float | None:
+    if not iso:
+        return None
+    try:
+        from datetime import datetime
+        return datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def engine_runs(procs) -> list[EngineRun] | None:
+    """Uma entrada por tipo (o processo mais antigo daquele tipo; contagem no rotulo). None = tabela indisponivel.
+    Testes: so o processo pytest raiz (filhos do mesmo pytest nao duplicam)."""
+    if procs is None:
+        return None
+    out: list[EngineRun] = []
+    for kind, label, name_re, cmd_re in ENGINE_RULES:
+        hits = [p for p in procs if name_re.search(p.name or "") and (cmd_re is None or cmd_re.search(p.cmdline or ""))]
+        pids = {p.pid for p in hits}
+        hits = [p for p in hits if p.ppid not in pids]                       # raiz de cada arvore
+        if not hits:
+            continue
+        first = min(hits, key=lambda p: _epoch(p.created) or float("inf"))
+        lbl = label + (f" ×{len(hits)}" if len(hits) > 1 else "")
+        out.append(EngineRun(kind, lbl, first.pid, _epoch(first.created), _exe_of(first.cmdline)))
+    return out
+
+
+def elapsed_text(seconds: float | None) -> str:
+    """Cronometro curto: 42s · 3:07 · 1:02:33. None => '?' (inicio desconhecido)."""
+    if seconds is None:
+        return "?"
+    s = max(0, int(seconds))
+    if s < 60:
+        return f"{s}s"
+    h, rem = divmod(s, 3600)
+    m, sec = divmod(rem, 60)
+    return f"{h}:{m:02d}:{sec:02d}" if h else f"{m}:{sec:02d}"
+
+
 def github_activity(procs, error: str | None, synced: str | None, queue=None, self_pid: int | None = None,
                     now: float | None = None) -> AgentActivity:
     t = time.time() if now is None else now

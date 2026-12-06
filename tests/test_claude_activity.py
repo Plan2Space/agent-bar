@@ -102,3 +102,23 @@ def test_rate_limit_and_failure_and_unknown():
 
 def test_connection_does_not_depend_on_activity():
     assert col.collect_claude([], installed=lambda: True, login=True).level is Level.GREEN
+
+
+def test_engine_runs_come_from_live_processes_only():
+    from agent_bar.activity import engine_runs
+    procs = [Proc(1, 0, "SketchUp.exe", '"C:\SU\SketchUp.exe" a.skp', "2030-01-01T10:00:00Z"),
+             Proc(2, 0, "vray.exe", "vray.exe -sceneFile=x.vrscene", "2030-01-01T10:05:00Z"),
+             Proc(3, 0, "ollama.exe", "ollama.exe serve"),
+             Proc(4, 0, "python.exe", "python -m pytest -q", "2030-01-01T10:06:00Z"),
+             Proc(5, 4, "python.exe", "python -m pytest worker"),
+             Proc(6, 0, "python.exe", "python app.py")]
+    runs = {r.kind: r for r in engine_runs(procs)}
+    assert set(runs) == {"sketchup", "vray", "tests"}                    # ollama serve sem runner nao e execucao
+    assert runs["sketchup"].exe == "C:\SU\SketchUp.exe" and runs["tests"].label == "Testes (pytest)"
+    assert runs["vray"].started == dt.datetime(2030, 1, 1, 10, 5, tzinfo=dt.timezone.utc).timestamp()
+    assert engine_runs(None) is None
+
+
+def test_elapsed_text_is_short_and_honest():
+    from agent_bar.activity import elapsed_text
+    assert [elapsed_text(x) for x in (42, 187, 3753, None, -5)] == ["42s", "3:07", "1:02:33", "?", "0s"]
