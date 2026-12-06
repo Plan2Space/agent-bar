@@ -29,7 +29,7 @@ def test_full_reading_text_and_source_tooltip():
 
 def test_unknown_values_are_dashes_never_zero():
     m = strip_model(_host(cpu_pct=None, ram_used_mib=None, disks=()), None, 2.0)
-    assert m.text == "CPU — · RAM — · GPU —" and "0%" not in m.text
+    assert m.text == "CPU — · RAM — · GPU — · Locks —" and "0%" not in m.text
 
 
 def test_stale_gpu_is_not_shown_as_a_number():

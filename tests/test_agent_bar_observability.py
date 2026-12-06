@@ -419,7 +419,7 @@ def test_resource_strip_shows_measured_values_and_hides_when_minimized(gui):  # 
     s.host = H.HostSample(taken_s=1.0, cores=8, cpu_pct=30.0, ram_used_mib=4096.0, ram_total_mib=8192.0)
     s.gpu = None
     bar.on_snapshot(s)
-    assert bar.resources.text() == "CPU 30% · RAM 50% · GPU —" and not bar.resources.isHidden()
+    assert bar.resources.text() == "CPU 30% · RAM 50% · GPU — · Locks —" and not bar.resources.isHidden()
     bar.toggle_minimized()
     assert bar.resources.isHidden()
     bar.toggle_minimized()
