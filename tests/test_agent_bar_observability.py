@@ -240,7 +240,8 @@ def test_logo_spins_only_with_proven_activity_not_with_connection_color(gui):  #
     bar.on_snapshot(s)
     assert bar.icons["Claude"].working is True and bar.icons["Claude"].level is Level.GREEN
     assert bar.icons["GitHub"].working is False and bar.anim_timer.isActive()
-    assert bar.labels["Claude"].text() == "Claude 2"                                     # numero de tarefas em execucao
+    assert bar.labels["Claude"].text() == "Claude" and bar.sublabels["Claude"].text() == "2 ativos"   # numero de tarefas em execucao
+    assert bar.sublabels["GitHub"].text() == "ocioso"
     bar.on_snapshot(replace(s, activity={"Claude": AgentActivity(Activity.IDLE, at=now), "GitHub": AgentActivity(Activity.IDLE, at=now)}))
     assert not any(i.working for i in bar.icons.values()) and not bar.anim_timer.isActive()   # ninguem trabalhando: sem animacao
     bar.on_snapshot(replace(s, activity={"Claude": AgentActivity(Activity.RUNNING, running=1, at=now - 999)}))
@@ -884,3 +885,14 @@ def test_bar_has_the_brand_block_with_a_local_logo_and_hides_it_when_minimized(g
     bar.settings.minimized = True
     bar._apply_group_visibility()
     assert not b.isVisibleTo(bar)
+
+
+def test_agent_subline_only_states_what_the_reading_proves():
+    from agent_bar.activity import Activity, AgentActivity
+    from agent_bar.window import agent_subline
+    assert agent_subline(AgentActivity(Activity.RUNNING, running=1)) == "1 ativo"
+    assert agent_subline(AgentActivity(Activity.RUNNING, running=3)) == "3 ativos"
+    assert agent_subline(AgentActivity(Activity.IDLE)) == "ocioso"
+    assert agent_subline(AgentActivity(Activity.UNKNOWN)) == "sem leitura"           # sem leitura nunca vira "ocioso"
+    assert agent_subline(AgentActivity(Activity.STALE)) == "sem leitura"
+    assert agent_subline(AgentActivity(Activity.WAITING_RESOURCE)) == "aguardando"

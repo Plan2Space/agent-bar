@@ -19,7 +19,7 @@ _DEFAULTS = {
                "locks": True, "done": False},
     "full": {k: True for k in SHOW_KEYS},
 }
-ICON_MIN, ICON_MAX, ICON_DEFAULT = 14, 48, 22
+ICON_MIN, ICON_MAX, ICON_DEFAULT = 14, 48, 30
 
 
 @dataclass(frozen=True)

@@ -153,6 +153,21 @@ LOCAL_AGENTS = ("Ollama", "Codex")
 STALE_S = 120.0                                                                  # leitura de atividade mais velha que isso = STALE
 
 
+def agent_subline(act: AgentActivity) -> str:
+    """Linha sob o nome (REFERENCE-UI: "ativos"/"ocioso"): só o que a leitura prova. Sem leitura = "sem leitura", nunca "ocioso"."""
+    if act.state in SPINNING and act.running:
+        return f"{act.running} ativo" if act.running == 1 else f"{act.running} ativos"
+    if act.state in SPINNING:
+        return "ativo"
+    if act.state in WAITING:
+        return "aguardando"
+    if act.state is Activity.IDLE:
+        return "ocioso"
+    if act.state is Activity.FAILED:
+        return "falhou"
+    return "sem leitura"
+
+
 def agent_tooltip(a, act: AgentActivity) -> str:
     """Tooltip do logo: conexao numa linha, atividade comprovada e de onde veio cada numero."""
     hb = "nunca" if act.last_heartbeat is None else dt.datetime.fromtimestamp(act.last_heartbeat).strftime("%H:%M:%S")
@@ -275,7 +290,7 @@ class BrandBlock(QWidget):
 class StatusIcon(QWidget):
     """Logo do agente SEMPRE visivel (PNG do dono em %APPDATA%\\agent_bar\\icons ou o desenho padrao) + selo na cor da CONEXAO
     (verde conectado, cinza sem integracao, ambar atencao, vermelho erro); TRABALHANDO = anel girando em volta do logo."""
-    SIZE = 22
+    SIZE = 30
 
     def __init__(self, name: str, parent: QWidget | None = None):
         super().__init__(parent)
@@ -894,6 +909,7 @@ class Bar(QWidget):
         self.brand = BrandBlock()                                                # marca do produto (asset local), antes dos agentes
         lay.addWidget(self.brand)
         self.agent_boxes: dict[str, QWidget] = {}
+        self.sublabels: dict[str, QLabel] = {}
         self._local_live: dict[str, bool] = {}                                   # Ollama/Codex: conexao real vista no ultimo snapshot
         for name in ("Claude", "GitHub", *LOCAL_AGENTS):
             icon = StatusIcon(name)
@@ -912,7 +928,15 @@ class Bar(QWidget):
             chip = QHBoxLayout()
             chip.setSpacing(5)
             chip.addLayout(col_)
-            chip.addWidget(lb)
+            sub = QLabel()                                                       # "2 ativos" / "ocioso" / "sem leitura" (dado real)
+            sub.setStyleSheet("color: rgb(154,165,181); font-size: 11px;")
+            sub.setTextFormat(Qt.TextFormat.PlainText)
+            self.sublabels[name] = sub
+            txt = QVBoxLayout()
+            txt.setSpacing(0)
+            txt.addWidget(lb)
+            txt.addWidget(sub)
+            chip.addLayout(txt)
             if name in LOCAL_AGENTS:                                             # so aparecem quando o snapshot tem leitura real
                 box = QWidget()
                 chip.setContentsMargins(0, 0, 0, 0)
@@ -1407,7 +1431,8 @@ class Bar(QWidget):
             self.run_since.setdefault(a.name, time.time() if now is None else now)
         else:
             self.run_since.pop(a.name, None)
-        self.labels[a.name].setText(f"{a.name} {act.running}" if act.running else a.name)
+        self.labels[a.name].setText(a.name)
+        self.sublabels[a.name].setText(agent_subline(act))
         tip = agent_tooltip(a, act)
         self.labels[a.name].setToolTip(tip)
         self.icons[a.name].setToolTip(tip)
