@@ -439,3 +439,17 @@ def test_panel_groups_session_cards_and_shows_resource_meters(gui):  # noqa: F81
     assert set(sp.cards) == {"P2S-S1-A-RENDER", "P2S-S1-B-GATES"}
     assert sp.headers["need"].text() == "Precisa de atenção (1)" and sp.headers["unk"].text() == "Sem confirmação (1)"
     assert bar.details.resources_panel.meters["cpu"].model.text == "30%"
+
+
+def test_bar_shows_a_heartbeat_only_session_with_its_real_state(gui):  # noqa: F811
+    import datetime as dt
+    bar, app, tmp = gui
+    s = snap(tmp)
+    s.p2s = None
+    now = dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z")
+    s.heartbeats = {"P2S-S9-X-LIVE": {"schema": "session_heartbeat/1.0", "session_id": "P2S-S9-X-LIVE", "ts": now,
+                                      "activity_state": "RUNNING", "current_task": "render"}}
+    bar.on_snapshot(s)
+    chip = bar.session_chips["P2S-S9-X-LIVE"]
+    assert chip.view.source == "heartbeat" and chip.view.state.name == "RUNNING"
+    assert set(bar.details.sessions_panel.cards) == {"P2S-S9-X-LIVE"}

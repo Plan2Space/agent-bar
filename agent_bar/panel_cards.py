@@ -16,6 +16,7 @@ from agent_bar.cockpit.ui.mission import ResourceMeter, SessionCard, SessionView
 from agent_bar.gpu_telemetry import STALE_S, GpuView
 from agent_bar.host_telemetry import HostSample
 from agent_bar.p2s_sessions import P2SView
+from agent_bar.session_heartbeats import merge_views
 from agent_bar.session_views import to_view
 
 GROUPS: tuple[tuple[str, str], ...] = (
@@ -35,11 +36,10 @@ def group_sessions(views: list[SessionView]) -> dict[str, list[SessionView]]:
     return out
 
 
-def views_from_p2s(view: P2SView | None, now: dt.datetime | None = None) -> list[SessionView]:
-    if view is None or view.error:
-        return []
+def views_from_p2s(view: P2SView | None, now: dt.datetime | None = None, heartbeats: dict | None = None) -> list[SessionView]:
     t = now or dt.datetime.now(dt.timezone.utc)
-    return [to_view(r, t) for r in view.sessions]
+    rows = [] if view is None or view.error else [to_view(r, t) for r in view.sessions]
+    return merge_views(rows, heartbeats, t)
 
 
 class SessionsPanel(QWidget):
