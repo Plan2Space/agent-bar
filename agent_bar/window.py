@@ -219,28 +219,29 @@ def inbox_html(inbox: Inbox) -> str:
 
 def p2s_html(view, q, now: dt.datetime | None = None) -> str:
     """Sessoes P2S (CHECKPOINT.md), locks e PRs abertas por repo. So leitura; o que o arquivo nao declara aparece como tal."""
+    gray, warn, ok, err = (COLORS[k] for k in (Level.GRAY, Level.YELLOW, Level.GREEN, Level.RED))
     n = now or dt.datetime.now(dt.timezone.utc)
 
     def ago(t: dt.datetime) -> str:
         return age_text(max(0, int((n - t).total_seconds())))
     if view is None:
-        out = ["<b>Sessões P2S</b> <span style='color:#8a8f98'>não coletado</span>"]
+        out = [f"<b>Sessões P2S</b> <span style='color:{gray}'>não coletado</span>"]
     elif view.error:
-        out = [f"<b>Sessões P2S</b> <span style='color:#ff9a9b'>indisponível: {esc(view.error)}</span>"]
+        out = [f"<b>Sessões P2S</b> <span style='color:{err}'>indisponível: {esc(view.error)}</span>"]
     else:
         out = [f"<b>Sessões P2S</b> {len(view.sessions)}"]
         for r in view.sessions:
-            wait = f"<br>&nbsp;&nbsp;&nbsp;<span style='color:#ffc233'>esperando: {esc(r.waiting)}</span>" if r.waiting else ""
-            out.append(f"&bull; <b>{esc(r.name)}</b> {esc(r.state)} <span style='color:#8f8f98'>· atualizado há {ago(r.updated)}"
+            wait = f"<br>&nbsp;&nbsp;&nbsp;<span style='color:{warn}'>esperando: {esc(r.waiting)}</span>" if r.waiting else ""
+            out.append(f"&bull; <b>{esc(r.name)}</b> {esc(r.state)} <span style='color:{gray}'>· atualizado há {ago(r.updated)}"
                        f"<br>&nbsp;&nbsp;&nbsp;{esc(r.title[:80])}</span>{wait}")
         held = {lk.name: lk for lk in view.locks}
         names = list(dict.fromkeys(["sketchup.lock", "gpu.lock", *held]))
         out.append("<b>Locks</b> " + " · ".join(
-            f"{esc(k)}: <span style='color:#ffc233'>{esc(held[k].holder)} há {ago(held[k].since)}</span>" if k in held
-            else f"{esc(k)}: <span style='color:#3ddc84'>livre</span>" for k in names))
+            f"{esc(k)}: <span style='color:{warn}'>{esc(held[k].holder)} há {ago(held[k].since)}</span>" if k in held
+            else f"{esc(k)}: <span style='color:{ok}'>livre</span>" for k in names))
     if q is not None:
         if q.error and not q.rows:
-            out.append(f"<b>PRs por repo</b> <span style='color:#ff9a9b'>indisponível: {esc(q.error)}</span>")
+            out.append(f"<b>PRs por repo</b> <span style='color:{err}'>indisponível: {esc(q.error)}</span>")
         else:
             by: dict[str, int] = {}
             for r in q.rows:
@@ -397,7 +398,7 @@ class Details(QWidget):
         self.p2s = QLabel()                                                      # sessoes P2S + locks + PRs por repo (so leitura)
         self.p2s.setTextFormat(Qt.TextFormat.RichText)
         self.p2s.setWordWrap(True)
-        self.p2s.setStyleSheet("color:#e6e6e6;font-size:11px;padding:4px 0")
+        self.p2s.setStyleSheet(self.queue.styleSheet())
         lay.insertWidget(lay.indexOf(self.human) + 1, self.p2s)                  # logo abaixo de "Precisa de voce"
         self.overview = QLabel("Event Store: indisponível · mensagens: indisponíveis")
         self.overview.setWordWrap(True)

@@ -58,15 +58,16 @@ def test_no_waiting_declared_returns_none():
 
 
 def test_html_shows_sessions_locks_and_prs_by_repo(tmp_path):
-    from agent_bar.window import p2s_html
+    from agent_bar.models import Level
+    from agent_bar.window import COLORS, p2s_html
 
     v = collect_p2s(_tree(tmp_path))
     q = PrQueue(rows=[PrRow(1, "t", "https://github.com/o/r1/pull/1", "pronto", repo="o/r1"),
                       PrRow(2, "t", "https://github.com/o/r1/pull/2", "ci", repo="o/r1"),
                       PrRow(3, "t", "https://github.com/o/r2/pull/3", "ci", repo="o/r2")])
     h = p2s_html(v, q, now=NOW)
-    assert "gpu.lock: <span style='color:#ffc233'>D (bench) há 40min" in h
-    assert "sketchup.lock: <span style='color:#3ddc84'>livre" in h
+    assert f"gpu.lock: <span style='color:{COLORS[Level.YELLOW]}'>D (bench) há 40min" in h
+    assert f"sketchup.lock: <span style='color:{COLORS[Level.GREEN]}'>livre" in h
     assert "r1 2 · r2 1" in h
     assert "esperando: aguarda veredito visual" in h and "atualizado há 5min" in h
 
