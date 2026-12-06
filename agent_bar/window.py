@@ -862,6 +862,7 @@ class Bar(QWidget):
         lay.setContentsMargins(16, 6, 12, 6)
         lay.setSpacing(14)
         self.agent_boxes: dict[str, QWidget] = {}
+        self._local_live: dict[str, bool] = {}                                   # Ollama/Codex: conexao real vista no ultimo snapshot
         for name in ("Claude", "GitHub", *LOCAL_AGENTS):
             icon = StatusIcon(name)
             lb = QLabel(name)
@@ -995,6 +996,8 @@ class Bar(QWidget):
         for w in (*self.labels.values(), *self.icons.values()):
             w.setVisible(not mini and p.show["agents"])
         self.pr.setVisible(not mini and shown["prs"])
+        for name, box in self.agent_boxes.items():                               # segue minimizar e a preferencia "agentes"
+            box.setVisible(self._local_live.get(name, False) and not mini and shown["agents"])
         self.p2s_chip.setVisible(not mini and shown["sessions"])
         for w in (self.cockpit_btn, self.gear):
             w.setVisible(not mini)
@@ -1490,6 +1493,8 @@ class Bar(QWidget):
     def _apply_group_visibility(self) -> None:
         mini, shown = self.settings.minimized, self._shown()
         self.pr.setVisible(not mini and shown["prs"])
+        for name, box in self.agent_boxes.items():                               # segue minimizar e a preferencia "agentes"
+            box.setVisible(self._local_live.get(name, False) and not mini and shown["agents"])
         self.resources.setVisible(getattr(self, "_resources_visible", False) and not mini and shown["resources"])
         self.p2s_chip.setVisible(not mini and shown["sessions"])
         for c in self.session_chips.values():
@@ -1569,7 +1574,8 @@ class Bar(QWidget):
         self.gear.setText("DEMO" if s.observation.source == "demonstração" else "&#9881;")
         for a in s.local_agents():
             live = a.level is not Level.GRAY                                     # conectado/atencao; desligado ou ausente nao ocupa a barra
-            self.agent_boxes[a.name].setVisible(live and not self.settings.minimized)
+            self._local_live[a.name] = live
+            self._apply_group_visibility()
             self._apply_activity(a)
         for a in s.agents():
             self._apply_activity(a)

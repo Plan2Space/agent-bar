@@ -853,3 +853,22 @@ def test_ollama_and_codex_icons_show_only_with_real_connection_and_keep_activity
     ic = bar.icons["Ollama"]
     assert ic.level is Level.GREEN and ic.activity is Activity.IDLE and not ic.working        # conectado != trabalhando
     assert "nenhum modelo carregado" in ic.toolTip() and "conexão" in ic.toolTip()
+
+
+def test_local_agent_boxes_follow_minimize_and_the_agents_preference_without_a_new_snapshot(gui):  # noqa: F811
+    from agent_bar.models import AgentStatus, Level
+    bar, app, tmp = gui
+    s = snap(tmp)
+    s.ollama = AgentStatus("Ollama", Level.GREEN, "Conectado", "servidor local :11434 respondeu")
+    bar.on_snapshot(s)
+    box = bar.agent_boxes["Ollama"]
+    assert box.isVisibleTo(bar)
+    bar.settings.minimized = True
+    bar._apply_group_visibility()
+    assert not box.isVisibleTo(bar)
+    bar.settings.minimized = False
+    bar._apply_group_visibility()
+    assert box.isVisibleTo(bar)
+    bar.settings.bar_mode, bar.settings.show_agents = "custom", False                   # a preferencia so vale no modo personalizado
+    bar._apply_group_visibility()
+    assert not box.isVisibleTo(bar)
