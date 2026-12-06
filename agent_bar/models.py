@@ -100,6 +100,7 @@ class Snapshot:
     backlog: dict[str, int | None] = field(default_factory=dict)
     backlog_error: str | None = None
     backlog_synced: str | None = None                  # ISO UTC da ultima leitura bem-sucedida
+    activity: dict = field(default_factory=dict)       # nome do agente -> activity.AgentActivity (separado da conexao)
     p2s: object | None = None                          # p2s_sessions.P2SView (sessoes + locks), so leitura
 
     def agents(self) -> list[AgentStatus]:
