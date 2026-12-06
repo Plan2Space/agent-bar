@@ -8,26 +8,28 @@ Regras herdadas:
 - OBS-R3 / MC-R18: amostra vencida = STALE (com a idade); ausente = UNKNOWN.
 - Estado nunca só por cor: todo indicador tem palavra.
 
-Este módulo traz ActivityRing, StatusIndicator, ResourceMeter, WorkflowProgress e LockIndicator. AgentIcon, SessionChip,
-SessionCard, ExecutorChip e TraceWaterfall vêm na MC-01b.
+Este módulo traz ActivityRing, StatusIndicator, ResourceMeter, WorkflowProgress, LockIndicator (MC-01a) e AgentIcon,
+SessionChip, SessionCard e ExecutorChip (MC-01b). O TraceWaterfall vem com o MC-11, quando existir o modelo de spans.
 """
 from __future__ import annotations
 
 import math
+import os
 import weakref
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
+from pathlib import Path
 
 from PySide6.QtCore import QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import QSizePolicy, QWidget
+from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPixmap
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 from agent_bar.activity import LABEL, SPINNING, WAITING, Activity, elapsed_text
 from agent_bar.cockpit.ui.theme.qt import manager
 
 # ------------------------------------------------------------------------------------------------ tema vivo
 _LIVE: "weakref.WeakSet[QWidget]" = weakref.WeakSet()
-_HOOKED_ON: list = []                                                         # gerenciadores que já têm o gancho
+_HOOKED_ON: "weakref.WeakSet" = weakref.WeakSet()                              # gerenciadores que já têm o gancho
 
 
 def _repaint_all(_theme) -> None:
@@ -42,9 +44,9 @@ def _themed(widget: QWidget) -> None:
     """Registra o widget para repintar quando o tema mudar (sem guardar referência forte)."""
     _LIVE.add(widget)
     mgr = manager()
-    if not any(m is mgr for m in _HOOKED_ON):
+    if mgr not in _HOOKED_ON:
         mgr.on_change(_repaint_all)
-        _HOOKED_ON.append(mgr)
+        _HOOKED_ON.add(mgr)
 
 
 def _color(role: str) -> QColor:
@@ -292,9 +294,9 @@ def progress_model(steps: list[tuple[str, StepState]] | None = None, current: fl
         return ProgressModel(frac, f"{round(frac * 100)}% ({_num(current)}/{_num(total)} {unit})")
     if steps:
         done = sum(1 for _, s in steps if s is StepState.DONE)
-        failed = next((name for name, s in steps if s is StepState.FAILED), None)
-        if failed:
-            return ProgressModel(done / len(steps), f"falha na etapa {done + 1} de {len(steps)}: {failed}")
+        fi = next((i for i, (_, s) in enumerate(steps) if s is StepState.FAILED), None)
+        if fi is not None:
+            return ProgressModel(done / len(steps), f"falha na etapa {fi + 1} de {len(steps)}: {steps[fi][0]}")
         if done == len(steps):
             return ProgressModel(1.0, f"{done} de {len(steps)} etapas concluídas")
         cur = next((name for name, s in steps if s is StepState.CURRENT), None)
@@ -322,7 +324,11 @@ class WorkflowProgress(QWidget):
     def set_progress(self, steps: list[tuple[str, StepState]] | None = None, current: float | None = None,
                      total: float | None = None, unit: str | None = None, active: bool = True) -> None:
         self.steps = list(steps or [])
-        self.model = progress_model(self.steps, current, total, unit)
+        self.set_model(progress_model(self.steps, current, total, unit), active)
+
+    def set_model(self, model: ProgressModel, active: bool = True) -> None:
+        """Aplica um `ProgressModel` já calculado (ex.: o da sessão)."""
+        self.model = model
         self.setToolTip(self.model.text)
         self.animating = self.model.fraction is None and active
         self._sync_timer()
@@ -392,3 +398,314 @@ class LockIndicator(StatusIndicator):
 
     def pill(self) -> tuple[str, str]:
         return self._model
+
+
+# ================================================================================================ MC-01b
+STALE_HEARTBEAT_S = 120.0                                                     # sem heartbeat há mais que isto = STALE
+
+
+class Connectivity(Enum):
+    CONNECTED = "conectado"
+    FAILED = "falhou"
+    UNKNOWN = "desconhecido"
+
+
+CONNECT_ROLE = {Connectivity.CONNECTED: "success", Connectivity.FAILED: "danger", Connectivity.UNKNOWN: "text_muted"}
+
+
+def icons_dir() -> Path:
+    return Path(os.environ.get("AGENT_BAR_ICONS") or Path(os.environ.get("APPDATA", "")) / "agent_bar" / "icons")
+
+
+def logo_pixmap(name: str, size: int) -> QPixmap | None:
+    """Logo local do agente (`<icons>/<nome>.png`), nunca baixado em tempo de execução (MC-R03)."""
+    safe = "".join(ch for ch in name.lower() if ch.isalnum() or ch in "-_")
+    f = icons_dir() / f"{safe}.png"
+    if not safe or not f.is_file():
+        return None
+    pm = QPixmap(str(f))
+    return None if pm.isNull() else pm.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio,
+                                               Qt.TransformationMode.SmoothTransformation)
+
+
+# ------------------------------------------------------------------------------------------------ AgentIcon
+class AgentIcon(QWidget):
+    """Logo local do agente dentro do ActivityRing, com selo de conectividade (conectividade ≠ atividade, MC-R01).
+
+    Sem logo: monograma com a inicial. O selo tem o estado no tooltip, nunca só por cor."""
+
+    def __init__(self, name: str, size: int = 32, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.agent = name
+        self.connectivity = Connectivity.UNKNOWN
+        self.activity = Activity.IDLE
+        self.setFixedSize(size, size)
+        self.ring = ActivityRing(size, self)
+        self.ring.move(0, 0)
+        self.ring.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self._logo = logo_pixmap(name, int(size * 0.55))
+        _themed(self)
+        self._tip()
+
+    def set_state(self, connectivity: Connectivity, activity: Activity) -> None:
+        self.connectivity, self.activity = connectivity, activity
+        self.ring.set_state(activity)
+        self._tip()
+        self.update()
+
+    def _tip(self) -> None:
+        self.setToolTip(f"{self.agent}: {self.connectivity.value} · {LABEL[self.activity]}")
+
+    def paintEvent(self, _e) -> None:  # noqa: N802 (Qt)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+        if self._logo is not None:
+            p.drawPixmap((w - self._logo.width()) // 2, (h - self._logo.height()) // 2, self._logo)
+        else:
+            f = QFont(self.font())
+            f.setBold(True)
+            f.setPixelSize(max(8, int(h * 0.38)))
+            p.setFont(f)
+            p.setPen(_color("text"))
+            p.drawText(QRectF(self.rect()), Qt.AlignmentFlag.AlignCenter, self.agent[:1].upper())
+        d = max(6, w // 5)                                                    # selo de conectividade
+        p.setPen(QPen(_color("bg"), 1.5))
+        p.setBrush(_color(CONNECT_ROLE[self.connectivity]))
+        p.drawEllipse(QRectF(w - d - 1, h - d - 1, d, d))
+        p.end()
+
+
+# ------------------------------------------------------------------------------------------------ SessionChip / Card
+@dataclass(frozen=True)
+class SessionView:
+    """O que a UI sabe de uma sessão. Campo `None`/vazio = desconhecido: não aparece, nunca é preenchido por palpite."""
+    id: str
+    name: str
+    state: Activity = Activity.UNKNOWN
+    letter: str | None = None
+    goal: str | None = None
+    agents: tuple[str, ...] = ()
+    model: str | None = None
+    task: str | None = None
+    stage: str | None = None
+    started: float | None = None                       # epoch s
+    progress: ProgressModel | None = None
+    waiting_reason: str | None = None
+    heartbeat_age_s: float | None = None
+    resources: tuple[str, ...] = ()
+    depends_on: tuple[str, ...] = ()
+    artifacts: tuple[str, ...] = ()
+    links: tuple[str, ...] = ()                         # PRs/issues
+    source: str = "heartbeat"                           # heartbeat | checkpoint | demonstração
+    extra: dict = field(default_factory=dict, compare=False)
+
+
+def effective_state(v: SessionView, stale_s: float = STALE_HEARTBEAT_S) -> Activity:
+    """Heartbeat vencido rebaixa um estado ativo para STALE (OBS-R3); ausente não inventa nada."""
+    if v.heartbeat_age_s is not None and v.heartbeat_age_s > stale_s and (v.state in SPINNING or v.state in WAITING):
+        return Activity.STALE
+    return v.state
+
+
+def session_elapsed(v: SessionView, now: float) -> str:
+    return elapsed_text(None if v.started is None else max(0.0, now - v.started))
+
+
+@dataclass(frozen=True)
+class ChipModel:
+    letter: str
+    text: str
+    tooltip: str
+    role: str
+    state: Activity
+
+
+def session_chip_model(v: SessionView, now: float, max_chars: int = 18) -> ChipModel:
+    st = effective_state(v)
+    elapsed = session_elapsed(v, now)
+    text = f"{v.name} {elapsed}" if v.started is not None else v.name
+    if len(text) > max_chars:                                                 # encurta o nome, nunca o tempo
+        keep = max(3, max_chars - len(elapsed) - 2) if v.started is not None else max_chars - 1
+        text = f"{v.name[:keep]}… {elapsed}" if v.started is not None else v.name[:keep] + "…"
+    lines = [f"{v.name} ({v.id})", status_model(st)[0]]
+    for label, val in (("tarefa", v.task), ("modelo", v.model), ("etapa", v.stage), ("espera", v.waiting_reason)):
+        if val:
+            lines.append(f"{label}: {val}")
+    if v.progress is not None:
+        lines.append(v.progress.text)
+    if v.heartbeat_age_s is not None:
+        lines.append(f"heartbeat há {elapsed_text(v.heartbeat_age_s)}")
+    if v.source == "demonstração":
+        lines.append("DEMONSTRAÇÃO")
+    return ChipModel((v.letter or v.name[:1]).upper(), text, "\n".join(lines), status_model(st)[1], st)
+
+
+def card_rows(v: SessionView, now: float) -> list[tuple[str, str]]:
+    """Linhas do corpo expandido. Só campos conhecidos (MC-R10)."""
+    rows: list[tuple[str, str]] = []
+    pairs = (("Objetivo", v.goal), ("Agentes", ", ".join(v.agents)), ("Modelo", v.model), ("Tarefa atual", v.task),
+             ("Etapa", v.stage), ("Tempo decorrido", session_elapsed(v, now) if v.started is not None else None),
+             ("Recursos", ", ".join(v.resources)), ("Depende de", ", ".join(v.depends_on)),
+             ("Motivo da espera", v.waiting_reason),
+             ("Último heartbeat", f"há {elapsed_text(v.heartbeat_age_s)}" if v.heartbeat_age_s is not None else None),
+             ("Artefatos", ", ".join(v.artifacts)), ("PRs/issues", ", ".join(v.links)))
+    for label, val in pairs:
+        if val:
+            rows.append((label, val))
+    if v.source != "heartbeat":
+        rows.append(("Origem", v.source))
+    return rows
+
+
+class SessionChip(QWidget):
+    """Chip clicável de uma sessão ativa: letra, nome curto, cronômetro. O clique emite `clicked(session_id)`."""
+
+    def __init__(self, view: SessionView, on_click=None, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.view = view
+        self.on_click = on_click
+        self.model = session_chip_model(view, 0.0)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedHeight(26)
+        _themed(self)
+        self.tick(0.0)
+
+    def tick(self, now: float) -> None:
+        self.model = session_chip_model(self.view, now)
+        self.setToolTip(self.model.tooltip)
+        self.setFixedWidth(self.fontMetrics().horizontalAdvance(self.model.text) + 44)
+        self.update()
+
+    def mouseReleaseEvent(self, e) -> None:  # noqa: N802 (Qt)
+        if e.button() == Qt.MouseButton.LeftButton and self.on_click:
+            self.on_click(self.view.id)
+        super().mouseReleaseEvent(e)
+
+    def paintEvent(self, _e) -> None:  # noqa: N802 (Qt)
+        c = _color(self.model.role)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        p.setPen(QPen(c, 1))
+        p.setBrush(_color("surface"))
+        p.drawRoundedRect(r, 6, 6)
+        badge = QRectF(4, 4, r.height() - 7, r.height() - 7)
+        fill = QColor(c)
+        fill.setAlpha(60)
+        p.setBrush(fill)
+        p.drawRoundedRect(badge, 4, 4)
+        p.setPen(_color("text"))
+        p.drawText(badge, Qt.AlignmentFlag.AlignCenter, self.model.letter)
+        p.drawText(QRectF(badge.right() + 6, 0, r.width() - badge.right() - 8, r.height()),
+                   Qt.AlignmentFlag.AlignVCenter, self.model.text)
+        p.end()
+
+
+class SessionCard(QWidget):
+    """Card de sessão: cabeçalho (letra, nome, estado, tempo), barra de progresso e corpo expansível."""
+
+    def __init__(self, view: SessionView, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.view = view
+        self.expanded = False
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 8, 10, 8)
+        head = QHBoxLayout()
+        self.title = QLabel()
+        self.title.setTextFormat(Qt.TextFormat.PlainText)
+        self.status = StatusIndicator(Activity.UNKNOWN)
+        self.toggle = QPushButton("▸")
+        self.toggle.setFixedWidth(24)
+        self.toggle.setToolTip("Expandir / recolher")
+        self.toggle.clicked.connect(self._on_toggle)                          # método (não lambda): não prende o card
+        head.addWidget(self.title, 1)
+        head.addWidget(self.status)
+        head.addWidget(self.toggle)
+        self.sub = QLabel()
+        self.sub.setTextFormat(Qt.TextFormat.PlainText)
+        self.bar = WorkflowProgress()
+        self.body = QLabel()
+        self.body.setTextFormat(Qt.TextFormat.PlainText)
+        self.body.setWordWrap(True)
+        self.body.setVisible(False)
+        lay.addLayout(head)
+        lay.addWidget(self.sub)
+        lay.addWidget(self.bar)
+        lay.addWidget(self.body)
+        _themed(self)
+        self.update_view(view, 0.0)
+
+    def update_view(self, view: SessionView, now: float) -> None:
+        self.view = view
+        st = effective_state(view)
+        self.title.setText(f"{(view.letter or view.name[:1]).upper()}  {view.name}"
+                           + (f"   {session_elapsed(view, now)}" if view.started is not None else ""))
+        self.status.set_state(st)
+        self.sub.setText(" · ".join(x for x in (", ".join(view.agents), view.goal, view.task) if x))
+        self.sub.setVisible(bool(self.sub.text()))
+        active = st in SPINNING
+        self.bar.set_model(view.progress if view.progress is not None else progress_model(), active)
+        self.body.setText("\n".join(f"{k}: {v}" for k, v in card_rows(view, now)))
+        self.update()
+
+    def _on_toggle(self, *_checked) -> None:
+        self.set_expanded(not self.expanded)
+
+    def set_expanded(self, on: bool) -> None:
+        self.expanded = on
+        self.body.setVisible(on)
+        self.toggle.setText("▾" if on else "▸")
+
+    def paintEvent(self, _e) -> None:  # noqa: N802 (Qt)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        p.setPen(QPen(_color(status_model(effective_state(self.view))[1]), 1))
+        p.setBrush(_color("surface"))
+        p.drawRoundedRect(r, 8, 8)
+        p.end()
+
+
+# ------------------------------------------------------------------------------------------------ ExecutorChip
+class ExecPhase(Enum):
+    OPEN = "processo aberto"
+    LOADED = "modelo carregado"
+    EXECUTING = "executando"
+
+
+def executor_chip_model(label: str, phase: ExecPhase, elapsed_s: float | None, session: str | None = None,
+                        max_chars: int = 18) -> ChipModel:
+    """Só EXECUTING é atividade (anel gira). Sessão desconhecida é dita, nunca adivinhada (MC-R07)."""
+    t = elapsed_text(elapsed_s)
+    text = f"{label} {t}" if phase is ExecPhase.EXECUTING else f"{label} · {phase.value}"
+    if len(text) > max_chars:
+        keep = max(3, max_chars - len(t) - 2)
+        text = f"{label[:keep]}… {t}" if phase is ExecPhase.EXECUTING else text[:max_chars - 1] + "…"
+    tip = f"{label} — {phase.value}" + (f" há {t}" if phase is ExecPhase.EXECUTING else "") \
+        + f"\nsessão: {session or 'desconhecida'}"
+    state = Activity.RUNNING if phase is ExecPhase.EXECUTING else Activity.IDLE
+    return ChipModel(label[:1].upper(), text, tip, status_model(state)[1], state)
+
+
+class ExecutorChip(QWidget):
+    """Executor do motor: anel (gira só executando) + nome curto + tempo; tooltip com fase e sessão."""
+
+    def __init__(self, label: str, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.label = label
+        h = QHBoxLayout(self)
+        h.setContentsMargins(2, 0, 2, 0)
+        h.setSpacing(4)
+        self.ring = ActivityRing(16, self)
+        self.text = QLabel()
+        self.text.setTextFormat(Qt.TextFormat.PlainText)
+        h.addWidget(self.ring)
+        h.addWidget(self.text)
+        self.set_run(ExecPhase.OPEN, None)
+
+    def set_run(self, phase: ExecPhase, elapsed_s: float | None, session: str | None = None) -> None:
+        m = executor_chip_model(self.label, phase, elapsed_s, session)
+        self.text.setText(m.text)
+        self.setToolTip(m.tooltip)
+        self.ring.set_state(m.state)
