@@ -675,3 +675,74 @@ def test_bar_labels_keep_light_text_when_a_light_theme_is_applied(gui):  # noqa:
         app.setStyleSheet(old[1])
         app.setFont(old[2])
         app.processEvents()
+
+
+def _lum(c) -> float:
+    def ch(v: int) -> float:
+        x = v / 255
+        return x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4
+    return 0.2126 * ch(c.red()) + 0.7152 * ch(c.green()) + 0.0722 * ch(c.blue())
+
+
+def _contrast(a, b) -> float:
+    la, lb = sorted((_lum(a), _lum(b)), reverse=True)
+    return (la + 0.05) / (lb + 0.05)
+
+
+def test_every_bar_label_is_readable_in_every_theme_and_mode(gui):  # noqa: F811
+    """Contraste >= 4,5:1 do texto de cada rotulo da barra contra o fundo, em todos os temas e modos (regressao do marrom sobre escuro)."""
+    import re
+
+    from PySide6.QtGui import QColor
+    from PySide6.QtWidgets import QLabel
+
+    from agent_bar import host_telemetry as H
+    from agent_bar.cockpit.ui.mission import SessionChip
+    from agent_bar.cockpit.ui.theme import catalog as C
+    from agent_bar.cockpit.ui.theme import qt as Q
+    bar, app, tmp = gui
+    s = snap(tmp)
+    s.host = H.HostSample(taken_s=1.0, cpu_pct=30.0, ram_used_mib=1024.0, ram_total_mib=4096.0)
+    bar.on_snapshot(s)
+    bar.show()
+    # fundo da barra: QColor(20, 20, 24, 225) sobre o PIOR caso (area de trabalho branca) = a cor mais clara que o texto enfrentaria
+    a = 225 / 255
+    bg = QColor(round(20 * a + 255 * (1 - a)), round(20 * a + 255 * (1 - a)), round(24 * a + 255 * (1 - a)))
+    store = {"key": C.DEFAULT}
+    mgr = Q.ThemeManager(load_key=lambda: store["key"], save_key=lambda k: store.update(key=k), app=app)
+    old = (app.palette(), app.styleSheet(), app.font())
+    bad: list[str] = []
+    checked = 0
+    try:
+        for theme in C.THEMES:
+            mgr.apply(theme)
+            for mode in ("compact", "normal", "full", "custom"):
+                bar.set_mode(mode)
+                app.processEvents()
+                for lb in bar.findChildren(QLabel):
+                    if not lb.isVisibleTo(bar) or not lb.text():
+                        continue
+                    p = lb.parent()
+                    inside_chip = False
+                    while p is not None and p is not bar:
+                        inside_chip = inside_chip or isinstance(p, SessionChip) or type(p).__name__ in ("EngineChip", "StatusIcon")
+                        p = p.parent()
+                    if inside_chip:                                                  # chips tem fundo proprio (claro, com texto escuro do tema)
+                        continue
+                    m = re.search(r"(?<![-\w])color\s*:\s*([^;]+)", lb.styleSheet())
+                    color = QColor(m.group(1).strip()) if m else lb.palette().windowText().color()
+                    if not color.isValid():
+                        bad.append(f"{theme.key}/{mode}: cor invalida em {lb.text()[:20]!r}")
+                        continue
+                    checked += 1
+                    if _contrast(color, bg) < 4.5:
+                        bad.append(f"{theme.key}/{mode}: {lb.text()[:24]!r} {color.name()} sobre fundo = {_contrast(color, bg):.1f}:1")
+    finally:
+        mgr.apply(C.get(C.DEFAULT))
+        mgr.close()
+        app.setPalette(old[0])
+        app.setStyleSheet(old[1])
+        app.setFont(old[2])
+        app.processEvents()
+    assert checked > 20, "o teste precisa ter olhado rotulos de verdade"
+    assert not bad, "\n".join(bad[:12])
