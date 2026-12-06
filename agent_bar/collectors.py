@@ -138,8 +138,27 @@ def is_claude(p: Proc) -> bool:
     return p.name.lower() in ("claude.exe", "claude")
 
 
+ACTIVE_WINDOW_S = 30.0
+
+
+def claude_projects_dir() -> Path:
+    base = os.environ.get("CLAUDE_CONFIG_DIR") or str(Path.home() / ".claude")
+    return Path(base) / "projects"
+
+
+def claude_active_sessions(projects: Path | None = None, now: float | None = None, window_s: float = ACTIVE_WINDOW_S) -> int | None:
+    """Sessoes do Claude Code ESCREVENDO agora: transcricoes `projects/*/*.jsonl` alteradas nos ultimos `window_s`.
+    E a unica fonte real de "esta trabalhando" (o Claude grava a transcricao a cada passo). None = pasta ilegivel."""
+    root = projects or claude_projects_dir()
+    t = time.time() if now is None else now
+    try:
+        return sum(1 for f in root.glob("*/*.jsonl") if t - f.stat().st_mtime <= window_s)
+    except OSError:
+        return None
+
+
 def collect_claude(procs: list[Proc] | None, installed: Callable[[], bool] = lambda: bool(shutil.which("claude")),
-                   login: bool | None = None) -> AgentStatus:
+                   login: bool | None = None, active: int | None = None) -> AgentStatus:
     """Claude Code nesta maquina. COR = conexao: verde logado, vermelho sem login, cinza sem CLI ou sem leitura.
     Sessoes interativas vivas e auxiliares do app Desktop aparecem no detalhe; nenhuma delas vira "trabalhando" por
     suposicao (nao ha fonte que diga o que uma sessao esta fazendo)."""
@@ -158,6 +177,9 @@ def collect_claude(procs: list[Proc] | None, installed: Callable[[], bool] = lam
     if login is False:
         return AgentStatus("Claude", Level.RED, "Sem login", "CLI sem credencial valida: rode `claude auth login`" + extra)
     if login is True:
+        if active:                                                            # transcricao gravada agora = trabalhando de fato
+            return AgentStatus("Claude", Level.BLUE, "Trabalhando",
+                               f"{active} sessao(oes) gravando agora (ultimos {int(ACTIVE_WINDOW_S)}s); logado (claude.ai)" + extra)
         return AgentStatus("Claude", Level.GREEN, "Conectado", "logado (claude.ai)" + extra)
     if sessions:                                                              # vivo, mas o login nao foi confirmado: atencao, nunca verde
         return AgentStatus("Claude", Level.YELLOW, "Sessao interativa", "Claude Code vivo; login nao confirmado" + extra)
@@ -399,7 +421,7 @@ def collect_snapshot(procs_fn=list_processes, gh=run_gh, cache: GithubCache | No
     """Uma coleta completa. Chamar FORA da thread de UI."""
     n = _now(now)
     t = targets or load_targets()
-    claude = collect_claude(procs_fn(), login=claude_login() if claude_login else None)
+    claude = collect_claude(procs_fn(), login=claude_login() if claude_login else None, active=claude_active_sessions())
     bfetch = lambda: collect_board(gh, t, now=n)  # noqa: E731
     board = backlog_cache.get(f"board:{t.org}/{t.project}", bfetch) if backlog_cache else bfetch()     # falha = erro na tela, sem numero antigo
     counts = {k: v for k, v in board.counts.items() if k != "(sem status)"}

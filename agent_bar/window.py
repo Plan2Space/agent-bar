@@ -111,7 +111,8 @@ LOGO_PAINTERS = {"Claude": _logo_claude, "GitHub": _logo_orbit}
 
 
 class StatusIcon(QWidget):
-    """Bolinha na cor da CONEXAO (verde conectado, cinza desconectado/sem integracao, ambar atencao, vermelho erro); TRABALHANDO = o logo animado do agente."""
+    """Logo do agente SEMPRE visivel (PNG do dono em %APPDATA%\\agent_bar\\icons ou o desenho padrao) + selo na cor da CONEXAO
+    (verde conectado, cinza sem integracao, ambar atencao, vermelho erro); TRABALHANDO = anel girando em volta do logo."""
     SIZE = 22
 
     def __init__(self, name: str, parent: QWidget | None = None):
@@ -128,18 +129,26 @@ class StatusIcon(QWidget):
     def paintEvent(self, _e) -> None:                                           # noqa: N802
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        if self.working:
-            logo = custom_logo(self.name)
-            if logo is not None:
-                p.setOpacity(0.55 + 0.45 * abs(math.sin(self.phase * 0.25)))
-                p.drawPixmap(self.rect(), logo)
-            else:
-                LOGO_PAINTERS[self.name](p, float(self.SIZE), self.phase, AGENT_COLOR[self.name])
+        size = float(self.SIZE)
+        inner = size * 0.64                                                     # o logo fica dentro do anel
+        off = (size - inner) / 2
+        logo = custom_logo(self.name)
+        p.save()
+        if logo is not None:
+            p.drawPixmap(QRectF(off, off, inner, inner).toRect(), logo)
         else:
-            d = self.SIZE * 0.52
+            p.translate(off, off)
+            LOGO_PAINTERS[self.name](p, inner, self.phase if self.working else 0, AGENT_COLOR[self.name])
+        p.restore()
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        if self.working:                                                        # TRABALHANDO: anel girando em volta do logo
+            p.setPen(_pen(COLORS[Level.BLUE], size * 0.1))
+            p.drawArc(QRectF(size * 0.06, size * 0.06, size * 0.88, size * 0.88), -(self.phase * 24 % 360) * 16, 270 * 16)
+        else:                                                                   # parado: selo pequeno com a cor da conexao
+            d = size * 0.32
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(COLORS[self.level]))
-            p.drawEllipse(QRectF((self.SIZE - d) / 2, (self.SIZE - d) / 2, d, d))
+            p.drawEllipse(QRectF(size - d - 0.5, size - d - 0.5, d, d))
         p.end()
 
 
