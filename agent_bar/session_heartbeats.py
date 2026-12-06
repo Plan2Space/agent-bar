@@ -17,6 +17,7 @@ from agent_bar.cockpit.ui.mission import SessionView, progress_model
 
 SCHEMA = "session_heartbeat/1.0"
 EVENT_TYPE = "SESSION_HEARTBEAT"
+SHOW_WITHIN_S = 24 * 3600.0                        # heartbeat mais velho que isto não é usado (sessão morta); cai no checkpoint
 MAX_ROWS = 5000                                    # só os mais recentes: o banco cresce sem retenção (seguimento no runtime)
 _STATES = {a.name: a for a in Activity}
 
@@ -85,9 +86,15 @@ def heartbeat_view(rec: dict, now: dt.datetime) -> SessionView:
         links=_strs(rec.get("links")), source="heartbeat")
 
 
-def merge_views(checkpoint: list[SessionView], heartbeats: dict[str, dict] | None, now: dt.datetime) -> list[SessionView]:
-    """Heartbeat vence o checkpoint da MESMA sessão (id igual); sessão só com heartbeat aparece; o resto cai no checkpoint."""
-    hb = {sid.strip(): rec for sid, rec in (heartbeats or {}).items()}
+def merge_views(checkpoint: list[SessionView], heartbeats: dict[str, dict] | None, now: dt.datetime,
+                max_age_s: float = SHOW_WITHIN_S) -> list[SessionView]:
+    """Heartbeat vence o checkpoint da MESMA sessão (id igual); sessão só com heartbeat aparece; o resto cai no checkpoint.
+    Heartbeat mais velho que `max_age_s` é ignorado (o runtime ainda não tem retenção): sessão morta não ocupa a tela."""
+    hb = {}
+    for sid, rec in (heartbeats or {}).items():
+        at = _ts(rec.get("ts"))
+        if at is not None and (now - at).total_seconds() <= max_age_s:
+            hb[sid.strip()] = rec
     out: list[SessionView] = []
     seen: set[str] = set()
     for v in checkpoint:

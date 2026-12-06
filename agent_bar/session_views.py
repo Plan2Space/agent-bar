@@ -45,5 +45,5 @@ def bar_sessions(view: P2SView | None, now: dt.datetime | None = None,
     rows = [] if view is None or view.error else [r for r in view.sessions
                                                    if r.state != "concluída" and (t - r.updated).total_seconds() <= SHOW_WITHIN_S]
     live = merge_views([to_view(r, t) for r in rows], heartbeats, t)
-    live = [v for v in live if v.state is not Activity.IDLE or v.source == "heartbeat" and (v.heartbeat_age_s or 0) <= SHOW_WITHIN_S]
+    live = [v for v in live if v.state is not Activity.IDLE]                  # ociosa/concluída não ocupa a faixa (fica no painel)
     return live[:CHIP_MAX], max(0, len(live) - CHIP_MAX)

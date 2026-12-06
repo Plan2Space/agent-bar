@@ -72,3 +72,18 @@ def test_merge_heartbeat_wins_checkpoint_is_the_fallback():
     assert by["P2S-S1-A-RENDER"].source == "heartbeat" and by["P2S-S1-B-GATES"].source == "checkpoint"
     assert by["ONLY-HB"].source == "heartbeat" and len(out) == 3
     assert [v.id for v in merge_views([cp_a], None, NOW)] == ["P2S-S1-A-RENDER"]
+
+
+def test_dead_heartbeats_are_ignored_and_fall_back_to_the_checkpoint():
+    cp = SessionView(id="P2S-S1-A-RENDER", name="RENDER", state=Activity.UNKNOWN, source="checkpoint")
+    old = _rec(ts="2026-12-03T12:00:00Z")                                     # 3 dias antes de NOW
+    out = merge_views([cp], {"P2S-S1-A-RENDER": old, "GONE": _rec(session_id="GONE", ts="2026-12-03T12:00:00Z")}, NOW)
+    assert [(v.id, v.source) for v in out] == [("P2S-S1-A-RENDER", "checkpoint")]
+
+
+def test_bar_strip_hides_old_running_and_idle_heartbeats():
+    from agent_bar.session_views import bar_sessions
+    hbs = {"OLD": _rec(session_id="OLD", ts="2026-12-03T12:00:00Z"), "IDLE": _rec(session_id="IDLE", activity_state="IDLE"),
+           "LIVE": _rec(session_id="LIVE", ts="2026-12-06T12:00:20Z")}
+    rows, extra = bar_sessions(None, NOW, hbs)
+    assert [v.id for v in rows] == ["LIVE"] and extra == 0
