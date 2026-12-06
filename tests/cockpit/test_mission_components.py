@@ -210,7 +210,7 @@ def test_chip_shows_name_and_time_and_never_cuts_the_time():
 
 def test_chip_without_start_shows_no_clock_and_unknown_fields_are_absent():
     m = M.session_chip_model(_view(started=None), NOW)
-    assert m.text == "Render Final" and "tarefa" not in m.tooltip and "modelo" not in m.tooltip
+    assert m.text == "Render Final —" and "tarefa" not in m.tooltip and "modelo" not in m.tooltip
 
 
 def test_chip_tooltip_carries_task_model_stage_wait_heartbeat_and_demo_mark():
