@@ -177,7 +177,7 @@ def build_waterfall(spans: list[dict[str, Any]], now: dt.datetime) -> Waterfall:
     return w
 
 
-_COLOR = {"ok": "#3ddc84", "failed": "#ff6b6d", "cancelled": "#ffc233", "unknown": "#9aa5b5", "live": "#8fb4ff", "stale": "#9aa5b5"}
+_COLOR = {"ok": "rgb(61,220,132)", "failed": "rgb(255,107,109)", "cancelled": "rgb(255,194,51)", "unknown": "rgb(154,165,181)", "live": "rgb(143,180,255)", "stale": "rgb(154,165,181)"}
 
 
 def _fmt(s: float | None) -> str:
@@ -187,27 +187,27 @@ def _fmt(s: float | None) -> str:
 def waterfall_html(w: Waterfall, bar_px: int = 220) -> str:
     """HTML do painel. Nenhum texto do arquivo entra sem `html.escape`; a barra cheia (caminho crítico) tem contorno branco."""
     if not w.rows:
-        return f"<span style='color:#9aa5b5'>{html.escape(w.note)}</span>"
+        return f"<span style='color:rgb(154,165,181)'>{html.escape(w.note)}</span>"
     out = [f"<b>Cascata</b> · total {_fmt(w.total_s)} · caminho crítico {_fmt(w.critical_s)}"
-           " <span style='color:#9aa5b5'>(tempo simultâneo não é somado)</span>"]
+           " <span style='color:rgb(154,165,181)'>(tempo simultâneo não é somado)</span>"]
     for r in w.rows[:MAX_ROWS]:
         pad = int(r.left * bar_px)
         width = max(2, int(r.width * bar_px)) if r.duration_s is not None else 2
-        edge = "border:1px solid #fff;" if r.critical else ""
+        edge = "border:1px solid white;" if r.critical else ""
         label = html.escape(r.name + (f" · {r.camera}" if r.camera else "") + (f" · {r.vray_mode}" if r.vray_mode else ""))
-        out.append("&nbsp;" * (2 * r.depth) + f"{label} <span style='color:#9aa5b5'>{_fmt(r.duration_s)}"
+        out.append("&nbsp;" * (2 * r.depth) + f"{label} <span style='color:rgb(154,165,181)'>{_fmt(r.duration_s)}"
                    f"{'' if r.state in ('ok', 'failed') else ' · ' + {'live': 'em curso', 'stale': 'sem confirmação', 'cancelled': 'cancelado', 'unknown': 'sem resultado'}[r.state]}</span><br>"
                    f"<span style='display:inline-block;margin-left:{pad}px;width:{width}px;height:6px;background:{_COLOR[r.state]};{edge}'></span>")
     if len(w.rows) > MAX_ROWS:
-        out.append(f"<span style='color:#9aa5b5'>+{len(w.rows) - MAX_ROWS} linha(s) não mostradas</span>")
+        out.append(f"<span style='color:rgb(154,165,181)'>+{len(w.rows) - MAX_ROWS} linha(s) não mostradas</span>")
     modes = " · ".join(f"{m.upper() if m != 'unknown' else 'modo desconhecido'} {_fmt(v)}" for m, v in w.by_mode.items())
     out.append(f"CPU × GPU (render, união): {modes}")
     if w.cameras:
         out.append("Por câmera: " + html.escape(" · ".join(f"{c} {d:.1f} s ({m})" for c, d, m in w.cameras[:8])))
     if w.percentile_note:
-        out.append(f"<span style='color:#9aa5b5'>{html.escape(w.percentile_note)}</span>")
+        out.append(f"<span style='color:rgb(154,165,181)'>{html.escape(w.percentile_note)}</span>")
     if w.note:
-        out.append(f"<span style='color:#ffc233'>{html.escape(w.note)}</span>")
+        out.append(f"<span style='color:rgb(255,194,51)'>{html.escape(w.note)}</span>")
     return "<br>".join(out)
 
 
