@@ -945,3 +945,22 @@ def test_locks_card_states_free_busy_and_unread():
     assert lock_states(P2SView(root="x", error="sem pasta"), now)[0][1] == "sem leitura"
     extra = lock_states(P2SView(root="x", locks=[LockRow("other.lock", "S2", now)]), now)
     assert extra[-1][0] == "other.lock" and extra[-1][1] == "ocupado"
+
+
+def test_bar_wider_than_a_narrow_secondary_monitor_shrinks_and_stays_on_it(gui, monkeypatch):  # noqa: F811
+    """Multi-monitor/DPI: saved x on a 864 px logical (1080 px physical, 1.25) portrait monitor; the width was computed on the big one."""
+    from agent_bar import geometry as geo
+    from agent_bar import window as W
+    bar, app, tmp = gui
+    bar.on_snapshot(snap(tmp))
+    small = geo.Rect(3840, 0, 864, 1536)
+    monkeypatch.setattr(W, "screen_bounds", lambda: [geo.Rect(0, 0, 2560, 1440), small])
+    bar.settings.bar_w = 0
+    bar.resize(1462, 65)                                                          # largura herdada do monitor grande
+    bar.move(small.left, 577)
+    bar._reclamp()
+    assert bar.width() <= small.width - W.SCREEN_MARGIN
+    assert small.left <= bar.x() and bar.x() + bar.width() <= small.right
+    bar.settings.bar_w = 1313                                                     # largura guardada para o monitor grande
+    bar._reclamp()
+    assert bar.width() <= small.width - W.SCREEN_MARGIN and bar.x() + bar.width() <= small.right
