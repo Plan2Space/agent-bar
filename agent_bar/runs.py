@@ -16,7 +16,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from agent_bar.trace_view import read_engine_spans
+from agent_bar.trace_view import SPANS_FILE, read_engine_spans
 
 SUPPORTED_MAJOR = "1"
 _SHA_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -177,9 +177,17 @@ def _manifest_path(run_dir: Path) -> Path:
     return next((run_dir / n for n in MANIFEST_NAMES if (run_dir / n).exists()), run_dir / MANIFEST_NAMES[0])
 
 
+def _has_run_marker(d: Path) -> bool:
+    """Execucao = manifesto publicado OU spans.jsonl (o motor so grava o manifesto no fim; render em curso so tem spans)."""
+    return any((d / n).exists() for n in (*MANIFEST_NAMES, SPANS_FILE))
+
+
 def read_run(run_dir: Path) -> RunView:
     mpath = _manifest_path(run_dir)
     m = _read_json(mpath)
+    if m is None and (run_dir / SPANS_FILE).is_file() and not mpath.exists():
+        return RunView(run_dir.name, "SEM_MANIFESTO", run_dir,
+                       problems=["manifesto ainda nao publicado (execucao em andamento ou interrompida); so os spans foram lidos"])
     if m is None:
         return RunView(run_dir.name, "MANIFEST_ILEGIVEL", run_dir, problems=[f"{mpath.name} ausente ou JSON invalido"])
     version = str(m.get("schema_version") or "")
@@ -263,10 +271,10 @@ def collect_runs(runs_dir: Path | None, limit: int = 10) -> RunsView:
         for d in runs_dir.iterdir():
             if not d.is_dir():
                 continue
-            if any((d / n).exists() for n in MANIFEST_NAMES):
+            if _has_run_marker(d):
                 dirs.append(d)
             else:
-                dirs += [e for e in d.iterdir() if e.is_dir() and any((e / n).exists() for n in MANIFEST_NAMES)]
+                dirs += [e for e in d.iterdir() if e.is_dir() and _has_run_marker(e)]
     except OSError as exc:
         return RunsView("sem_dados", f"pasta de execucoes ilegivel: {type(exc).__name__}", str(runs_dir))
     if not dirs:
