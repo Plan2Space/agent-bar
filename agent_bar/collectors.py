@@ -442,4 +442,5 @@ def collect_snapshot(procs_fn=list_processes, gh=run_gh, cache: GithubCache | No
     return Snapshot(at=n.isoformat(), claude=claude, github=github, backlog=counts, backlog_error=board.error,
                     backlog_synced=board.synced, observation=observation, pr_queue=pr_queue, runs=runs, board=board,
                     approvals=approvals, benchmark=benchmark, p2s=p2s,
-                    activity={"Claude": c_act, "GitHub": g_act})
+                    activity={"Claude": c_act, "GitHub": g_act},
+                    engines=act.engine_runs(procs))

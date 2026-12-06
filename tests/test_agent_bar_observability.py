@@ -283,3 +283,43 @@ def test_pr_links_are_rendered_only_for_github_urls():
     assert 'href="https://github.com/o/r/pull/1"' in html
     assert "javascript:" not in html and "file:///" not in html                              # nunca vira link clicavel
     assert "#2" in html and "#3" in html                                                     # mas o PR continua listado, como texto
+
+
+def test_timer_shows_under_spinning_logo_and_engine_chips_follow_processes(gui):  # noqa: F811
+    from agent_bar.activity import Activity, AgentActivity, EngineRun
+    from agent_bar.models import Level
+    bar, app, tmp = gui
+    s = _snap_with(tmp, claude=(Level.GREEN, "Conectado"), github=(Level.GREEN, "Conectado"))
+    now = time.time()
+    s.activity = {"Claude": AgentActivity(Activity.RUNNING, running=1, at=now), "GitHub": AgentActivity(Activity.IDLE, at=now)}
+    s.engines = [EngineRun("vray", "V-Ray", 7, now - 187)]
+    bar.on_snapshot(s)
+    bar._tick_clocks(now + 65)
+    assert not bar.clocks["Claude"].isHidden() and bar.clocks["GitHub"].isHidden()
+    assert bar.engine_chips["vray"].clock.text() == "4:12" and bar.clock_timer.isActive()
+    s.activity = {"Claude": AgentActivity(Activity.IDLE, at=now)}
+    s.engines = []
+    bar.on_snapshot(s)
+    assert bar.clocks["Claude"].isHidden() and not bar.engine_chips and not bar.clock_timer.isActive()
+
+
+def test_minimized_bar_shows_no_timers_engine_chips_or_sessions(gui, monkeypatch):  # noqa: F811
+    from agent_bar.activity import Activity, AgentActivity, EngineRun
+    from agent_bar.models import Level
+    bar, app, tmp = gui
+    monkeypatch.setenv("AGENT_BAR_SETTINGS", str(tmp / "settings.json"))          # toggle_minimized grava: nunca no arquivo real
+    s = _snap_with(tmp, claude=(Level.GREEN, "Conectado"))
+    now = time.time()
+    s.activity = {"Claude": AgentActivity(Activity.RUNNING, running=1, at=now)}
+    s.engines = [EngineRun(k, k, i, now) for i, k in enumerate(("sketchup", "vray", "blender", "ollama", "tests"))]
+    bar.settings.minimized = False
+    bar.on_snapshot(s)
+    assert [c.isHidden() for c in bar.engine_chips.values()] == [False, False, False, True, True]
+    assert bar.engines_more.text() == "+2" and "tests" in bar.engines_more.toolTip()
+    bar.toggle_minimized()
+    bar._tick_clocks()
+    try:
+        assert bar.clocks["Claude"].isHidden() and bar.p2s_chip.isHidden() and bar.engines_more.isHidden()
+        assert all(c.isHidden() for c in bar.engine_chips.values())
+    finally:
+        bar.toggle_minimized()

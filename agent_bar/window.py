@@ -14,6 +14,7 @@ from typing import Callable
 
 from PySide6.QtCore import (
     QEasingCurve,
+    QFileInfo,
     QPoint,
     QPointF,
     QPropertyAnimation,
@@ -34,6 +35,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication,
+    QFileIconProvider,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -52,7 +54,7 @@ from agent_bar import controls as ctl
 from agent_bar import geometry as geo
 from agent_bar import settings as cfg
 from agent_bar.activity import LABEL as ACT_LABEL
-from agent_bar.activity import SPINNING, WAITING, Activity, AgentActivity
+from agent_bar.activity import SPINNING, WAITING, Activity, AgentActivity, EngineRun, elapsed_text
 from agent_bar.core import AppCore, Worker  # noqa: F401 - Worker reexportado (compatibilidade)
 from agent_bar.inbox import Inbox, human_inbox, waited
 from agent_bar.models import Level, Snapshot
@@ -66,6 +68,8 @@ BTN_CSS = ("QPushButton{background:#2a2a30;color:#ddd;border:0;border-radius:6px
 
 AGENT_COLOR = {"Claude": "#d97757", "GitHub": "#e6e6e6"}
 BAR_W = 640
+ENGINE_MAX = 3                                                                   # chips do motor na faixa; o resto vira +N
+TIMER_CSS = f"color:{COLORS[Level.GRAY]};font-size:9px"                           # cronometro pequeno sob o icone
 _CUSTOM: dict[str, QPixmap | None] = {}
 
 
@@ -122,6 +126,61 @@ def agent_tooltip(a, act: AgentActivity) -> str:
     return "\n".join([f"{a.name} — conexão: {LEVEL_NAME[a.level]} ({a.label})",
                       f"atividade: {act.state.value} — {ACT_LABEL[act.state]}" + (f" · {act.running} em execução" if act.running else ""),
                       *act.lines, f"último heartbeat: {hb}", "clique para abrir o painel"])
+
+
+ENGINE_MONO = {"sketchup": "SU", "vray": "V", "blender": "B", "ollama": "AI", "tests": "T"}
+_EXE_ICON: dict[str, QPixmap | None] = {}
+
+
+def engine_pixmap(run: EngineRun, size: int = 18) -> QPixmap:
+    """Icone do proprio executavel (local, do Windows); sem executavel legivel, monograma desenhado."""
+    if run.exe not in _EXE_ICON:
+        pm = None
+        if run.exe and os.path.isfile(run.exe):
+            ic = QFileIconProvider().icon(QFileInfo(run.exe))
+            pm = None if ic.isNull() else ic.pixmap(size, size)
+        _EXE_ICON[run.exe] = pm
+    if _EXE_ICON[run.exe] is not None:
+        return _EXE_ICON[run.exe]
+    pm = QPixmap(size, size)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(COLORS[Level.BLUE]))
+    p.drawEllipse(QRectF(0, 0, size, size))
+    f = p.font()
+    f.setPixelSize(int(size * 0.5))
+    f.setBold(True)
+    p.setFont(f)
+    p.setPen(QColor(AGENT_COLOR["GitHub"]))
+    p.drawText(QRectF(0, 0, size, size), Qt.AlignmentFlag.AlignCenter, ENGINE_MONO.get(run.kind, "?"))
+    p.end()
+    return pm
+
+
+class EngineChip(QWidget):
+    """Execucao do motor viva: icone + cronometro pequeno embaixo (desde o inicio do processo)."""
+
+    def __init__(self, run: EngineRun, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.run = run
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(0)
+        self.icon = QLabel()
+        self.icon.setPixmap(engine_pixmap(run))
+        self.icon.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        self.clock = QLabel()
+        self.clock.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        self.clock.setStyleSheet(TIMER_CSS)
+        v.addWidget(self.icon)
+        v.addWidget(self.clock)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+    def tick(self, now: float) -> None:
+        self.clock.setText(elapsed_text(None if self.run.started is None else now - self.run.started))
+        self.setToolTip(f"{self.run.label} — pid {self.run.pid} — rodando há {self.clock.text()}")
 
 
 class StatusIcon(QWidget):
@@ -664,6 +723,9 @@ class Bar(QWidget):
         self.resize(BAR_W, 65)
         self.labels: dict[str, QLabel] = {}
         self.icons: dict[str, StatusIcon] = {}
+        self.clocks: dict[str, QLabel] = {}
+        self.run_since: dict[str, float] = {}                                    # desde quando a barra ve o agente girando
+        self.engine_chips: dict[str, EngineChip] = {}
         lay = QHBoxLayout(self)
         lay.setContentsMargins(16, 6, 12, 6)
         lay.setSpacing(14)
@@ -672,9 +734,18 @@ class Bar(QWidget):
             lb = QLabel(name)
             lb.setStyleSheet("color:#f0f0f0;font-size:13px;font-weight:600")
             self.icons[name], self.labels[name] = icon, lb
+            clock = QLabel()                                                     # cronometro sob o anel (so enquanto gira)
+            clock.setStyleSheet(TIMER_CSS)
+            clock.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+            clock.setVisible(False)
+            self.clocks[name] = clock
+            col_ = QVBoxLayout()
+            col_.setSpacing(0)
+            col_.addWidget(icon, 0, Qt.AlignmentFlag.AlignHCenter)
+            col_.addWidget(clock)
             chip = QHBoxLayout()
             chip.setSpacing(5)
-            chip.addWidget(icon)
+            chip.addLayout(col_)
             chip.addWidget(lb)
             lay.addLayout(chip)
         self.pr = QLabel("PRs -")
@@ -684,6 +755,13 @@ class Bar(QWidget):
         self.p2s_chip.setStyleSheet(self.pr.styleSheet())
         self.p2s_chip.setTextFormat(Qt.TextFormat.PlainText)                     # texto vem de arquivo: nunca rich text
         lay.addWidget(self.p2s_chip)
+        self.engines_box = QHBoxLayout()                                         # execucoes do motor (SketchUp, V-Ray, ...)
+        self.engines_box.setSpacing(8)
+        lay.addLayout(self.engines_box)
+        self.engines_more = QLabel()                                             # "+N" quando ha mais execucoes que cabem
+        self.engines_more.setStyleSheet(self.pr.styleSheet())
+        self.engines_more.setVisible(False)
+        lay.addWidget(self.engines_more)
         self.human_badge = QLabel()                                              # contador "para voce" (decisao humana pendente)
         self.human_badge.setVisible(False)
         lay.addWidget(self.human_badge)
@@ -708,6 +786,9 @@ class Bar(QWidget):
         self.anim_timer = QTimer(self)                                               # anima os logos so enquanto alguem trabalha
         self.anim_timer.setInterval(90)
         self.anim_timer.timeout.connect(self._tick_animation)
+        self.clock_timer = QTimer(self)                                              # cronometros: so texto, nenhuma coleta
+        self.clock_timer.setInterval(1000)
+        self.clock_timer.timeout.connect(self._tick_clocks)
         self.stale_timer = QTimer(self)                                              # so marca STALE; nao coleta nada
         self.stale_timer.setInterval(5000)
         self.stale_timer.timeout.connect(self._check_stale)
@@ -838,8 +919,10 @@ class Bar(QWidget):
         self.settings.minimized = not self.settings.minimized
         cfg.save(self.settings)
         mini = self.settings.minimized
-        for w in (*self.labels.values(), *self.icons.values(), self.pr, self.cockpit_btn, self.gear):
+        for w in (*self.labels.values(), *self.icons.values(), self.pr, self.cockpit_btn, self.gear, self.p2s_chip):
             w.setVisible(not mini)
+        self._layout_engines()
+        self._tick_clocks()
         self._sync_badge()
         self.resize(44 if mini else BAR_W, 44 if mini else 65)
         if mini:
@@ -942,6 +1025,10 @@ class Bar(QWidget):
         act = acts.get(a.name) or AgentActivity(Activity.UNKNOWN, lines=["atividade não coletada"])
         act = act.aged(time.time() if now is None else now, STALE_S)
         self.icons[a.name].set_state(a.level, act.state)
+        if act.state in SPINNING:
+            self.run_since.setdefault(a.name, time.time() if now is None else now)
+        else:
+            self.run_since.pop(a.name, None)
         self.labels[a.name].setText(f"{a.name} {act.running}" if act.running else a.name)
         tip = agent_tooltip(a, act)
         self.labels[a.name].setToolTip(tip)
@@ -952,6 +1039,54 @@ class Bar(QWidget):
             for a in self.snap.agents():
                 self._apply_activity(a)
             self._sync_animation()
+
+    def _apply_engines(self, runs) -> None:
+        """Um chip por tipo de execucao viva; some quando o processo acaba. Sem tabela de processos: nada (nunca inventa)."""
+        runs = runs or []
+        keep = {r.kind for r in runs}
+        for kind in list(self.engine_chips):
+            if kind not in keep:
+                w = self.engine_chips.pop(kind)
+                self.engines_box.removeWidget(w)
+                w.deleteLater()
+        for r in runs:
+            chip = self.engine_chips.get(r.kind)
+            if chip is None or chip.run.pid != r.pid:
+                if chip is not None:
+                    self.engines_box.removeWidget(chip)
+                    chip.deleteLater()
+                chip = EngineChip(r, self)
+                self.engine_chips[r.kind] = chip
+                self.engines_box.addWidget(chip)
+            chip.run = r
+        self._layout_engines()
+        self._tick_clocks()
+
+    def _layout_engines(self) -> None:
+        """No maximo ENGINE_MAX chips na faixa (o resto vira "+N" com a lista no tooltip); minimizado, nenhum."""
+        mini = self.settings.minimized
+        chips = list(self.engine_chips.values())
+        for i, c in enumerate(chips):
+            c.setVisible(not mini and i < ENGINE_MAX)
+        extra = chips[ENGINE_MAX:]
+        self.engines_more.setText(f"+{len(extra)}" if extra else "")
+        self.engines_more.setToolTip("\n".join(c.run.label for c in extra))
+        self.engines_more.setVisible(bool(extra) and not mini)
+
+    def _tick_clocks(self, now: float | None = None) -> None:
+        t = time.time() if now is None else now
+        for name, clock in self.clocks.items():
+            since = self.run_since.get(name)
+            clock.setVisible(since is not None and not self.settings.minimized)
+            if since is not None:
+                clock.setText(elapsed_text(t - since))
+        for chip in self.engine_chips.values():
+            chip.tick(t)
+        active = bool(self.run_since or self.engine_chips)
+        if active and not self.clock_timer.isActive():
+            self.clock_timer.start()
+        elif not active and self.clock_timer.isActive():
+            self.clock_timer.stop()
 
     def _sync_animation(self) -> None:
         working = any(i.working for i in self.icons.values())
@@ -991,6 +1126,7 @@ class Bar(QWidget):
             if self.settings.notifications and self.tray and a.level is Level.RED and self._levels.get(a.name) not in (None, Level.RED):
                 self.tray.showMessage("P2S Studio", a.line(), QSystemTrayIcon.MessageIcon.Warning)
             self._levels[a.name] = a.level
+        self._apply_engines(getattr(s, "engines", None))
         self._sync_animation()
         self.inbox = self.core.inbox if self.core.snap is s else human_inbox(s.approvals)   # o aviso é do núcleo
         self._sync_badge()
