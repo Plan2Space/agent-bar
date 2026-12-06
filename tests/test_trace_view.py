@@ -123,3 +123,21 @@ def test_live_vray_mode_reads_a_fresh_open_span_and_never_guesses(tmp_path):
                    _line("span_started", "r2", 1, name="b", stage="render", camera="c2", vray_mode="cpu"))
     assert T.live_vray_mode([_run(mixed)], NOW) is None
     assert T.live_vray_mode([], NOW) is None and T.live_vray_mode([_run([])], NOW) is None
+
+
+def test_render_progress_n_of_total_only_with_a_declared_total_else_indeterminate(tmp_path):
+    ok = _line("span_finished", "r1", 0, 5, name="a", stage="render", camera="c1", unit_total=3, unit_index=1)
+    live = _line("span_started", "r2", 6, name="b", stage="render", camera="c2", unit_total=3, unit_index=2)
+    with_total = _write(tmp_path, ok, live)
+    assert T.render_progress([_run(with_total)], NOW) == "Render 1/3"
+    no_total = _write(tmp_path, _line("span_finished", "r1", 0, 5, name="a", stage="render", camera="c1"),
+                      _line("span_started", "r2", 6, name="b", stage="render", camera="c2"))
+    assert T.render_progress([_run(no_total)], NOW) == "Render 1 câm. concluídas"
+    mixed = _write(tmp_path, _line("span_started", "r1", 0, name="a", stage="render", camera="c1", unit_total=3),
+                   _line("span_started", "r2", 1, name="b", stage="render", camera="c2", unit_total=4))
+    assert T.render_progress([_run(mixed)], NOW) == "Render 0 câm. concluídas"          # totais discordantes: nada de n/N
+    closed = _write(tmp_path, ok)
+    assert T.render_progress([_run(closed)], NOW) is None and T.render_progress([], NOW) is None
+    assert T.render_progress([_run(with_total)], T0 + dt.timedelta(hours=3)) is None    # arquivo parado = sem confirmação
+    bad = _write(tmp_path, _line("span_started", "r1", 0, name="a", stage="render", camera="c1", unit_total=True))
+    assert T.render_progress([_run(bad)], NOW) == "Render 0 câm. concluídas"
