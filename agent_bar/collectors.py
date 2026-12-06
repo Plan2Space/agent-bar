@@ -214,7 +214,7 @@ def local_activity(ollama: AgentStatus, codex: AgentStatus, procs: list[Proc] | 
 
     out = {}
     if ollama.level is Level.GREEN:
-        n = sum(1 for p in procs or [] if p.name.lower().startswith("ollama") and re.search(r"runner", p.cmdline))
+        n = sum(1 for p in procs or [] if p.name.lower().startswith("ollama") and re.search(r"\brunner", p.cmdline))
         out["Ollama"] = AgentActivity(Activity.IDLE, lines=[f"{n} modelo(s) carregado(s) (runner na tabela de processos)" if n
                                                            else "nenhum modelo carregado", "inferencia em curso: sem fonte (nao medida)"])
     if codex.label == "Sessao viva":
