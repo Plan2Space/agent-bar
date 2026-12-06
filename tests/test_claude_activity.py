@@ -58,6 +58,14 @@ def test_waiting_text_without_held_lock_is_not_waiting_resource(tmp_path):
     assert claude_activity(tmp_path, p2s=p2s, now=NOW).state is Activity.IDLE
 
 
+def test_missing_background_dir_is_unknown_not_zero(tmp_path):
+    _touch(tmp_path, "p1/a.jsonl", 900)
+    a = claude_activity(tmp_path, tmp_path / "sem-tasks", now=NOW)
+    assert a.state is Activity.UNKNOWN and any(ln.startswith("segundo plano: ?") for ln in a.lines)
+    _touch(tmp_path, "p1/b.jsonl", 1)                                    # transcricao viva ainda prova RUNNING
+    assert claude_activity(tmp_path, tmp_path / "sem-tasks", now=NOW).state is Activity.RUNNING
+
+
 def test_unreadable_transcripts_are_unknown(tmp_path):
     assert claude_activity(tmp_path / "nao-existe", now=NOW).state is Activity.UNKNOWN
 

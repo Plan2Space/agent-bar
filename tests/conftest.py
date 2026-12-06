@@ -52,6 +52,7 @@ def no_host_state(tmp_path_factory, monkeypatch):
     empty = tmp_path_factory.mktemp("host")
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(empty / "claude"))
     monkeypatch.setenv("AGENT_BAR_P2S_ROOT", str(empty / "p2s"))
+    monkeypatch.setenv("AGENT_BAR_CLAUDE_TASKS", str(empty / "tasks"))
 
 
 @pytest.fixture(autouse=True)

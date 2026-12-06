@@ -73,7 +73,15 @@ def _recent(files, now: float, window_s: float) -> tuple[int, float | None]:
 
 
 def claude_background_dir() -> Path:
-    return Path(os.environ.get("AGENT_BAR_CLAUDE_TASKS") or Path(os.environ.get("TEMP") or os.environ.get("TMP") or ".") / "claude")
+    """Onde o Claude Code grava saidas de tarefas em segundo plano. TEMP pode estar redirecionado (ex.: para E:) enquanto o
+    Claude grava no Temp do perfil; por isso tenta os dois. Nenhum existe => devolve o primeiro (o chamador marca '?')."""
+    env = os.environ.get("AGENT_BAR_CLAUDE_TASKS")
+    if env:
+        return Path(env)
+    cands = [Path(v) / "claude" for v in (os.environ.get("TEMP"), os.environ.get("TMP")) if v]
+    if os.environ.get("LOCALAPPDATA"):
+        cands.append(Path(os.environ["LOCALAPPDATA"]) / "Temp" / "claude")
+    return next((c for c in cands if c.is_dir()), cands[0] if cands else Path("claude"))
 
 
 def claude_activity(projects: Path, tasks: Path | None = None, p2s=None, sessions_alive: int | None = None,
@@ -83,23 +91,27 @@ def claude_activity(projects: Path, tasks: Path | None = None, p2s=None, session
         return AgentActivity(Activity.UNKNOWN, lines=[f"sem transcrições legíveis em {projects}"], at=t)
     try:
         running, hb = _recent(projects.glob("*/*.jsonl"), t, window_s)
-        bg = 0
-        if tasks is not None and tasks.is_dir():
-            bg, bhb = _recent(tasks.glob("*/*/tasks/*.output"), t, window_s)
-            hb = max(x for x in (hb, bhb) if x is not None) if (hb or bhb) else None
+        bg: int | None = 0                                                    # tasks=None: fonte nao acompanhada
+        if tasks is not None:
+            if tasks.is_dir():
+                bg, bhb = _recent(tasks.glob("*/*/tasks/*.output"), t, window_s)
+                hb = max(x for x in (hb, bhb) if x is not None) if (hb or bhb) else None
+            else:
+                bg = None                                                     # pasta sumiu: desconhecido, nunca 0
     except OSError as e:
         return AgentActivity(Activity.UNKNOWN, lines=[f"leitura falhou: {e}"], at=t)
     held = {lk.name for lk in getattr(p2s, "locks", [])}
     waits = [s for s in getattr(p2s, "sessions", []) if s.waiting and s.state != "concluída" and held and _RESOURCE.search(s.waiting)]
     lines = [f"sessões abertas: {'?' if sessions_alive is None else sessions_alive}",
              f"executando agora: {running} (transcrição gravada nos últimos {int(window_s)}s)",
-             f"segundo plano: {bg}", f"aguardando recurso: {len(waits)}"]
+             f"segundo plano: {'?' if bg is None else bg}" + (f" (sem pasta {tasks})" if bg is None else ""),
+             f"aguardando recurso: {len(waits)}"]
     lines += [f"  {s.name}: {s.waiting}" for s in waits[:4]]
     if held:
         lines.append("locks: " + ", ".join(f"{lk.name}={lk.holder}" for lk in p2s.locks))
     state = (Activity.RUNNING if running else Activity.BACKGROUND_RUNNING if bg
-             else Activity.WAITING_RESOURCE if waits else Activity.IDLE)
-    return AgentActivity(state, running + bg, bg, len(waits), hb, lines, t)
+             else Activity.WAITING_RESOURCE if waits else Activity.UNKNOWN if bg is None else Activity.IDLE)
+    return AgentActivity(state, running + (bg or 0), bg or 0, len(waits), hb, lines, t)
 
 
 def github_activity(procs, error: str | None, synced: str | None, queue=None, self_pid: int | None = None,

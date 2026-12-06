@@ -177,6 +177,12 @@ class StatusIcon(QWidget):
         if self.activity in (Activity.UNKNOWN, Activity.STALE):                 # sem prova de atividade: "?" no selo
             p.setBrush(QColor(COLORS[Level.GRAY]))
             p.drawEllipse(badge)
+            f = p.font()
+            f.setPixelSize(max(6, int(d)))
+            f.setBold(True)
+            p.setFont(f)
+            p.setPen(QColor(AGENT_COLOR["GitHub"]))
+            p.drawText(badge, Qt.AlignmentFlag.AlignCenter, "?")
         p.end()
 
 
