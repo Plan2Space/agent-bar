@@ -750,3 +750,52 @@ def test_every_bar_label_is_readable_in_every_theme_and_mode(gui):  # noqa: F811
         app.processEvents()
     assert checked > 20, "o teste precisa ter olhado rotulos de verdade"
     assert not bad, "\n".join(bad[:12])
+
+
+def _chip_probe(chip) -> tuple:
+    img = chip.grab().toImage()
+    h = img.height() // 2
+    return tuple(img.pixelColor(x, y).name() for x, y in ((img.width() - 4, h), (img.width() // 2, 3), (img.width() // 2, img.height() - 4)))
+
+
+def test_bar_session_chips_are_dark_with_readable_text_in_every_theme(gui, monkeypatch):  # noqa: F811
+    """REFERENCE-UI: chip escuro (letra, nome curto, tempo, cor do estado so como acento), igual em qualquer tema."""
+    from PySide6.QtGui import QColor
+
+    from agent_bar import geometry as geo
+    from agent_bar import window as W
+    from agent_bar.cockpit.ui import mission as M
+    from agent_bar.cockpit.ui.theme import catalog as C
+    from agent_bar.cockpit.ui.theme import qt as Q
+    for role in M.BAR_CHIP_ACCENT:                                                       # texto sobre a superficie e acento sobre a barra
+        surface, text, accent = M.bar_chip_colors(role)
+        assert _contrast(text, surface) >= 4.5, role
+        assert _contrast(accent, QColor(48, 48, 52)) >= 3.0, role                          # contorno/badge (nao-texto): 3:1; fundo = pior caso (barra sobre branco)
+    monkeypatch.setattr(W, "screen_bounds", lambda: [geo.Rect(0, 0, 4000, 1200)])
+    bar, app, tmp = gui
+    s = snap(tmp)
+    s.p2s = _p2s(("P2S-S1-A-RENDER", "RENDER", "em curso", 60, None), ("P2S-S1-B-GATES", "G", "aguardando", 5, "aguardando X"))
+    bar.on_snapshot(s)
+    bar.show()
+    assert bar.session_chips and all(c.on_dark for c in bar.session_chips.values())
+    store = {"key": C.DEFAULT}
+    mgr = Q.ThemeManager(load_key=lambda: store["key"], save_key=lambda k: store.update(key=k), app=app)
+    old = (app.palette(), app.styleSheet(), app.font())
+    shots: dict[str, list[tuple]] = {}
+    try:
+        for theme in C.THEMES:
+            mgr.apply(theme)
+            app.processEvents()
+            shots[theme.key] = [_chip_probe(c) for c in bar.session_chips.values()]            # fundo/contorno: o glifo muda com a fonte do tema, a cor nao
+    finally:
+        mgr.apply(C.get(C.DEFAULT))
+        mgr.close()
+        app.setPalette(old[0])
+        app.setStyleSheet(old[1])
+        app.setFont(old[2])
+        app.processEvents()
+    first = shots[C.THEMES[0].key]
+    assert all(v == first for v in shots.values()), "o chip da barra mudou com o tema"
+    img = next(iter(bar.session_chips.values())).grab().toImage()
+    mid = QColor(img.pixelColor(img.width() // 2, 3))                                       # faixa de fundo do chip, longe do texto
+    assert _lum(mid) < 0.05, "o chip da barra tem de ser escuro"
