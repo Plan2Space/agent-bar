@@ -409,3 +409,20 @@ def test_session_chip_click_opens_the_panel_and_minimized_hides_chips(gui):  # n
     assert not chip.isVisible() and (bar.width(), bar.height()) == (44, 44)
     bar.toggle_minimized()
     assert bar.height() == 65 and bar.width() >= 640
+
+
+def test_resource_strip_shows_measured_values_and_hides_when_minimized(gui):  # noqa: F811
+    from agent_bar import host_telemetry as H
+    bar, app, tmp = gui
+    s = snap(tmp)
+    s.host = H.HostSample(taken_s=1.0, cores=8, cpu_pct=30.0, ram_used_mib=4096.0, ram_total_mib=8192.0)
+    s.gpu = None
+    bar.on_snapshot(s)
+    assert bar.resources.text() == "CPU 30% · RAM 50% · GPU —" and not bar.resources.isHidden()
+    bar.toggle_minimized()
+    assert bar.resources.isHidden()
+    bar.toggle_minimized()
+    assert not bar.resources.isHidden()
+    s.host = None
+    bar.on_snapshot(s)
+    assert bar.resources.isHidden()
