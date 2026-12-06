@@ -906,3 +906,9 @@ def test_agent_sublines_follow_minimize_and_agents_pref(gui):  # noqa: F811
     bar.toggle_minimized()
     bar.set_show("agents", False)
     assert all(w.isHidden() for w in bar.sublabels.values())
+
+
+def test_bar_is_pill_shaped_radius_is_half_the_height(gui):  # noqa: F811
+    bar = gui[0]
+    assert bar.pill_radius() == min(bar.height(), bar.width()) / 2.0 - 1
+    assert bar.pill_radius() > 16
