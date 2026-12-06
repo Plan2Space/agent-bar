@@ -234,3 +234,47 @@ class LocksCard(QWidget):
             h.addStretch()
             self._lay.addWidget(row)
             self._rows.append(row)
+
+
+class RolesCard(QWidget):
+    """Card "Agentes & papéis": nome + papel DECLARADO (agent_roles.json). Rodapé diz a origem; nunca vira telemetria."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._frame = QFrame(self)
+        self._frame.setObjectName("card")
+        self._frame.setStyleSheet(CARD_CSS)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(self._frame)
+        self._lay = QVBoxLayout(self._frame)
+        self._lay.setContentsMargins(12, 10, 12, 10)
+        self._lay.setSpacing(5)
+        self._lay.addWidget(card_title("Agentes & papéis"))
+        self._rows: list[QWidget] = []
+
+    def set_roles(self, roles) -> None:
+        for w in self._rows:
+            self._lay.removeWidget(w)
+            w.deleteLater()
+        self._rows = []
+        for name, role in roles.roles.items():
+            row = QLabel(f"<b>{_esc(name)}:</b> {_esc(role)}")
+            row.setTextFormat(Qt.TextFormat.RichText)
+            row.setWordWrap(True)
+            self._lay.addWidget(row)
+            self._rows.append(row)
+        note = {"declarado": f"papéis declarados em {roles.path.name} (não é telemetria)",
+                "padrão": f"papéis padrão (sem {roles.path.name}); edite o arquivo para declarar os seus",
+                "ilegível": f"{roles.path.name} ilegível ({roles.problem}): usando papéis padrão"}[roles.source]
+        foot = QLabel(note)
+        foot.setTextFormat(Qt.TextFormat.PlainText)
+        foot.setWordWrap(True)
+        foot.setStyleSheet("color:rgb(154,165,181);font-size:10px")
+        foot.setToolTip(str(roles.path))
+        self._lay.addWidget(foot)
+        self._rows.append(foot)
+
+
+def _esc(text: str) -> str:
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")

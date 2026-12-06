@@ -64,7 +64,8 @@ from agent_bar.core import AppCore, Worker  # noqa: F401 - Worker reexportado (c
 from agent_bar.inbox import Inbox, human_inbox, waited
 from agent_bar.models import Level, Snapshot
 from agent_bar.operations_view import OperationsView
-from agent_bar.panel_cards import LocksCard, ResourcesPanel, SessionsPanel, card_title, views_from_p2s
+from agent_bar.agent_roles import load_roles
+from agent_bar.panel_cards import LocksCard, ResourcesPanel, RolesCard, SessionsPanel, card_title, views_from_p2s
 from agent_bar.resource_strip import strip_model
 from agent_bar.session_views import bar_sessions
 from agent_bar.trace_view import live_vray_mode, render_progress
@@ -683,6 +684,9 @@ class Details(QWidget):
         self.p2s.setWordWrap(True)
         self.p2s.setStyleSheet(self.queue.styleSheet())
         self.p2s.setVisible(False)                                               # texto de sessoes/locks/PRs substituido por componentes
+        self.roles_card = RolesCard(self.body)                                   # "Agentes & papeis" (declarado em agent_roles.json)
+        self.roles_card.set_roles(load_roles())
+        lay.insertWidget(lay.indexOf(self.human) + 1, self.roles_card)
         self.locks_card = LocksCard(self.body)                                   # "Recursos e locks" (selo livre/ocupado)
         lay.insertWidget(lay.indexOf(self.human) + 1, self.locks_card)
         self.summary = QLabel()                                                  # PRs por repo · Sessões totais · Última atualização
@@ -745,7 +749,7 @@ class Details(QWidget):
         self.queue.setVisible(p.show["prs"])
         self.locks_card.setVisible(p.show["locks"])                              # sessoes = cards, PRs/sessoes = rodape
         self.summary.setVisible(p.show["sessions"] or p.show["prs"])
-        for w in (self.agents, self.legend):
+        for w in (self.agents, self.legend, self.roles_card):
             w.setVisible(p.show["agents"])
         self.sessions_panel.show_done = p.show["done"]
         snap0 = getattr(self.bar, "snap", None)
