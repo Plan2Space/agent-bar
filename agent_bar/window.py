@@ -60,6 +60,7 @@ from agent_bar.core import AppCore, Worker  # noqa: F401 - Worker reexportado (c
 from agent_bar.inbox import Inbox, human_inbox, waited
 from agent_bar.models import Level, Snapshot
 from agent_bar.operations_view import OperationsView
+from agent_bar.panel_cards import ResourcesPanel, SessionsPanel, views_from_p2s
 from agent_bar.resource_strip import strip_model
 from agent_bar.session_views import bar_sessions
 
@@ -520,6 +521,10 @@ class Details(QWidget):
         self.human.setOpenExternalLinks(True)
         self.human.setStyleSheet("color:#e6e6e6;font-size:11px;background:#2a2516;border:1px solid #5a4a1f;border-radius:8px;padding:6px")
         lay.addWidget(self.human)
+        self.sessions_panel = SessionsPanel(self.body)                          # cards por estado (MC-R07)
+        lay.addWidget(self.sessions_panel)
+        self.resources_panel = ResourcesPanel(self.body)                        # medidores reais (MC-R16)
+        lay.addWidget(self.resources_panel)
         self.agents, self.backlog = QLabel(), QLabel()
         for w in (self.agents, self.backlog):
             w.setTextFormat(Qt.TextFormat.RichText)
@@ -710,6 +715,8 @@ class Details(QWidget):
         self.agents.setText("<br>".join(rows))
         self.queue.setText(queue_html(s.pr_queue))
         self.p2s.setText(p2s_html(s.p2s, s.pr_queue))
+        self.sessions_panel.set_views(views_from_p2s(s.p2s))
+        self.resources_panel.set_resources(getattr(s, "host", None), getattr(s, "gpu", None), time.monotonic())
         self.backlog.setText(board_html(s.board))
         obs = s.observation
         if obs.source == "demonstração":
@@ -1125,7 +1132,7 @@ class Bar(QWidget):
     def _apply_resources(self, s) -> None:
         m = strip_model(getattr(s, "host", None), getattr(s, "gpu", None), time.monotonic())
         self.resources.setText(m.text)
-        self.resources.setToolTip(m.tooltip)
+        self.resources.setToolTip(esc(m.tooltip).replace(chr(10), "<br>"))
         self._resources_visible = m.visible
         self.resources.setVisible(m.visible and not self.settings.minimized)
 

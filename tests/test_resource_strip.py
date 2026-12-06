@@ -35,3 +35,14 @@ def test_unknown_values_are_dashes_never_zero():
 def test_stale_gpu_is_not_shown_as_a_number():
     m = strip_model(_host(), _gpu(taken=1.0), 20.0)
     assert "GPU vencida" in m.text and "54" not in m.text
+
+
+def test_zero_total_disk_is_a_dash_in_the_tooltip():
+    m = strip_model(_host(disks=(H.DiskUse("X:\\", 0.0, 0.0),)), _gpu(), 2.0)
+    line = next(x for x in m.tooltip.split("\n") if x.startswith("Disco X:"))
+    assert line == "Disco X:\\: — (—)"
+
+
+def test_gpu_without_a_name_has_a_clean_label():
+    m = strip_model(None, G.GpuView(G.SMI_LABEL, 1.0, name=None, temp_c=50.0), 2.0)
+    assert m.tooltip.startswith("GPU: 50 °C")
