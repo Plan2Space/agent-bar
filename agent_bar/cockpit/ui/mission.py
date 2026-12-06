@@ -525,10 +525,11 @@ class ChipModel:
 def session_chip_model(v: SessionView, now: float, max_chars: int = 18) -> ChipModel:
     st = effective_state(v)
     elapsed = session_elapsed(v, now)
-    text = f"{v.name} {elapsed}" if v.started is not None else v.name
+    elapsed = elapsed if v.started is not None else "—"                       # sem início real: "—", nunca um relógio inventado
+    text = f"{v.name} {elapsed}"
     if len(text) > max_chars:                                                 # encurta o nome, nunca o tempo
-        keep = max(3, max_chars - len(elapsed) - 2) if v.started is not None else max_chars - 1
-        text = f"{v.name[:keep]}… {elapsed}" if v.started is not None else v.name[:keep] + "…"
+        keep = max(3, max_chars - len(elapsed) - 2)
+        text = f"{v.name[:keep]}… {elapsed}"
     lines = [f"{v.name} ({v.id})", status_model(st)[0]]
     for label, val in (("tarefa", v.task), ("modelo", v.model), ("etapa", v.stage), ("espera", v.waiting_reason)):
         if val:
