@@ -587,6 +587,13 @@ class TitleBar(QWidget):
         lay = QHBoxLayout(self)
         lay.setContentsMargins(12, 0, 6, 0)
         lay.setSpacing(2)
+        self.logo = QLabel()                                                    # logo do app no cabecalho do painel (REFERENCE-UI); sem o asset, so o texto
+        pm = QIcon(str(BRAND_ICON)).pixmap(18, 18) if BRAND_ICON.is_file() else QPixmap()
+        if not pm.isNull():
+            self.logo.setPixmap(pm)
+            lay.addWidget(self.logo)
+            lay.addSpacing(6)
+        self.logo.setVisible(not pm.isNull())
         self.title = QLabel("P2S Studio")
         self.title.setStyleSheet("color:#f0f0f0;font-size:12px;font-weight:600")
         lay.addWidget(self.title)

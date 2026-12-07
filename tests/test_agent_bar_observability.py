@@ -1009,3 +1009,12 @@ def test_details_panel_text_is_light_on_the_dark_panel_in_a_light_theme(gui):  #
     finally:
         manager().current = saved
         d.hide()
+
+
+def test_panel_titlebar_shows_the_app_logo_when_the_asset_exists(gui):  # noqa: F811
+    """REFERENCE-UI: logo no cabecalho do painel; o asset e do proprio repo (launchers/agent_bar.ico)."""
+    from agent_bar.window import BRAND_ICON
+    bar, app, tmp = gui
+    t = bar.details.titlebar
+    assert BRAND_ICON.is_file()
+    assert t.logo.pixmap() is not None and not t.logo.pixmap().isNull() and not t.logo.isHidden()
