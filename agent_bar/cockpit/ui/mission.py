@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
@@ -289,7 +289,49 @@ def _draw_meter_icon(p: QPainter, r: QRectF, kind: str, color) -> None:
         p.drawRect(QRectF(x, y + 2, w, h - 5))
         p.drawEllipse(QRectF(x + 3, y + 4, 5, 5))
         p.drawLine(QPointF(x + 1, y + h - 1), QPointF(x + w - 1, y + h - 1))
+    elif kind == "agents":                                                    # pessoa: cabeca + ombros
+        p.drawEllipse(QRectF(x + w * 0.32, y + 1, w * 0.36, h * 0.36))
+        p.drawArc(QRectF(x + w * 0.12, y + h * 0.5, w * 0.76, h * 0.9), 0, 180 * 16)
+    elif kind == "usage":                                                     # barras de grafico
+        for i, frac in enumerate((0.45, 0.8, 0.6)):
+            bx = x + 1.5 + i * (w - 3) / 3
+            p.drawLine(QPointF(bx + 1, y + h - 1), QPointF(bx + 1, y + h - 1 - (h - 2) * frac))
+    elif kind == "check":                                                     # circulo com visto
+        p.drawEllipse(QRectF(x + 0.5, y + 0.5, w - 1, h - 1))
+        p.drawPolyline([QPointF(x + w * 0.28, y + h * 0.52), QPointF(x + w * 0.44, y + h * 0.68), QPointF(x + w * 0.74, y + h * 0.34)])
+    elif kind == "layers":                                                    # pilha de losangos
+        for dy in (0.0, 0.22):
+            p.drawPolyline([QPointF(x, y + h * (0.4 + dy)), QPointF(x + w / 2, y + h * (0.15 + dy)), QPointF(x + w, y + h * (0.4 + dy)),
+                            QPointF(x + w / 2, y + h * (0.65 + dy)), QPointF(x, y + h * (0.4 + dy))])
     p.restore()
+
+
+class TitleIcon(QWidget):
+    """Glifo vetorial (sem fonte nem imagem) ao lado do titulo de um card; cor do papel `text_muted` do painel."""
+
+    def __init__(self, kind: str, parent: QWidget, x: int = 0):
+        super().__init__(parent)
+        self.kind = kind
+        self.x0 = x
+        self.setFixedSize(16, 16)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        parent.installEventFilter(self)                                       # recentra na vertical quando o titulo cresce
+        self._center()
+        self.show()
+
+    def _center(self) -> None:
+        self.move(self.x0, max(0, (self.parentWidget().height() - 16) // 2))
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802 (Qt)
+        if event.type() == QEvent.Type.Resize and obj is self.parentWidget():
+            self._center()
+        return False
+
+    def paintEvent(self, _e) -> None:  # noqa: N802 (Qt)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        _draw_meter_icon(p, QRectF(2, 2, 12, 12), self.kind, _c(self, "text_muted"))
+        p.end()
 
 
 class ResourceMeter(QWidget):

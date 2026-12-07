@@ -13,7 +13,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from agent_bar.activity import Activity
-from agent_bar.cockpit.ui.mission import ResourceMeter, SessionCard, SessionView, effective_state
+from agent_bar.cockpit.ui.mission import ResourceMeter, SessionCard, SessionView, TitleIcon, effective_state
 from agent_bar.gpu_telemetry import STALE_S, GpuView
 from agent_bar.host_telemetry import HostSample
 from agent_bar.p2s_sessions import P2SView
@@ -185,10 +185,13 @@ BADGE_UNKNOWN = "color:rgb(154,165,181);background:rgb(34,36,42);border:1px soli
 LOCK_ROWS: tuple[tuple[str, str], ...] = (("sketchup.lock", "SketchUp lock"), ("gpu.lock", "gpu.lock (V-Ray GPU)"))
 
 
-def card_title(text: str, parent: QWidget | None = None) -> QLabel:
+def card_title(text: str, parent: QWidget | None = None, icon: str | None = None) -> QLabel:
     t = QLabel(text, parent)
     t.setTextFormat(Qt.TextFormat.PlainText)
-    t.setStyleSheet("font-weight:bold;font-size:13px;color:rgb(230,230,230)")
+    t.setStyleSheet("font-weight:bold;font-size:13px;color:rgb(230,230,230)" + (";padding-left:22px" if icon else ""))
+    t.setMinimumHeight(20)
+    if icon:
+        t.icon = TitleIcon(icon, t)                                            # glifo vetorial, filho do titulo (a API do QLabel nao muda)
     return t
 
 
@@ -228,7 +231,7 @@ class LocksCard(QWidget):
         self._lay = QVBoxLayout(self._frame)
         self._lay.setContentsMargins(12, 10, 12, 10)
         self._lay.setSpacing(6)
-        self._lay.addWidget(card_title("Recursos e locks", self))
+        self._lay.addWidget(card_title("Recursos e locks", self, "cpu"))
         self._rows: list[QWidget] = []
 
     def set_locks(self, view: P2SView | None, now: dt.datetime | None = None) -> None:
@@ -271,7 +274,7 @@ class RolesCard(QWidget):
         self._lay = QVBoxLayout(self._frame)
         self._lay.setContentsMargins(12, 10, 12, 10)
         self._lay.setSpacing(5)
-        self._lay.addWidget(card_title("Agentes & papéis", self))
+        self._lay.addWidget(card_title("Agentes & papéis", self, "agents"))
         self._rows: list[QWidget] = []
 
     def set_roles(self, roles) -> None:
