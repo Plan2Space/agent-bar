@@ -25,6 +25,8 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 from agent_bar.activity import LABEL, SPINNING, WAITING, Activity, elapsed_text
+from agent_bar.cockpit.ui.theme import catalog as _catalog
+from agent_bar.cockpit.ui.theme.legacy import EXEMPT
 from agent_bar.cockpit.ui.theme.qt import manager
 
 # ------------------------------------------------------------------------------------------------ tema vivo
@@ -54,6 +56,14 @@ def _themed(widget: QWidget) -> None:
 
 def _color(role: str) -> QColor:
     return QColor(manager().current.color(role))
+
+
+def _c(widget: QWidget, role: str) -> QColor:
+    """Cor do papel para ESTE widget: numa janela isenta de tema (barra e painel flutuantes, fundo escuro fixo como na
+    referência) vale sempre a paleta escura padrão; nas demais, o tema atual. Tema claro nunca pinta texto escuro no painel escuro."""
+    if widget.window().property(EXEMPT):
+        return QColor(_catalog.get(_catalog.DEFAULT).color(role))
+    return _color(role)
 
 
 def _luminance(c: QColor) -> float:
@@ -116,7 +126,7 @@ class StatusIndicator(QWidget):
 
     def paintEvent(self, _e) -> None:  # noqa: N802 (Qt)
         word, role = self.pill()
-        c = _color(role)
+        c = _c(self, role)
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
@@ -205,17 +215,17 @@ class ActivityRing(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         w = max(2.0, self.width() / 10)
         r = QRectF(self.rect()).adjusted(w, w, -w, -w)
-        track = _color("border")
+        track = _c(self, "border")
         p.setPen(QPen(track, w))
         p.drawEllipse(r)
         if mode is RingMode.SPINNING:
-            p.setPen(QPen(_color("success"), w, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.setPen(QPen(_c(self, "success"), w, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             p.drawArc(r, int(-self.angle * 16), 100 * 16)
         elif mode is RingMode.WAITING:
-            p.setPen(QPen(_color("warning"), w, Qt.PenStyle.DotLine, Qt.PenCapStyle.RoundCap))
+            p.setPen(QPen(_c(self, "warning"), w, Qt.PenStyle.DotLine, Qt.PenCapStyle.RoundCap))
             p.drawEllipse(r)
         elif mode is RingMode.STALE:
-            p.setPen(QPen(_color("text_muted"), w, Qt.PenStyle.DashLine))
+            p.setPen(QPen(_c(self, "text_muted"), w, Qt.PenStyle.DashLine))
             p.drawEllipse(r)
         p.end()
 
@@ -307,18 +317,18 @@ class ResourceMeter(QWidget):
         label_w = icon_w + max(34.0, self.width() * 0.14, self.fontMetrics().horizontalAdvance(self.label) + 8.0)
         text_w = self.width() * 0.52
         if self.icon:
-            _draw_meter_icon(p, QRectF(0, h / 2 - 6, 12, 12), self.icon, _color("text_muted"))
-        p.setPen(_color("text"))
+            _draw_meter_icon(p, QRectF(0, h / 2 - 6, 12, 12), self.icon, _c(self, "text_muted"))
+        p.setPen(_c(self, "text"))
         p.drawText(QRectF(icon_w, 0, label_w - icon_w, h), Qt.AlignmentFlag.AlignVCenter, self.label)
-        p.setPen(_color("text_muted") if self.model.fraction is None else _color("text"))
+        p.setPen(_c(self, "text_muted") if self.model.fraction is None else _c(self, "text"))
         p.drawText(QRectF(label_w, 0, text_w - 6, h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
                    self.model.text)
         bar = QRectF(label_w + text_w, h / 2 - 3, self.width() - label_w - text_w - 1, 6)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(_color("surface_alt"))
+        p.setBrush(_c(self, "surface_alt"))
         p.drawRoundedRect(bar, 3, 3)
         if self.model.fraction:
-            p.setBrush(_color(self.model.role))
+            p.setBrush(_c(self, self.model.role))
             p.drawRoundedRect(QRectF(bar.x(), bar.y(), bar.width() * self.model.fraction, bar.height()), 3, 3)
         p.end()
 
@@ -414,10 +424,10 @@ class WorkflowProgress(QWidget):
         r = QRectF(self.rect())
         rad = r.height() / 2
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(_color("surface_alt"))
+        p.setBrush(_c(self, "surface_alt"))
         p.drawRoundedRect(r, rad, rad)
         failed = any(s is StepState.FAILED for _, s in self.steps)
-        p.setBrush(_color("danger" if failed else "success"))
+        p.setBrush(_c(self, "danger" if failed else "success"))
         if self.model.fraction is None:
             if not self.animating:                                            # sem medida e sem atividade: só o trilho (nunca um trecho verde parado)
                 p.end()
@@ -524,11 +534,11 @@ class AgentIcon(QWidget):
             f.setBold(True)
             f.setPixelSize(max(8, int(h * 0.38)))
             p.setFont(f)
-            p.setPen(_color("text"))
+            p.setPen(_c(self, "text"))
             p.drawText(QRectF(self.rect()), Qt.AlignmentFlag.AlignCenter, self.agent[:1].upper())
         d = max(6, w // 5)                                                    # selo de conectividade
-        p.setPen(QPen(_color("bg"), 1.5))
-        p.setBrush(_color(CONNECT_ROLE[self.connectivity]))
+        p.setPen(QPen(_c(self, "bg"), 1.5))
+        p.setBrush(_c(self, CONNECT_ROLE[self.connectivity]))
         p.drawEllipse(QRectF(w - d - 1, h - d - 1, d, d))
         p.end()
 
@@ -663,7 +673,7 @@ class SessionChip(QWidget):
         if self.on_dark:
             surface, text, c = bar_chip_colors(self.model.role)
         else:
-            surface, text, c = _color("surface"), _color("text"), _color(self.model.role)
+            surface, text, c = _c(self, "surface"), _c(self, "text"), _c(self, self.model.role)
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
@@ -741,8 +751,8 @@ class SessionCard(QWidget):
 
     def on_theme(self) -> None:
         """O card pinta a superfície com o tema; os rótulos usam o texto do MESMO tema (nunca o cinza herdado do painel)."""
-        c = _color("text")
-        a = _color("accent")
+        c = _c(self, "text")
+        a = _c(self, "accent")
         a, fg = _badge_colors(a)                                                            # texto legível sobre o selo em qualquer tema
         self.setStyleSheet(f"QLabel {{ color: rgb({c.red()},{c.green()},{c.blue()}); }}"
                            f"QLabel#letter {{ background: rgb({a.red()},{a.green()},{a.blue()}); color: {fg};"
@@ -775,8 +785,8 @@ class SessionCard(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        p.setPen(QPen(_color(status_model(effective_state(self.view))[1]), 1))
-        p.setBrush(_color("surface"))
+        p.setPen(QPen(_c(self, status_model(effective_state(self.view))[1]), 1))
+        p.setBrush(_c(self, "surface"))
         p.drawRoundedRect(r, 8, 8)
         p.end()
 
