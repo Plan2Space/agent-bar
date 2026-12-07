@@ -68,7 +68,7 @@ class SessionsPanel(QWidget):
         self._lay.addWidget(self.empty)
         self.history = QLabel()
         self.history.setTextFormat(Qt.TextFormat.PlainText)
-        self.history.setStyleSheet("font-size:11px;padding-top:6px;color:palette(mid)")
+        self.history.setStyleSheet("font-size:11px;padding-top:6px;color:rgb(154,154,162)")
         self.history.setVisible(False)
         self._lay.addWidget(self.history)
 
@@ -96,7 +96,8 @@ class SessionsPanel(QWidget):
             if head is None:
                 head = QLabel()
                 head.setTextFormat(Qt.TextFormat.PlainText)
-                head.setStyleSheet("font-weight:bold;font-size:11px;padding-top:4px")
+                tone = "rgb(255,194,51)" if key == "need" else "rgb(230,230,230)"      # painel sempre escuro: cor explicita, nunca a paleta
+                head.setStyleSheet(f"font-weight:bold;font-size:11px;padding-top:4px;color:{tone}")
                 self.headers[key] = head
                 self._lay.insertWidget(idx, head)
             head.setText(f"{title} ({len(items)})")

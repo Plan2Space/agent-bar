@@ -731,6 +731,7 @@ class SessionCard(QWidget):
         head.addWidget(self.toggle)
         self.sub = QLabel()
         self.sub.setTextFormat(Qt.TextFormat.PlainText)
+        self.sub.setWordWrap(True)                                            # tarefa longa quebra linha: nunca empurra a coluna direita para fora
         self.bar = WorkflowProgress()
         self.ptext = QLabel()                                                 # texto do progresso (só o que o modelo prova)
         self.ptext.setTextFormat(Qt.TextFormat.PlainText)

@@ -410,3 +410,9 @@ def test_exempt_window_widgets_use_the_dark_palette_in_every_theme_with_readable
         mgr.current = saved
         win.deleteLater()
         free.deleteLater()
+
+
+def test_session_card_with_a_long_task_does_not_force_a_wide_minimum(qapp):
+    card = M.SessionCard(_view(task="x " * 120), None)
+    card.update_view(_view(task="x " * 120), NOW)
+    assert card.minimumSizeHint().width() < 500

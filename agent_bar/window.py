@@ -411,13 +411,13 @@ def board_html(b) -> str:
 
 def inbox_html(inbox: Inbox) -> str:
     """Topo do painel: o que espera o Felipe (HIGH aguardando no HEAD atual), do mais antigo para o mais novo."""
-    head = "<b style='color:#ffc233'>Precisa de você</b>"
+    head = "<b style='color:#ffc233'>Precisa de você?</b>"
     if inbox.state != "lido":
         return f"{head} <b style='color:#ff6b6d'>INDISPONÍVEL</b> <span style='color:#ff9a9b'>{esc(inbox.reason)}</span>"
     extra = f" <span style='color:#ff9a9b'>({inbox.unreadable} PR(s) não lidos: erro de leitura)</span>" if inbox.unreadable else ""
     when = f" <span style='color:#6d6d75'>(lido {hhmm(inbox.collected_at)})</span>" if inbox.collected_at else ""
     if not inbox.items:
-        return f"{head} <span style='color:#3ddc84'>nada esperando você</span>{extra}{when}"
+        return f"{head} <span style='color:#3ddc84'>nada aguardando você</span>{extra}{when}"
     rows = []
     for i in inbox.items:
         name = esc(i.pr_ref.split("/")[-1])
