@@ -185,7 +185,7 @@ def test_empty_list_says_nothing_waits_and_hides_the_counter(gui):  # noqa: F811
     s = snap(tmp)
     s.approvals = board({(REPO, 2): {"head": SHA1, "files": [{"filename": "docs/a.md", "status": "modified", "patch": "x"}]}})
     bar.on_snapshot(s)
-    assert "nada esperando você" in bar.details.human.text() and not bar.human_badge.isVisibleTo(bar)
+    assert "nada aguardando você" in bar.details.human.text() and not bar.human_badge.isVisibleTo(bar)
 
 
 def test_unavailable_shows_reason_and_a_question_mark_counter(gui):  # noqa: F811

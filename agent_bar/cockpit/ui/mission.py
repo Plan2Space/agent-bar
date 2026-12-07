@@ -378,6 +378,7 @@ class WorkflowProgress(QWidget):
         self.steps: list[tuple[str, StepState]] = []
         self.offset = 0.0
         self.animating = False
+        self.stale = False
         self.timer = QTimer(self)
         self.timer.setInterval(60)
         self.timer.timeout.connect(self._step)
@@ -390,9 +391,10 @@ class WorkflowProgress(QWidget):
         self.steps = list(steps or [])
         self.set_model(progress_model(self.steps, current, total, unit), active)
 
-    def set_model(self, model: ProgressModel, active: bool = True) -> None:
-        """Aplica um `ProgressModel` já calculado (ex.: o da sessão)."""
+    def set_model(self, model: ProgressModel, active: bool = True, stale: bool = False) -> None:
+        """Aplica um `ProgressModel` já calculado (ex.: o da sessão). `stale`: telemetria vencida, barra apagada (nao e progresso vivo)."""
         self.model = model
+        self.stale = stale
         self.setToolTip(self.model.text)
         self.animating = self.model.fraction is None and active
         self._sync_timer()
@@ -427,7 +429,7 @@ class WorkflowProgress(QWidget):
         p.setBrush(_c(self, "surface_alt"))
         p.drawRoundedRect(r, rad, rad)
         failed = any(s is StepState.FAILED for _, s in self.steps)
-        p.setBrush(_c(self, "danger" if failed else "success"))
+        p.setBrush(_c(self, "text_muted" if self.stale else "danger" if failed else "success"))
         if self.model.fraction is None:
             if not self.animating:                                            # sem medida e sem atividade: só o trilho (nunca um trecho verde parado)
                 p.end()
@@ -731,6 +733,7 @@ class SessionCard(QWidget):
         head.addWidget(self.toggle)
         self.sub = QLabel()
         self.sub.setTextFormat(Qt.TextFormat.PlainText)
+        self.sub.setWordWrap(True)                                            # tarefa longa quebra linha: nunca empurra a coluna direita para fora
         self.bar = WorkflowProgress()
         self.ptext = QLabel()                                                 # texto do progresso (só o que o modelo prova)
         self.ptext.setTextFormat(Qt.TextFormat.PlainText)
@@ -768,7 +771,7 @@ class SessionCard(QWidget):
         self.sub.setVisible(bool(self.sub.text()))
         active = st in SPINNING
         model = view.progress if view.progress is not None else progress_model()
-        self.bar.set_model(model, active)
+        self.bar.set_model(model, active, stale=st is Activity.STALE)
         self.ptext.setText(model.text if model.fraction is not None or active else "sem medida")
         self.body.setText("\n".join(f"{k}: {v}" for k, v in card_rows(view, now)))
         self.update()
