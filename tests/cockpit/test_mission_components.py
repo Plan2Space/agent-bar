@@ -416,3 +416,14 @@ def test_session_card_with_a_long_task_does_not_force_a_wide_minimum(qapp):
     card = M.SessionCard(_view(task="x " * 120), None)
     card.update_view(_view(task="x " * 120), NOW)
     assert card.minimumSizeHint().width() < 500
+
+
+def test_stale_telemetry_progress_bar_is_dimmed_not_live_green(qapp):
+    steps = M.progress_model([("a", M.StepState.DONE), ("b", M.StepState.DONE), ("c", M.StepState.PENDING)])
+    live, old = (M.SessionCard(_view(progress=steps, heartbeat_age_s=age), None) for age in (1.0, 900.0))
+    for card in (live, old):
+        card.resize(400, 120)
+        card.bar.resize(300, 8)
+    assert old.bar.stale and not live.bar.stale
+    px = lambda c: c.bar.grab().toImage().pixelColor(5, 4).name()                     # noqa: E731  (trecho preenchido)
+    assert px(old) != px(live) and px(old) == M._c(old.bar, "text_muted").name()
