@@ -664,7 +664,7 @@ class Details(QWidget):
         rc = QVBoxLayout(self.resources_card)
         rc.setContentsMargins(12, 10, 12, 10)
         rc.setSpacing(6)
-        self.resources_title = card_title("Uso de recursos (atual)")
+        self.resources_title = card_title("Uso de recursos (atual)", self.resources_card)
         rc.addWidget(self.resources_title)
         self.resources_panel = ResourcesPanel(self.resources_card)              # medidores reais (MC-R16)
         rc.addWidget(self.resources_panel)
