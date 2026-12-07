@@ -427,3 +427,11 @@ def test_stale_telemetry_progress_bar_is_dimmed_not_live_green(qapp):
     assert old.bar.stale and not live.bar.stale
     px = lambda c: c.bar.grab().toImage().pixelColor(5, 4).name()                     # noqa: E731  (trecho preenchido)
     assert px(old) != px(live) and px(old) == M._c(old.bar, "text_muted").name()
+
+
+def test_session_card_subline_has_agents_goal_and_model_and_the_task_on_its_own_line(qapp):
+    card = M.SessionCard(_view(agents=("Claude", "Ollama"), goal="Otimizar layout", model="qwen3", task="testando variações"), None)
+    assert card.sub.text() == "Claude + Ollama · Otimizar layout · modelo qwen3"
+    assert card.task.text() == "testando variações" and not card.task.isHidden()
+    bare = M.SessionCard(_view(), None)
+    assert bare.sub.isHidden() and bare.task.isHidden()                                # sem dado declarado nao mostra nada
