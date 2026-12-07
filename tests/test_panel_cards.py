@@ -113,3 +113,28 @@ def test_resource_meters_carry_an_icon_and_every_icon_paints():
         m.icon = kind
         m.grab()                                                              # paints without raising
     r.deleteLater()
+
+
+def test_group_header_and_lock_badge_keep_their_color_under_a_light_theme_with_the_bridge():
+    """Rotulo criado sem pai e tratado como janela pela ponte do tema: ganhava o QSS global (texto marrom sobre preto)."""
+    from PySide6.QtWidgets import QApplication, QLabel
+    from agent_bar.cockpit.ui.theme import catalog
+    from agent_bar.cockpit.ui.theme.qt import manager
+    from agent_bar.panel_cards import LocksCard
+    QApplication.instance() or QApplication([])
+    previous = manager().current
+    light = catalog.get("terracotta")
+    manager().apply(light)
+    try:
+        p = SessionsPanel()
+        p.set_views([_v("a", Activity.WAITING_DEPENDENCY)])
+        lk = LocksCard()
+        lk.set_locks(None)
+        badge = [x for x in lk.findChildren(QLabel) if x.text() == "sem leitura"][0]
+        assert "rgb(255,194,51)" in p.headers["need"].styleSheet() and light.color("bg") not in p.headers["need"].styleSheet()
+        assert light.color("bg") not in badge.styleSheet() and "QWidget" not in badge.styleSheet()
+        p.deleteLater()
+        lk.deleteLater()
+    finally:
+        manager().apply(previous)                                              # palette/fonte/tema de volta: nao vaza para os outros testes
+        manager().close()

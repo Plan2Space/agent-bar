@@ -66,7 +66,7 @@ class SessionsPanel(QWidget):
         self.empty = QLabel("Nenhuma sessão P2S declarada")
         self.empty.setTextFormat(Qt.TextFormat.PlainText)
         self._lay.addWidget(self.empty)
-        self.history = QLabel()
+        self.history = QLabel(self)                                            # com pai: sem pai o Qt o trata como janela e a ponte do tema repinta a cor
         self.history.setTextFormat(Qt.TextFormat.PlainText)
         self.history.setStyleSheet("font-size:11px;padding-top:6px;color:rgb(154,154,162)")
         self.history.setVisible(False)
@@ -94,7 +94,7 @@ class SessionsPanel(QWidget):
             items = groups[key]
             head = self.headers.get(key)
             if head is None:
-                head = QLabel()
+                head = QLabel(self)
                 head.setTextFormat(Qt.TextFormat.PlainText)
                 tone = "rgb(255,194,51)" if key == "need" else "rgb(230,230,230)"      # painel sempre escuro: cor explicita, nunca a paleta
                 head.setStyleSheet(f"font-weight:bold;font-size:11px;padding-top:4px;color:{tone}")
@@ -185,8 +185,8 @@ BADGE_UNKNOWN = "color:rgb(154,165,181);background:rgb(34,36,42);border:1px soli
 LOCK_ROWS: tuple[tuple[str, str], ...] = (("sketchup.lock", "SketchUp lock"), ("gpu.lock", "gpu.lock (V-Ray GPU)"))
 
 
-def card_title(text: str) -> QLabel:
-    t = QLabel(text)
+def card_title(text: str, parent: QWidget | None = None) -> QLabel:
+    t = QLabel(text, parent)
     t.setTextFormat(Qt.TextFormat.PlainText)
     t.setStyleSheet("font-weight:bold;font-size:13px;color:rgb(230,230,230)")
     return t
@@ -228,7 +228,7 @@ class LocksCard(QWidget):
         self._lay = QVBoxLayout(self._frame)
         self._lay.setContentsMargins(12, 10, 12, 10)
         self._lay.setSpacing(6)
-        self._lay.addWidget(card_title("Recursos e locks"))
+        self._lay.addWidget(card_title("Recursos e locks", self))
         self._rows: list[QWidget] = []
 
     def set_locks(self, view: P2SView | None, now: dt.datetime | None = None) -> None:
@@ -237,18 +237,18 @@ class LocksCard(QWidget):
             w.deleteLater()
         self._rows = []
         for label, state, detail, style in lock_states(view, now):
-            row = QWidget()
+            row = QWidget(self)
             h = QHBoxLayout(row)
             h.setContentsMargins(0, 0, 0, 0)
-            name = QLabel(f"{label}:")
+            name = QLabel(f"{label}:", row)
             name.setTextFormat(Qt.TextFormat.PlainText)
-            badge = QLabel(state)
+            badge = QLabel(state, row)
             badge.setStyleSheet(style)
             badge.setTextFormat(Qt.TextFormat.PlainText)
             h.addWidget(name)
             h.addWidget(badge)
             if detail:
-                d = QLabel(detail)
+                d = QLabel(detail, row)
                 d.setTextFormat(Qt.TextFormat.PlainText)
                 d.setStyleSheet("color:rgb(154,165,181);font-size:11px")
                 h.addWidget(d)
@@ -271,7 +271,7 @@ class RolesCard(QWidget):
         self._lay = QVBoxLayout(self._frame)
         self._lay.setContentsMargins(12, 10, 12, 10)
         self._lay.setSpacing(5)
-        self._lay.addWidget(card_title("Agentes & papéis"))
+        self._lay.addWidget(card_title("Agentes & papéis", self))
         self._rows: list[QWidget] = []
 
     def set_roles(self, roles) -> None:
@@ -288,7 +288,7 @@ class RolesCard(QWidget):
         note = {"declarado": f"papéis declarados em {roles.path.name} (não é telemetria)",
                 "padrão": f"papéis padrão (sem {roles.path.name}); edite o arquivo para declarar os seus",
                 "ilegível": f"{roles.path.name} ilegível ({roles.problem}): usando papéis padrão"}[roles.source]
-        foot = QLabel(note)
+        foot = QLabel(note, self)
         foot.setTextFormat(Qt.TextFormat.PlainText)
         foot.setWordWrap(True)
         foot.setStyleSheet("color:rgb(154,165,181);font-size:10px")
