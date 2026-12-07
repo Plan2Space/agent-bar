@@ -59,7 +59,7 @@ from agent_bar import layout_prefs as lp
 from agent_bar import settings as cfg
 from agent_bar.activity import LABEL as ACT_LABEL
 from agent_bar.activity import SPINNING, WAITING, Activity, AgentActivity, EngineRun, elapsed_text
-from agent_bar.cockpit.ui.mission import SessionChip
+from agent_bar.cockpit.ui.mission import SessionChip, TitleIcon
 from agent_bar.cockpit.ui.theme import catalog
 from agent_bar.cockpit.ui.theme.qt import palette as theme_palette
 from agent_bar.core import AppCore, Worker  # noqa: F401 - Worker reexportado (compatibilidade)
@@ -491,8 +491,8 @@ def p2s_html(view, q, now: dt.datetime | None = None, *, sessions: bool = True, 
     return "<br>".join(out)
 
 
-BANNER_OK = "color:rgb(230,230,230);font-size:12px;background:rgb(22,48,34);border:1px solid rgb(61,160,100);border-radius:10px;padding:8px"
-BANNER_WAIT = "color:rgb(230,230,230);font-size:12px;background:rgb(42,37,22);border:1px solid rgb(90,74,31);border-radius:10px;padding:8px"
+BANNER_OK = "color:rgb(230,230,230);font-size:12px;background:rgb(22,48,34);border:1px solid rgb(61,160,100);border-radius:10px;padding:8px 8px 8px 30px"
+BANNER_WAIT = "color:rgb(230,230,230);font-size:12px;background:rgb(42,37,22);border:1px solid rgb(90,74,31);border-radius:10px;padding:8px 8px 8px 30px"
 
 
 def banner_style(inbox: Inbox) -> str:
@@ -654,7 +654,8 @@ class Details(QWidget):
         self.human.setTextFormat(Qt.TextFormat.RichText)
         self.human.setWordWrap(True)
         self.human.setOpenExternalLinks(True)
-        self.human.setStyleSheet("color:#e6e6e6;font-size:11px;background:#2a2516;border:1px solid #5a4a1f;border-radius:8px;padding:6px")
+        self.human.setStyleSheet("color:#e6e6e6;font-size:11px;background:#2a2516;border:1px solid #5a4a1f;border-radius:8px;padding:6px 6px 6px 28px")
+        self.human.icon = TitleIcon("check", self.human, 8)                         # visto do banner (referencia); o texto ganha recuo a esquerda
         lay.addWidget(self.human)
         self.sessions_panel = SessionsPanel(self.body)                          # cards por estado (MC-R07)
         lay.addWidget(self.sessions_panel)
@@ -664,7 +665,7 @@ class Details(QWidget):
         rc = QVBoxLayout(self.resources_card)
         rc.setContentsMargins(12, 10, 12, 10)
         rc.setSpacing(6)
-        self.resources_title = card_title("Uso de recursos (atual)", self.resources_card)
+        self.resources_title = card_title("Uso de recursos (atual)", self.resources_card, "usage")
         rc.addWidget(self.resources_title)
         self.resources_panel = ResourcesPanel(self.resources_card)              # medidores reais (MC-R16)
         rc.addWidget(self.resources_panel)

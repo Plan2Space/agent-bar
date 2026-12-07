@@ -138,3 +138,21 @@ def test_group_header_and_lock_badge_keep_their_color_under_a_light_theme_with_t
     finally:
         manager().apply(previous)                                              # palette/fonte/tema de volta: nao vaza para os outros testes
         manager().close()
+
+
+def test_card_titles_and_banner_paint_a_glyph_next_to_the_text():
+    """Icones vetoriais (referencia): cada titulo de card e o banner desenham pixels claros no canto esquerdo."""
+    from PySide6.QtWidgets import QApplication
+    from agent_bar.panel_cards import RolesCard, LocksCard
+    from agent_bar.cockpit.ui.mission import TitleIcon
+    QApplication.instance() or QApplication([])
+    for card in (RolesCard(), LocksCard()):
+        card.resize(320, 200)
+        card.show()
+        icons = card.findChildren(TitleIcon)
+        assert len(icons) == 1
+        img = icons[0].grab().toImage()
+        lit = sum(1 for x in range(16) for y in range(16) if img.pixelColor(x, y).alpha() > 0 and
+                  img.pixelColor(x, y).lightness() > 60)
+        assert lit > 6, (type(card).__name__, lit)
+        card.deleteLater()
