@@ -122,16 +122,19 @@ def test_group_header_and_lock_badge_keep_their_color_under_a_light_theme_with_t
     from agent_bar.cockpit.ui.theme.qt import manager
     from agent_bar.panel_cards import LocksCard
     QApplication.instance() or QApplication([])
-    manager().apply(catalog.get("terracotta"))
+    previous = manager().current
+    light = catalog.get("terracotta")
+    manager().apply(light)
     try:
         p = SessionsPanel()
         p.set_views([_v("a", Activity.WAITING_DEPENDENCY)])
         lk = LocksCard()
         lk.set_locks(None)
         badge = [x for x in lk.findChildren(QLabel) if x.text() == "sem leitura"][0]
-        assert "rgb(255,194,51)" in p.headers["need"].styleSheet() and "#f2dcd0" not in p.headers["need"].styleSheet()
-        assert "#f2dcd0" not in badge.styleSheet() and "QWidget" not in badge.styleSheet()
+        assert "rgb(255,194,51)" in p.headers["need"].styleSheet() and light.color("bg") not in p.headers["need"].styleSheet()
+        assert light.color("bg") not in badge.styleSheet() and "QWidget" not in badge.styleSheet()
         p.deleteLater()
         lk.deleteLater()
     finally:
+        manager().apply(previous)                                              # palette/fonte/tema de volta: nao vaza para os outros testes
         manager().close()
