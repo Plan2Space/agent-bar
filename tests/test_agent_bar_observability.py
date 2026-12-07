@@ -1018,3 +1018,14 @@ def test_panel_titlebar_shows_the_app_logo_when_the_asset_exists(gui):  # noqa: 
     t = bar.details.titlebar
     assert BRAND_ICON.is_file()
     assert t.logo.pixmap() is not None and not t.logo.pixmap().isNull() and not t.logo.isHidden()
+
+
+def test_footer_buttons_carry_a_vector_icon(gui):  # noqa: F811
+    """REFERENCE-UI: botoes do rodape com icone; cada um desenha pixels no pixmap."""
+    bar, app, tmp = gui
+    d = bar.details
+    for key, b in d.buttons.items():
+        icon = b.icon()
+        assert not icon.isNull(), key
+        img = icon.pixmap(16, 16).toImage()
+        assert sum(1 for x in range(16) for y in range(16) if img.pixelColor(x, y).alpha() > 40) > 8, key

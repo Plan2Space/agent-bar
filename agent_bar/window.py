@@ -59,7 +59,7 @@ from agent_bar import layout_prefs as lp
 from agent_bar import settings as cfg
 from agent_bar.activity import LABEL as ACT_LABEL
 from agent_bar.activity import SPINNING, WAITING, Activity, AgentActivity, EngineRun, elapsed_text
-from agent_bar.cockpit.ui.mission import SessionChip, TitleIcon
+from agent_bar.cockpit.ui.mission import SessionChip, TitleIcon, glyph_icon
 from agent_bar.cockpit.ui.theme import catalog
 from agent_bar.cockpit.ui.theme.qt import palette as theme_palette
 from agent_bar.core import AppCore, Worker  # noqa: F401 - Worker reexportado (compatibilidade)
@@ -758,8 +758,10 @@ class Details(QWidget):
         specs = [("repo", "Org GitHub", bar.action_repo), ("project", f"Project #{ctl._TARGETS.project}", bar.action_project),
                  ("diag", "Copiar diagnóstico", bar.action_copy_diag), ("refresh", "Atualizar", bar.action_refresh),
                  ("cockpit", "Cockpit ACP", bar.action_cockpit)]
+        glyphs = {"repo": "branch", "project": "layers", "diag": "copy", "refresh": "refresh", "cockpit": "pulse"}
         for i, (key, text, fn) in enumerate(specs):
             b = QPushButton(text)
+            b.setIcon(glyph_icon(glyphs[key]))
             b.setStyleSheet(BTN_CSS)
             b.clicked.connect(lambda _=False, f=fn: f())
             self.buttons[key] = b

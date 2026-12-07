@@ -21,7 +21,7 @@ from enum import Enum
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 from agent_bar.activity import LABEL, SPINNING, WAITING, Activity, elapsed_text
@@ -299,11 +299,37 @@ def _draw_meter_icon(p: QPainter, r: QRectF, kind: str, color) -> None:
     elif kind == "check":                                                     # circulo com visto
         p.drawEllipse(QRectF(x + 0.5, y + 0.5, w - 1, h - 1))
         p.drawPolyline([QPointF(x + w * 0.28, y + h * 0.52), QPointF(x + w * 0.44, y + h * 0.68), QPointF(x + w * 0.74, y + h * 0.34)])
+    elif kind == "branch":                                                    # dois nos ligados (repositorio)
+        p.drawEllipse(QRectF(x + 1, y + 1, 3.5, 3.5))
+        p.drawEllipse(QRectF(x + w - 4.5, y + h - 4.5, 3.5, 3.5))
+        p.drawLine(QPointF(x + 2.75, y + 4.5), QPointF(x + 2.75, y + h * 0.55))
+        p.drawLine(QPointF(x + 2.75, y + h * 0.55), QPointF(x + w - 2.75, y + h * 0.55))
+        p.drawLine(QPointF(x + w - 2.75, y + h * 0.55), QPointF(x + w - 2.75, y + h - 4.5))
+    elif kind == "copy":                                                      # duas folhas
+        p.drawRect(QRectF(x + 3.5, y + 0.5, w - 4.5, h - 4.5))
+        p.drawPolyline([QPointF(x + 3.5, y + 3.5), QPointF(x + 0.5, y + 3.5), QPointF(x + 0.5, y + h - 0.5), QPointF(x + w - 4.5, y + h - 0.5), QPointF(x + w - 4.5, y + h - 4)])
+    elif kind == "refresh":                                                   # arco quase fechado com ponta
+        p.drawArc(QRectF(x + 1.5, y + 1.5, w - 3, h - 3), 40 * 16, 280 * 16)
+        p.drawPolyline([QPointF(x + w - 2, y + 0.5), QPointF(x + w - 1.5, y + 3.8), QPointF(x + w - 4.8, y + 3.4)])
+    elif kind == "pulse":                                                     # linha de pulso
+        p.drawPolyline([QPointF(x, y + h * 0.55), QPointF(x + w * 0.28, y + h * 0.55), QPointF(x + w * 0.42, y + h * 0.1),
+                        QPointF(x + w * 0.62, y + h * 0.95), QPointF(x + w * 0.76, y + h * 0.55), QPointF(x + w, y + h * 0.55)])
     elif kind == "layers":                                                    # pilha de losangos
         for dy in (0.0, 0.22):
             p.drawPolyline([QPointF(x, y + h * (0.4 + dy)), QPointF(x + w / 2, y + h * (0.15 + dy)), QPointF(x + w, y + h * (0.4 + dy)),
                             QPointF(x + w / 2, y + h * (0.65 + dy)), QPointF(x, y + h * (0.4 + dy))])
     p.restore()
+
+
+def glyph_icon(kind: str, rgb: tuple[int, int, int] = (230, 230, 230), size: int = 16) -> QIcon:
+    """Icone vetorial (mesmos glifos dos titulos) para botoes: sem fonte nem arquivo de imagem."""
+    pm = QPixmap(size, size)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    _draw_meter_icon(p, QRectF(2, 2, size - 4, size - 4), kind, QColor(*rgb))
+    p.end()
+    return QIcon(pm)
 
 
 class TitleIcon(QWidget):
