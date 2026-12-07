@@ -375,3 +375,38 @@ def test_session_card_letter_badge_text_is_readable_on_its_accent_in_every_theme
             bad.append((theme.key, round((hi + 0.05) / (lo + 0.05), 2)))
     card.deleteLater()
     assert not bad, bad
+
+
+# ---------------------------------------------------------------- floating window: always the dark palette (decision A)
+def _ratio(a, b):
+    la, lb = M._luminance(a), M._luminance(b)
+    hi, lo = max(la, lb), min(la, lb)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+@pytest.mark.parametrize("theme", __import__("agent_bar.cockpit.ui.theme.catalog", fromlist=["THEMES"]).THEMES,
+                         ids=lambda t: t.key)
+def test_exempt_window_widgets_use_the_dark_palette_in_every_theme_with_readable_contrast(theme):
+    from PySide6.QtWidgets import QApplication, QWidget
+
+    from agent_bar.cockpit.ui.theme import catalog
+    from agent_bar.cockpit.ui.theme.qt import manager
+    QApplication.instance() or QApplication([])
+    mgr = manager()
+    saved = mgr.current
+    win, free = QWidget(), QWidget()
+    win.setProperty("p2s_theme_exempt", True)
+    child = QWidget(win)
+    try:
+        mgr.current = theme
+        dark = catalog.get(catalog.DEFAULT)
+        for role in ("bg", "surface", "surface_alt", "text", "text_muted", "success", "warning", "danger", "border"):
+            assert M._c(child, role).name() == M.QColor(dark.color(role)).name(), role      # tema não vaza para a janela escura
+        assert M._c(free, "surface").name() == M.QColor(theme.color("surface")).name()       # janela comum segue o tema
+        for fg in ("text", "text_muted"):
+            for bg in ("surface", "surface_alt", "bg"):
+                assert _ratio(M._c(child, fg), M._c(child, bg)) >= 4.5, (fg, bg)
+    finally:
+        mgr.current = saved
+        win.deleteLater()
+        free.deleteLater()

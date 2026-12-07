@@ -60,6 +60,8 @@ from agent_bar import settings as cfg
 from agent_bar.activity import LABEL as ACT_LABEL
 from agent_bar.activity import SPINNING, WAITING, Activity, AgentActivity, EngineRun, elapsed_text
 from agent_bar.cockpit.ui.mission import SessionChip
+from agent_bar.cockpit.ui.theme import catalog
+from agent_bar.cockpit.ui.theme.qt import palette as theme_palette
 from agent_bar.core import AppCore, Worker  # noqa: F401 - Worker reexportado (compatibilidade)
 from agent_bar.inbox import Inbox, human_inbox, waited
 from agent_bar.models import Level, Snapshot
@@ -623,6 +625,8 @@ class Details(QWidget):
     def __init__(self, bar: "Bar"):
         super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.Tool)
         self.setWindowTitle("P2S Studio")
+        self.setProperty("p2s_theme_exempt", True)                               # painel flutuante: fundo escuro fixo como a referencia, em qualquer tema
+        self.setPalette(theme_palette(catalog.get(catalog.DEFAULT)))
         self.bar = bar
         self.user_moved = False                                  # depois que o usuario move o painel, ele NAO segue mais a barra
         self.collapsed = False
@@ -728,7 +732,8 @@ class Details(QWidget):
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.scroll.setStyleSheet("QScrollArea{background:transparent}QScrollArea>QWidget>QWidget{background:transparent}")
+        self.scroll.setStyleSheet("QScrollArea{background:transparent}QScrollArea>QWidget>QWidget{background:transparent}"
+                                  "QScrollArea QLabel{color:rgb(230,230,230)}")        # a folha de estilo reseta a paleta do corpo: texto claro explicito
         self.scroll.setWidget(self.body)
         outer.addWidget(self.scroll, 1)
         self.footer = QWidget()

@@ -983,3 +983,29 @@ def test_visible_bar_shrinks_to_a_narrow_monitor_even_with_a_stale_layout_minimu
     app.processEvents()
     assert bar.width() <= max(W.BAR_W, small.width - W.SCREEN_MARGIN)
     assert bar.shed_more.text().startswith("+") and bar.shed_more.toolTip()       # o que sumiu e avisado
+
+
+def test_details_panel_text_is_light_on_the_dark_panel_in_a_light_theme(gui):  # noqa: F811
+    """Real window, tema claro do Felipe: titulos de grupo e cards saiam com texto escuro sobre o fundo escuro fixo (renderizado)."""
+    from agent_bar.cockpit.ui import mission as M
+    from agent_bar.cockpit.ui.theme import catalog
+    from agent_bar.cockpit.ui.theme.qt import manager
+    bar, app, tmp = gui
+    saved = manager().current
+    manager().current = catalog.get("terracotta")
+    try:
+        bar.on_snapshot(snap(tmp))
+        d = bar.details
+        d.show()
+        app.processEvents()
+        lab = d.sessions_panel.empty                                               # sem sessão: o rótulo "Nenhuma sessão P2S declarada"
+        assert lab.isVisible()
+        top_left = lab.mapTo(d, lab.rect().topLeft())
+        img = d.grab().toImage()
+        bright = sum(1 for x in range(lab.width()) for y in range(lab.height())
+                     if M._luminance(img.pixelColor(top_left.x() + x, top_left.y() + y)) > 0.3)
+        assert bright > 20, bright                                                 # texto CLARO renderizado sobre o fundo escuro
+        assert M._luminance(M._c(d.body, "text")) > 0.5 and M._luminance(M._c(d.body, "surface")) < 0.1
+    finally:
+        manager().current = saved
+        d.hide()
