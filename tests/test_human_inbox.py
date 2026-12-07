@@ -186,6 +186,7 @@ def test_empty_list_says_nothing_waits_and_hides_the_counter(gui):  # noqa: F811
     s.approvals = board({(REPO, 2): {"head": SHA1, "files": [{"filename": "docs/a.md", "status": "modified", "patch": "x"}]}})
     bar.on_snapshot(s)
     assert "nada aguardando você" in bar.details.human.text() and not bar.human_badge.isVisibleTo(bar)
+    assert bar.details.human.icon.isVisibleTo(bar.details.human)                    # visto so no estado verde
 
 
 def test_unavailable_shows_reason_and_a_question_mark_counter(gui):  # noqa: F811
@@ -195,6 +196,7 @@ def test_unavailable_shows_reason_and_a_question_mark_counter(gui):  # noqa: F81
     bar.on_snapshot(s)
     assert "INDISPONÍVEL" in bar.details.human.text() and "502" in bar.details.human.text()
     assert bar.human_badge.isVisibleTo(bar) and "?" in bar.human_badge.text()
+    assert not bar.details.human.icon.isVisibleTo(bar.details.human)                # indisponivel nao mostra visto
 
 
 def test_section_stays_visible_in_the_full_view(gui):  # noqa: F811

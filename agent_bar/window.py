@@ -933,6 +933,7 @@ class Details(QWidget):
         inbox = getattr(self.bar, "inbox", None) or human_inbox(s.approvals)
         self.human.setText(inbox_html(inbox))
         self.human.setStyleSheet(banner_style(inbox))
+        self.human.icon.setVisible(banner_style(inbox) == BANNER_OK)                # visto so no estado verde: pendencia/indisponivel nao sugere "tudo certo"
         rows = []
         for a in s.agents():
             pid = f" <span style='color:#8a8f98'>pid {a.pid}</span>" if a.pid else ""
