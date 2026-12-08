@@ -194,14 +194,26 @@ BADGE_UNKNOWN = "color:rgb(154,165,181);background:rgb(34,36,42);border:1px soli
 LOCK_ROWS: tuple[tuple[str, str], ...] = (("sketchup.lock", "SketchUp lock"), ("gpu.lock", "gpu.lock (V-Ray GPU)"))
 LOCK_ROW_GAP = 6                       # espaço entre o rótulo e o selo (o mesmo de quando a linha era um layout só)
 WRAP_CHUNK = 24                        # maior trecho sem ponto de quebra num detalhe com quebra de linha
+WRAP_SEPARATORS = "-_./\\:"            # depois de um destes a linha quebra sem partir um número nem uma palavra
 _ZWSP = "\u200b"
 
 
 def soft_breaks(text: str, chunk: int = WRAP_CHUNK) -> str:
-    """Pontos de quebra invisíveis (U+200B) em trechos sem espaço maiores que `chunk`. O Qt só quebra linha em espaço,
-    hífen e barra: um nome longo com sublinhados alargava o card além do painel em vez de quebrar."""
-    return " ".join(_ZWSP.join(w[i:i + chunk] for i in range(0, len(w), chunk)) if len(w) > chunk else w
-                    for w in text.split(" "))
+    """Pontos de quebra invisíveis (U+200B) nas palavras maiores que `chunk`: depois de cada separador
+    (`WRAP_SEPARATORS`) e, num trecho sem separador, a cada `chunk` caracteres. Sem eles o Qt só quebra a linha onde a
+    regra de texto dele permite (num sublinhado, não), e um nome longo alargava o card além do painel em vez de quebrar.
+    O texto visível não muda."""
+    def word(w: str) -> str:
+        if len(w) <= chunk:
+            return w
+        pieces, start = [], 0
+        for i, ch in enumerate(w):
+            if ch in WRAP_SEPARATORS:
+                pieces.append(w[start:i + 1])
+                start = i + 1
+        pieces.append(w[start:])
+        return _ZWSP.join(p[i:i + chunk] for p in pieces for i in range(0, len(p), chunk))
+    return " ".join(word(w) for w in text.split(" "))
 
 
 def card_title(text: str, parent: QWidget | None = None, icon: str | None = None) -> QLabel:

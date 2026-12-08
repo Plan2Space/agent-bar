@@ -17,7 +17,7 @@ São **fixtures sintéticas**, não execução real: todo painel tem "DEMONSTRA�
 
 - A variável `QT_QPA_FONTDIR` só é necessária em máquina onde o Qt offscreen não encontra fontes (sem ela o texto sai como quadrados). Com ela, a fonte das capturas é a Arial. O tema do app usa a Segoe UI, que é um pouco mais estreita.
 - Ambiente: Windows 11, Python 3.12, Qt offscreen, tela simulada de 2560×1440 para a barra, configurações em pasta temporária (MC-R22).
-- O painel sai com 720 px de largura: ele se mede pela tela do Qt offscreen, que tem 800 px. Num monitor real o painel tem 900 px.
+- O painel sai com 720 px de largura: ele se mede pela tela do Qt offscreen, que tem 800 px. Num monitor com 980 px ou mais de largura útil o painel tem 900 px.
 - Os seis painéis saíram idênticos byte a byte em três execuções seguidas no commit dos painéis. As barras não foram regeneradas: são as do commit original. As de C e D têm o logo animado de agente trabalhando (um quadro a cada 90 ms) e, em duas dessas três execuções, com a máquina ocupada por outra suíte de testes, saíram num quadro diferente do registrado aqui.
 
 ## Cenários
@@ -38,7 +38,7 @@ Os dois foram vistos nas capturas do commit original e corrigidos na [#308](http
 - **A, B, E e F, card "Uso de recursos":** o valor do disco aparecia cortado à esquerda ("00,4 / 976,6 GB (41%)" em vez de "400,4 / 976,6 GB (41%)"). O valor ficava numa coluna fixa de 52% da largura do medidor: pedia 127 px e tinha 120. Em D a coluna era ainda menor (109 px), mas a linha do disco fica fora da área visível da captura. Em C o valor aparecia inteiro. Agora a coluna do valor cresce até o texto caber e a barra encolhe; se nem assim couber, o valor sai com reticências.
 - **C, coluna direita inteira:** o detalhe do lock do SketchUp ficava na mesma linha do selo, sem quebra, e deixava a coluna mais larga que a área visível (772 px para 706 px). A borda direita cortava o detalhe do lock ("Build SKP (DEMONSTRAÇÃO) ·" e o resto sumia), o rodapé do card "Agentes & papéis" e a borda direita de todos os cards da coluna. Agora o detalhe fica na linha de baixo, com quebra, como no card "Filas".
 
-Os dois cortes só apareciam com o painel mais estreito que os 900 px normais. Medido no código anterior, com os seis cenários e com o painel em 900 px, nenhum texto era cortado.
+Com os dados destes cenários, os dois cortes só apareciam com o painel mais estreito que os 900 px normais: medido no código anterior, com os seis cenários e o painel em 900 px, nenhum texto era cortado. O corte da coluna dependia também do tamanho do nome do dono do lock: com um nome de 56 caracteres no lugar do de 24 do cenário C, a coluna passava da área visível também no painel de 900 px (42 px com a Segoe UI, 90 px com a Arial).
 
 ## Hashes (SHA-256)
 

@@ -11,6 +11,7 @@ font on Windows. The result is the same with and without that variable.
 """
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import math
 import os
@@ -31,6 +32,8 @@ NOW = dt.datetime(2026, 12, 8, 12, 0, tzinfo=dt.timezone.utc)
 VALUES = [(400.4, 976.6, "GB", None), (1234.5, 1907.7, "GB", None), (50.0, 100.0, "°C", 60.0), (None, None, "%", None),
           (100.0, None, "%", None)]
 FONTS = {"Arial": "arial.ttf", "Segoe UI": "segoeui.ttf"}
+# lock holders longer than the demonstration's 24 characters: a session name with separators, and a run with almost none
+LONG_HOLDERS = ("P2S-S1-A-RENDER-WITH-A-VERY-LONG-SESSION-NAME-2026-12-08", "S" * 60 + "_" + "x" * 30)
 
 
 @pytest.fixture()
@@ -142,6 +145,16 @@ def test_soft_breaks_only_touch_long_unbroken_runs():
     assert max(len(piece) for word in out.split(" ") for piece in word.split(ZWSP)) <= WRAP_CHUNK
 
 
+def test_soft_breaks_fall_on_the_separators_of_a_name():
+    name = LONG_HOLDERS[0]
+    pieces = soft_breaks(name).split(ZWSP)
+    assert "".join(pieces) == name
+    assert all(p.endswith("-") for p in pieces[:-1]) and pieces[-1] == "08"            # "2026" is never split in two
+    path = "E:\\Claude\\runs\\" + "a" * 30
+    assert soft_breaks(path).split(ZWSP) == ["E:", "\\", "Claude\\", "runs\\", "a" * 24, "a" * 6]
+    assert soft_breaks("a-b_c.d") == "a-b_c.d"                                          # a short word is left alone
+
+
 def _locks(holder: str | None) -> LocksCard:
     rows = [] if holder is None else [LockRow("sketchup.lock", holder, NOW - dt.timedelta(minutes=7))]
     card = LocksCard()
@@ -154,8 +167,7 @@ def test_the_lock_detail_goes_under_the_badge_and_never_widens_the_card(app, rea
     from PySide6.QtWidgets import QLabel
     free = _locks(None)
     floor = free.minimumSizeHint().width()                                              # set by "rótulo: selo" alone
-    for holder in ("Build SKP (DEMONSTRAÇÃO)", "P2S-S1-A-RENDER-WITH-A-VERY-LONG-SESSION-NAME-2026-12-08",
-                   "S" * 60 + "_" + "x" * 30):
+    for holder in ("Build SKP (DEMONSTRAÇÃO)", *LONG_HOLDERS):
         card = _locks(holder)
         assert card.minimumSizeHint().width() <= floor, holder                         # the detail does not set the width
         card.resize(floor, 400)
@@ -225,3 +237,22 @@ def test_no_panel_text_is_cut_in_the_demonstration_scenarios(panel, key, screen_
             assert lab.mapTo(view, QPoint(lab.width(), 0)).x() <= view.width(), (key, lab.text())
             if not lab.wordWrap():                                                      # a one-line label holds its text
                 assert lab.fontMetrics().horizontalAdvance(lab.text()) <= lab.width() + 1, (key, lab.text())
+
+
+@pytest.mark.parametrize("screen_w", [800, 3000])
+@pytest.mark.parametrize("holder", LONG_HOLDERS, ids=["with-separators", "almost-unbroken"])
+def test_a_long_lock_holder_never_pushes_the_column_past_the_panel(panel, holder, screen_w, tmp_path):
+    """Scenario C with a longer name than the demonstration's. Before the fix, 56 characters were enough to push the
+    column past the visible area in the normal 900 px panel too, not only in the 720 px one of the captures."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QLabel
+    base = D.build("C", tmp_path)
+    locks = [dataclasses.replace(lk, holder=holder) for lk in base.p2s.locks]
+    assert locks                                                                        # scenario C holds the SketchUp lock
+    d = panel(dataclasses.replace(base, p2s=dataclasses.replace(base.p2s, locks=locks)), screen_w)
+    view = d.scroll.viewport()
+    assert d.body.width() <= view.width(), (holder, d.body.width(), view.width())
+    (detail,) = [x for x in d.locks_card.findChildren(QLabel) if x.toolTip().startswith(holder)]
+    assert detail.text().replace(ZWSP, "").startswith(holder)                           # the whole name is on the card,
+    assert detail.mapTo(view, QPoint(detail.width(), 0)).x() <= view.width()            # inside the visible width,
+    assert detail.height() >= detail.heightForWidth(detail.width())                     # with room for every wrapped line
