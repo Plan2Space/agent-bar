@@ -148,3 +148,17 @@ def test_diagnostic_carries_the_queue_rows():
     snap = Snapshot(at="t", claude=a, github=a, queues=Q.queue_view(_obs(PENDING=4), None))
     assert "filas: EventStore=4 pendente(s)" in snap.diagnostic() and "Árbitro de GPU=não configurado" in snap.diagnostic()
     assert "filas:" not in Snapshot(at="t", claude=a, github=a).diagnostic()
+
+
+def test_the_example_local_env_carries_the_arbiter_key(tmp_path):
+    """launchers/local.example.env is the template of a machine's local.env: the key the GPU queue reads is there,
+    commented out, and the loader applies it once uncommented."""
+    from pathlib import Path
+
+    from agent_bar.startup import load_local_env
+    example = (Path(__file__).resolve().parents[1] / "launchers" / "local.example.env").read_text(encoding="utf-8")
+    (line,) = [ln for ln in example.splitlines() if ln.startswith(f"# {Q.ARBITER_ENV}=")]
+    f = tmp_path / "local.env"
+    f.write_text(line[2:] + "\n", encoding="utf-8")
+    env: dict[str, str] = {}
+    assert load_local_env(f, env) == [Q.ARBITER_ENV] and env[Q.ARBITER_ENV].endswith("gpu_arbiter.db")
