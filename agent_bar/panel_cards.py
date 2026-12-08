@@ -301,23 +301,26 @@ class QueuesCard(QWidget):
             w.deleteLater()
         self._rows = []
         for label, state, detail in panel_rows(view):
-            row = QWidget(self)
-            h = QHBoxLayout(row)
-            h.setContentsMargins(0, 0, 0, 0)
+            row = QWidget(self)                                              # rótulo + selo; o detalhe vai na linha de baixo
+            v = QVBoxLayout(row)                                             # (card estreito: na mesma linha ele sobrepunha)
+            v.setContentsMargins(0, 0, 0, 0)
+            v.setSpacing(1)
+            top = QHBoxLayout()
             name = QLabel(f"{label}:", row)
             name.setTextFormat(Qt.TextFormat.PlainText)
             badge = QLabel(state, row)
             badge.setStyleSheet(queue_badge(state))
             badge.setTextFormat(Qt.TextFormat.PlainText)
-            h.addWidget(name)
-            h.addWidget(badge)
+            top.addWidget(name)
+            top.addWidget(badge)
+            top.addStretch()
+            v.addLayout(top)
             if detail:
                 d = QLabel(detail, row)
                 d.setTextFormat(Qt.TextFormat.PlainText)
                 d.setWordWrap(True)
                 d.setStyleSheet("color:rgb(154,165,181);font-size:11px")
-                h.addWidget(d, 1)
-            h.addStretch()
+                v.addWidget(d)
             self._lay.addWidget(row)
             self._rows.append(row)
 
