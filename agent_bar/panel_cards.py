@@ -267,7 +267,8 @@ class LocksCard(QWidget):
 
 
 def queue_badge(state: str) -> str:
-    """Selo do card Filas: livre/0 = verde; ocupado/espera = amarelo; sem leitura/indisponível/não configurado = cinza."""
+    """Selo do card Filas: livre/0 = verde; ocupado/espera = amarelo; sem leitura/indisponível/não configurado = cinza.
+    "vencida" (lease que passou do prazo) fica amarelo: foi lida e não é GPU livre."""
     if state in ("livre", "0 pendente(s)"):
         return BADGE_FREE
     if state in ("sem leitura", "indisponível", "não configurado"):

@@ -52,7 +52,8 @@ def _obs(**counts):
 def test_peek_reads_holder_waiters_and_cool_off_with_ages(tmp_path):
     g = Q.peek_arbiter(_arbiter(tmp_path), clock_ns=lambda: NOW)
     assert g["available"] and g["gpu_uuid"] == "GPU-1"
-    assert g["lease"] == {"owner": "vray-s1", "workload": "vray_gpu", "vram_mib": 6000.0, "held_s": 90.0}
+    assert g["lease"] == {"owner": "vray-s1", "workload": "vray_gpu", "vram_mib": 6000.0, "held_s": 90.0,
+                          "expires_in_s": 1.0, "expired": False}
     assert [(w["owner"], w["queued_s"]) for w in g["waiters"]] == [("s0", 30.0), ("s1", 29.0)]
     assert g["oom_cool_off"] == [{"workload": "ollama", "count": 1, "cool_off_s": 60.0}]
 
@@ -65,6 +66,20 @@ def test_peek_never_writes_or_creates(tmp_path):
     assert sorted(p.name for p in tmp_path.iterdir()) == ["gpu.sqlite"]          # no journal/WAL left behind
     missing = tmp_path / "nope.sqlite"
     assert Q.peek_arbiter(missing)["available"] is False and not missing.exists()
+
+
+def test_peek_carries_the_lease_expiry_for_a_future_and_a_past_expires_ns(tmp_path):
+    db = _arbiter(tmp_path)                                                # granted NOW - 90 s, expires NOW + 1 s
+    live = Q.peek_arbiter(db, clock_ns=lambda: NOW)["lease"]
+    assert (live["expires_in_s"], live["expired"]) == (1.0, False)        # expires_ns in the future
+    before = hashlib.sha256(db.read_bytes()).hexdigest()
+    gone = Q.peek_arbiter(db, clock_ns=lambda: NOW + 16 * S)["lease"]
+    assert (gone["expires_in_s"], gone["expired"]) == (-15.0, True)       # expires_ns in the past: negative = how long ago
+    assert gone["owner"] == "vray-s1" and gone["held_s"] == 106.0         # still the row in the file
+    assert hashlib.sha256(db.read_bytes()).hexdigest() == before          # an expired lease is reported, never cleaned up
+    assert sorted(x.name for x in tmp_path.iterdir()) == ["gpu.sqlite"]
+    edge = Q.peek_arbiter(db, clock_ns=lambda: NOW + S)["lease"]          # exactly at expires_ns: the arbiter's own boundary
+    assert (edge["expires_in_s"], edge["expired"]) == (0.0, True)
 
 
 def test_stamp_from_the_future_is_unknown_not_negative(tmp_path):
@@ -101,9 +116,10 @@ def test_strip_shows_queue_dlq_and_gpu_waiters(tmp_path):
 
 def test_strip_says_not_configured_and_unavailable_never_empty():
     parts, tips = Q.strip_parts(Q.queue_view(Observation(), None))
-    assert parts == [] and "EventStore: Event Store não encontrado" in tips[0] and "não configurada" in tips[1]
+    assert parts == [] and "EventStore: Event Store não encontrado" in tips[0]
+    assert tips[1] == f"Árbitro de GPU: não configurado ({Q.ARBITER_ENV})"        # the same words as the card row
     m2 = strip_model(None, None, 2.0, None, Q.queue_view(_obs(), {"available": False, "reason": "locked"}))
-    assert "GPU fila —" in m2.text and "indisponível (locked)" in m2.tooltip
+    assert "GPU fila —" in m2.text and "Árbitro de GPU: indisponível (locked)" in m2.tooltip
 
 
 def test_strip_without_queues_is_unchanged():
@@ -125,6 +141,40 @@ def test_panel_rows_for_free_gpu_and_missing_sources(tmp_path):
     assert Q.panel_rows(Q.queue_view(_obs(), g))[1] == ("GPU", "livre", "")
     assert Q.panel_rows(None) == [("EventStore", "sem leitura", "")]
     assert Q.panel_rows(Q.queue_view(_obs(), None))[-1] == ("Árbitro de GPU", "não configurado", Q.ARBITER_ENV)
+
+
+def test_an_expired_lease_reads_vencida_never_ocupada_or_livre(tmp_path):
+    db = _arbiter(tmp_path)
+    q = Q.queue_view(_obs(PENDING=0), Q.peek_arbiter(db, clock_ns=lambda: NOW + 16 * S))
+    assert Q.panel_rows(q)[1] == ("GPU", "vencida", "vray-s1 · vray_gpu · lease venceu há 15 s")
+    tips = Q.strip_parts(q)[1]
+    assert tips[1] == "Árbitro de GPU: lease vencida de vray-s1 (vray_gpu), venceu há 15 s, 2 em espera"
+    late = Q.queue_view(_obs(), Q.peek_arbiter(db, clock_ns=lambda: NOW + 601 * S))
+    assert Q.panel_rows(late)[1] == ("GPU", "vencida", "vray-s1 · vray_gpu · lease venceu há 10 min")
+    held = Q.queue_view(_obs(), Q.peek_arbiter(db, clock_ns=lambda: NOW))           # one second before the expiry
+    assert Q.panel_rows(held)[1] == ("GPU", "ocupada", "vray-s1 · vray_gpu · há 90 s")
+
+
+def test_a_peek_without_the_expiry_fields_never_claims_an_expiry():
+    lease = {"owner": "o", "workload": "w", "vram_mib": 1.0, "held_s": 5.0}         # producer older than agent-runtime #108
+    g = {"available": True, "lease": lease, "hold": None, "waiters": [], "oom_cool_off": []}
+    assert Q.panel_rows(Q.queue_view(_obs(), g))[1] == ("GPU", "ocupada", "o · w · há 5 s")
+    g["lease"] = {**lease, "expired": True, "expires_in_s": None}                   # expired with no number: said, age unknown
+    assert Q.panel_rows(Q.queue_view(_obs(), g))[1] == ("GPU", "vencida", "o · w · lease venceu há ?")
+
+
+def test_queues_card_shows_vencida_for_an_expired_lease(tmp_path):
+    from PySide6.QtWidgets import QApplication, QLabel
+
+    from agent_bar.panel_cards import BADGE_BUSY, QueuesCard
+    QApplication.instance() or QApplication([])
+    card = QueuesCard()
+    card.set_queues(Q.queue_view(_obs(PENDING=2), Q.peek_arbiter(_arbiter(tmp_path), clock_ns=lambda: NOW + 16 * S)))
+    texts = {x.text(): x for x in card.findChildren(QLabel)}
+    assert "ocupada" not in texts and "livre" not in texts
+    assert texts["vencida"].styleSheet() == BADGE_BUSY                    # read, and not a free GPU: yellow, not green or grey
+    assert "vray-s1 · vray_gpu · lease venceu há 15 s" in texts
+    card.deleteLater()
 
 
 def test_queues_card_renders_badges(tmp_path):
@@ -158,6 +208,7 @@ def test_the_example_local_env_carries_the_arbiter_key(tmp_path):
     from agent_bar.startup import load_local_env
     example = (Path(__file__).resolve().parents[1] / "launchers" / "local.example.env").read_text(encoding="utf-8")
     (line,) = [ln for ln in example.splitlines() if ln.startswith(f"# {Q.ARBITER_ENV}=")]
+    assert 'o arbitro de GPU aparece como "nao configurado"' in example            # the term the card and the tooltip use
     f = tmp_path / "local.env"
     f.write_text(line[2:] + "\n", encoding="utf-8")
     env: dict[str, str] = {}

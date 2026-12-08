@@ -9,8 +9,12 @@ Duas filas, ambas SOMENTE LEITURA:
   runtime novo (pin fixo, ver `pyproject.toml`), então `peek_arbiter` espelha as MESMAS consultas, em `mode=ro` +
   `query_only`: nunca admite, recusa, libera ou expira nada, e não cria arquivo.
 
-Caminho do banco do árbitro: `AGENT_BAR_GPU_ARBITER_DB` (o runtime não publica um padrão). Sem configuração, a fila de GPU
-aparece como "não configurada", nunca como vazia (MC-R39: integração ausente é "não disponível").
+Caminho do banco do árbitro: `AGENT_BAR_GPU_ARBITER_DB` (o runtime não publica um padrão). Sem configuração, o árbitro de GPU
+aparece como "não configurado", nunca como fila vazia (MC-R39: integração ausente é "não disponível").
+
+Lease vencida (agent-runtime #108): o `peek` é só leitura e não limpa a lease de um dono que parou de renovar, então ela
+fica no arquivo até uma chamada do árbitro que escreve. A tela diz "vencida", nunca "ocupada" (seria dado velho como estado
+atual) e nunca "livre" (o árbitro não reaproveita a GPU por expiração, GPU-R14).
 """
 from __future__ import annotations
 
@@ -30,8 +34,10 @@ DASH = "—"
 
 
 def peek_arbiter(path: Path | str, clock_ns: Callable[[], int] = time.monotonic_ns) -> dict:
-    """Espelho de `agent_runtime.gpu.arbiter.GpuArbiter.peek()` (agent-runtime 416a4856). Idades pelo relógio monotônico
-    do árbitro (o mesmo do sistema); carimbo do futuro vira None. Ilegível = `available: False` com o motivo."""
+    """Espelho de `agent_runtime.gpu.arbiter.GpuArbiter.peek()` (agent-runtime 416a4856, mais o vencimento da lease do
+    agent-runtime #108). Idades pelo relógio monotônico do árbitro (o mesmo do sistema); carimbo do futuro vira None.
+    `expires_in_s` é o tempo que falta para a lease e fica NEGATIVO depois do prazo (há quanto tempo venceu); `expired` é o
+    teste do próprio árbitro (`agora >= expires_ns`). Nada é limpo aqui. Ilegível = `available: False` com o motivo."""
     p = Path(path)
     if not p.is_file():
         return {"available": False, "reason": f"{p.name} não existe"}
@@ -57,7 +63,9 @@ def peek_arbiter(path: Path | str, clock_ns: Callable[[], int] = time.monotonic_
                    for r in con.execute("SELECT workload,count,until_ns FROM gpu_oom WHERE until_ns>?", (now,))]
             return {"available": True, "gpu_uuid": gpu["value"] if gpu else None,
                     "lease": None if lease is None else {"owner": lease["owner"], "workload": lease["workload"],
-                                                         "vram_mib": lease["vram_mib"], "held_s": age(lease["granted_ns"])},
+                                                         "vram_mib": lease["vram_mib"], "held_s": age(lease["granted_ns"]),
+                                                         "expires_in_s": (lease["expires_ns"] - now) / NS_PER_S,
+                                                         "expired": now >= lease["expires_ns"]},
                     "hold": None if hold is None else {"owner": hold["owner"], "why": hold["why"], "held_s": age(hold["since_ns"])},
                     "waiters": waiters, "oom_cool_off": oom}
     except sqlite3.Error as exc:
@@ -65,7 +73,7 @@ def peek_arbiter(path: Path | str, clock_ns: Callable[[], int] = time.monotonic_
 
 
 def read_gpu_queue(env: dict | None = None, peek: Callable[[Path], dict] = peek_arbiter) -> dict | None:
-    """None = caminho não configurado (a UI diz "não configurada"); senão o resultado do peek."""
+    """None = caminho não configurado (a UI diz "não configurado"); senão o resultado do peek."""
     raw = ((env if env is not None else os.environ).get(ARBITER_ENV) or "").strip()
     return peek(Path(raw)) if raw else None
 
@@ -101,6 +109,15 @@ def _n(v: int | None) -> str:
     return DASH if v is None else str(v)
 
 
+def _expired_ago(lease: dict) -> str | None:
+    """Há quanto tempo a lease venceu, ou None se ela não está vencida. Quem decide é o `expired` do peek (o teste do
+    árbitro); um peek sem o campo (runtime anterior ao #108) não afirma vencimento."""
+    if not lease.get("expired"):
+        return None
+    left = lease.get("expires_in_s")
+    return _s(None if left is None else max(0.0, -left))
+
+
 def strip_parts(q: QueueView | None) -> tuple[list[str], list[str]]:
     """Texto curto para a faixa da barra + linhas do tooltip."""
     if q is None:
@@ -115,16 +132,22 @@ def strip_parts(q: QueueView | None) -> tuple[list[str], list[str]]:
         parts.append(f"DLQ {q.dlq}")
     g = q.gpu
     if g is None:
-        tips.append(f"Fila de GPU: não configurada ({ARBITER_ENV})")
+        tips.append(f"Árbitro de GPU: não configurado ({ARBITER_ENV})")
     elif not g.get("available"):
         parts.append(f"GPU fila {DASH}")
-        tips.append(f"Fila de GPU: indisponível ({redact_secrets(g.get('reason', ''))[:120]})")
+        tips.append(f"Árbitro de GPU: indisponível ({redact_secrets(g.get('reason', ''))[:120]})")
     else:
         w = g.get("waiters") or []
         parts.append(f"GPU fila {len(w)}")
         lease = g.get("lease")
-        tips.append("Árbitro de GPU: " + (f"ocupado por {lease['owner']} ({lease['workload']}) há {_s(lease['held_s'])}"
-                                          if lease else "livre") + f", {len(w)} em espera")
+        ago = _expired_ago(lease) if lease else None
+        if not lease:
+            state = "livre"
+        elif ago is not None:
+            state = f"lease vencida de {lease['owner']} ({lease['workload']}), venceu há {ago}"
+        else:
+            state = f"ocupado por {lease['owner']} ({lease['workload']}) há {_s(lease['held_s'])}"
+        tips.append(f"Árbitro de GPU: {state}, {len(w)} em espera")
     return parts, tips
 
 
@@ -146,8 +169,13 @@ def panel_rows(q: QueueView | None) -> list[tuple[str, str, str]]:
         rows.append(("Árbitro de GPU", "indisponível", redact_secrets(g.get("reason", ""))[:120]))
         return rows
     lease, hold = g.get("lease"), g.get("hold")
-    rows.append(("GPU", "ocupada" if lease else "livre",
-                 f"{lease['owner']} · {lease['workload']} · há {_s(lease['held_s'])}" if lease else ""))
+    ago = _expired_ago(lease) if lease else None
+    if not lease:
+        rows.append(("GPU", "livre", ""))
+    elif ago is not None:
+        rows.append(("GPU", "vencida", f"{lease['owner']} · {lease['workload']} · lease venceu há {ago}"))
+    else:
+        rows.append(("GPU", "ocupada", f"{lease['owner']} · {lease['workload']} · há {_s(lease['held_s'])}"))
     if hold:
         rows.append(("Retenção", "ativa", f"{hold['owner']} · {hold['why']} · há {_s(hold['held_s'])}"))
     for i, w in enumerate(g.get("waiters") or [], 1):
