@@ -178,6 +178,9 @@ class ResourcesPanel(QWidget):
             g_vram.set_value(None)
         else:
             g_vram.set_value(gpu.vram_used_mib / 1024, gpu.vram_total_mib / 1024, "GB", age)
+        need = max(m.value_need() for m in self.meters.values())             # uma coluna de valor para o card: o valor mais
+        for m in self.meters.values():                                       # largo cabe inteiro e as barras ficam alinhadas
+            m.value_w = need
         self._reorder(["cpu", "ram", *sorted(k for k in self.meters if k.startswith("disk:")), "gpu_temp", "gpu_vram"])
         self.source.setText("GPU: sem leitura" if gpu is None else f"GPU via {gpu.source}"
                             + (f" (vencida há {age:.0f} s)" if age is not None and age > STALE_S else ""))
@@ -189,6 +192,39 @@ BADGE_FREE = "color:rgb(61,220,132);background:rgb(22,48,34);border:1px solid rg
 BADGE_BUSY = "color:rgb(255,194,51);background:rgb(48,40,18);border:1px solid rgb(120,96,30);border-radius:9px;padding:1px 8px;font-size:11px"
 BADGE_UNKNOWN = "color:rgb(154,165,181);background:rgb(34,36,42);border:1px solid rgb(70,74,84);border-radius:9px;padding:1px 8px;font-size:11px"
 LOCK_ROWS: tuple[tuple[str, str], ...] = (("sketchup.lock", "SketchUp lock"), ("gpu.lock", "gpu.lock (V-Ray GPU)"))
+LOCK_ROW_GAP = 6                       # espaço entre o rótulo e o selo (o mesmo de quando a linha era um layout só)
+WRAP_CHUNK = 24                        # maior trecho sem ponto de quebra num detalhe com quebra de linha
+WRAP_SEPARATORS = "-_./\\:"            # depois de um destes a linha quebra sem partir um número nem uma palavra
+_ZWSP = "\u200b"
+
+
+def soft_breaks(text: str, chunk: int = WRAP_CHUNK) -> str:
+    """Pontos de quebra invisíveis (U+200B) nas palavras maiores que `chunk`: depois de cada separador
+    (`WRAP_SEPARATORS`) e, num trecho sem separador, a cada `chunk` caracteres. Sem eles o Qt só quebra a linha onde a
+    regra de texto dele permite (num sublinhado, não), e um nome longo alargava o card além do painel em vez de quebrar.
+    O texto visível não muda."""
+    def word(w: str) -> str:
+        if len(w) <= chunk:
+            return w
+        pieces, start = [], 0
+        for i, ch in enumerate(w):
+            if ch in WRAP_SEPARATORS:
+                pieces.append(w[start:i + 1])
+                start = i + 1
+        pieces.append(w[start:])
+        return _ZWSP.join(p[i:i + chunk] for p in pieces for i in range(0, len(p), chunk))
+    return " ".join(word(w) for w in text.split(" "))
+
+
+def detail_label(text: str, parent: QWidget) -> QLabel:
+    """Detalhe cinza embaixo de uma linha de card (locks, filas): quebra de linha, pontos de quebra nos trechos longos e
+    dica com o texto inteiro. Um dono, carga ou motivo longo sem espaço quebra em vez de alargar o card."""
+    d = QLabel(soft_breaks(text), parent)
+    d.setTextFormat(Qt.TextFormat.PlainText)
+    d.setWordWrap(True)
+    d.setToolTip(text)
+    d.setStyleSheet("color:rgb(154,165,181);font-size:11px")
+    return d
 
 
 def card_title(text: str, parent: QWidget | None = None, icon: str | None = None) -> QLabel:
@@ -223,7 +259,8 @@ def lock_states(view: P2SView | None, now: dt.datetime | None = None) -> list[tu
 
 
 class LocksCard(QWidget):
-    """Card "Recursos e locks": uma linha por lock com selo livre/ocupado/sem leitura (só leitura do P2S)."""
+    """Card "Recursos e locks": uma linha por lock com selo livre/ocupado/sem leitura (só leitura do P2S). O detalhe
+    (dono e tempo) fica na linha de baixo, com quebra de linha, como no card "Filas"."""
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -246,22 +283,23 @@ class LocksCard(QWidget):
             w.deleteLater()
         self._rows = []
         for label, state, detail, style in lock_states(view, now):
-            row = QWidget(self)
-            h = QHBoxLayout(row)
-            h.setContentsMargins(0, 0, 0, 0)
+            row = QWidget(self)                                              # rótulo + selo; o detalhe vai na linha de baixo,
+            v = QVBoxLayout(row)                                             # com quebra: na mesma linha ele alargava a coluna
+            v.setContentsMargins(0, 0, 0, 0)                                 # além do painel e a borda cortava o texto
+            v.setSpacing(1)
+            top = QHBoxLayout()
+            top.setSpacing(LOCK_ROW_GAP)                                     # sem isto herdaria o 1 px do layout de fora
             name = QLabel(f"{label}:", row)
             name.setTextFormat(Qt.TextFormat.PlainText)
             badge = QLabel(state, row)
             badge.setStyleSheet(style)
             badge.setTextFormat(Qt.TextFormat.PlainText)
-            h.addWidget(name)
-            h.addWidget(badge)
+            top.addWidget(name)
+            top.addWidget(badge)
+            top.addStretch()
+            v.addLayout(top)
             if detail:
-                d = QLabel(detail, row)
-                d.setTextFormat(Qt.TextFormat.PlainText)
-                d.setStyleSheet("color:rgb(154,165,181);font-size:11px")
-                h.addWidget(d)
-            h.addStretch()
+                v.addWidget(detail_label(detail, row))
             self._lay.addWidget(row)
             self._rows.append(row)
 
@@ -317,11 +355,7 @@ class QueuesCard(QWidget):
             top.addStretch()
             v.addLayout(top)
             if detail:
-                d = QLabel(detail, row)
-                d.setTextFormat(Qt.TextFormat.PlainText)
-                d.setWordWrap(True)
-                d.setStyleSheet("color:rgb(154,165,181);font-size:11px")
-                v.addWidget(d)
+                v.addWidget(detail_label(detail, row))
             self._lay.addWidget(row)
             self._rows.append(row)
 

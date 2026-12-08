@@ -360,16 +360,44 @@ class TitleIcon(QWidget):
         p.end()
 
 
+METER_MIN_BAR_W = 24.0     # a barra encolhe até aqui para o valor caber inteiro; abaixo disso o valor ganha reticências
+METER_GAP = 6.0            # folga entre o valor e a barra
+
+
 class ResourceMeter(QWidget):
-    """Rótulo + valor + barra. A barra some (só trilho) quando a fração não é confiável."""
+    """Rótulo + valor + barra. A barra some (só trilho) quando a fração não é confiável.
+
+    O valor nunca é cortado calado (MC-R21): a coluna do valor cresce até o texto caber e a barra encolhe; se nem assim
+    couber, o texto sai com reticências e o tooltip guarda o valor inteiro."""
 
     def __init__(self, label: str, parent: QWidget | None = None, icon: str | None = None):
         super().__init__(parent)
         self.label = label
         self.icon = icon                                  # cpu | ram | disk | gpu | vram | None (glifo vetorial, sem fonte)
         self.model = meter_model(None)
+        self.value_w = 0.0                                # coluna do valor combinada entre os medidores do mesmo card
         self.setMinimumSize(160, 18)
         _themed(self)
+
+    def value_need(self) -> float:
+        """Largura que o valor atual pede, já com a folga até a barra."""
+        return self.fontMetrics().horizontalAdvance(self.model.text) + METER_GAP
+
+    def layout_for(self, width: float | None = None) -> tuple[float, float, str]:
+        """(largura do rótulo, largura da coluna do valor, texto exibido) para `width` (padrão: a largura atual).
+
+        A coluna do valor é a maior entre a proporção antiga (52%), o que o texto pede e `value_w` (barras alinhadas
+        no card), limitada para sobrar `METER_MIN_BAR_W` de barra. O texto exibido é o inteiro ou termina em "…"."""
+        w = float(self.width() if width is None else width)
+        fm = self.fontMetrics()
+        icon_w = 18.0 if self.icon else 0.0
+        label_w = icon_w + max(34.0, w * 0.14, fm.horizontalAdvance(self.label) + 8.0)
+        need = self.value_need()
+        text_w = max(0.0, min(max(w * 0.52, need, self.value_w), w - label_w - METER_MIN_BAR_W))
+        text = self.model.text
+        if need > text_w:
+            text = fm.elidedText(text, Qt.TextElideMode.ElideRight, int(max(0.0, text_w - METER_GAP)))
+        return label_w, text_w, text
 
     def set_value(self, value: float | None, limit: float | None = None, unit: str = "%",
                   age_s: float | None = None) -> None:
@@ -382,15 +410,14 @@ class ResourceMeter(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         h = self.height()
         icon_w = 18.0 if self.icon else 0.0
-        label_w = icon_w + max(34.0, self.width() * 0.14, self.fontMetrics().horizontalAdvance(self.label) + 8.0)
-        text_w = self.width() * 0.52
+        label_w, text_w, text = self.layout_for()
         if self.icon:
             _draw_meter_icon(p, QRectF(0, h / 2 - 6, 12, 12), self.icon, _c(self, "text_muted"))
         p.setPen(_c(self, "text"))
         p.drawText(QRectF(icon_w, 0, label_w - icon_w, h), Qt.AlignmentFlag.AlignVCenter, self.label)
         p.setPen(_c(self, "text_muted") if self.model.fraction is None else _c(self, "text"))
-        p.drawText(QRectF(label_w, 0, text_w - 6, h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
-                   self.model.text)
+        p.drawText(QRectF(label_w, 0, text_w - METER_GAP, h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
+                   text)
         bar = QRectF(label_w + text_w, h / 2 - 3, self.width() - label_w - text_w - 1, 6)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(_c(self, "surface_alt"))
