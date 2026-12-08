@@ -487,6 +487,7 @@ def collect_snapshot(procs_fn=list_processes, gh=run_gh, cache: GithubCache | No
 
     benchmark = benchmark_from_env()
     from agent_bar.p2s_sessions import collect_p2s
+    from agent_bar.queues import queue_view, read_gpu_queue
     from agent_bar.session_heartbeats import read_heartbeats
 
     p2s = collect_p2s()
@@ -506,4 +507,5 @@ def collect_snapshot(procs_fn=list_processes, gh=run_gh, cache: GithubCache | No
                     backlog_synced=board.synced, observation=observation, pr_queue=pr_queue, runs=runs, board=board,
                     approvals=approvals, benchmark=benchmark, p2s=p2s,
                     activity={"Claude": c_act, "GitHub": g_act, **local_activity(ollama, codex, procs)},
-                    engines=act.engine_runs(procs), host=host, ollama=ollama, codex=codex, gpu=gpu, heartbeats=read_heartbeats(store))
+                    engines=act.engine_runs(procs), host=host, ollama=ollama, codex=codex, gpu=gpu, heartbeats=read_heartbeats(store),
+                    queues=queue_view(observation, read_gpu_queue()))

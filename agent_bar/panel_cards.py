@@ -266,6 +266,65 @@ class LocksCard(QWidget):
             self._rows.append(row)
 
 
+def queue_badge(state: str) -> str:
+    """Selo do card Filas: livre/0 = verde; ocupado/espera = amarelo; sem leitura/indisponível/não configurado = cinza."""
+    if state in ("livre", "0 pendente(s)"):
+        return BADGE_FREE
+    if state in ("sem leitura", "indisponível", "não configurado"):
+        return BADGE_UNKNOWN
+    return BADGE_BUSY
+
+
+class QueuesCard(QWidget):
+    """Card "Filas" (MC-R38): EventStore (pendentes, em execução, DLQ, outbox) e árbitro de GPU (dono, espera, OOM).
+    Só leitura: nada aqui admite, libera ou reordena trabalho."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self._frame = QFrame(self)
+        self._frame.setObjectName("card")
+        self._frame.setStyleSheet(CARD_CSS)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(self._frame)
+        self._lay = QVBoxLayout(self._frame)
+        self._lay.setContentsMargins(12, 10, 12, 10)
+        self._lay.setSpacing(6)
+        self._lay.addWidget(card_title("Filas", self, "cpu"))
+        self._rows: list[QWidget] = []
+
+    def set_queues(self, view) -> None:
+        from agent_bar.queues import panel_rows
+        for w in self._rows:
+            self._lay.removeWidget(w)
+            w.deleteLater()
+        self._rows = []
+        for label, state, detail in panel_rows(view):
+            row = QWidget(self)                                              # rótulo + selo; o detalhe vai na linha de baixo
+            v = QVBoxLayout(row)                                             # (card estreito: na mesma linha ele sobrepunha)
+            v.setContentsMargins(0, 0, 0, 0)
+            v.setSpacing(1)
+            top = QHBoxLayout()
+            name = QLabel(f"{label}:", row)
+            name.setTextFormat(Qt.TextFormat.PlainText)
+            badge = QLabel(state, row)
+            badge.setStyleSheet(queue_badge(state))
+            badge.setTextFormat(Qt.TextFormat.PlainText)
+            top.addWidget(name)
+            top.addWidget(badge)
+            top.addStretch()
+            v.addLayout(top)
+            if detail:
+                d = QLabel(detail, row)
+                d.setTextFormat(Qt.TextFormat.PlainText)
+                d.setWordWrap(True)
+                d.setStyleSheet("color:rgb(154,165,181);font-size:11px")
+                v.addWidget(d)
+            self._lay.addWidget(row)
+            self._rows.append(row)
+
+
 class RolesCard(QWidget):
     """Card "Agentes & papéis": nome + papel DECLARADO (agent_roles.json). Rodapé diz a origem; nunca vira telemetria."""
 
