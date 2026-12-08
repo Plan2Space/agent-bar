@@ -59,6 +59,7 @@ from agent_bar import layout_prefs as lp
 from agent_bar import settings as cfg
 from agent_bar.activity import LABEL as ACT_LABEL
 from agent_bar.activity import SPINNING, WAITING, Activity, AgentActivity, EngineRun, elapsed_text
+from agent_bar.agent_roles import load_roles
 from agent_bar.cockpit.ui.mission import SessionChip, TitleIcon, glyph_icon
 from agent_bar.cockpit.ui.theme import catalog
 from agent_bar.cockpit.ui.theme.qt import palette as theme_palette
@@ -66,8 +67,15 @@ from agent_bar.core import AppCore, Worker  # noqa: F401 - Worker reexportado (c
 from agent_bar.inbox import Inbox, human_inbox, waited
 from agent_bar.models import Level, Snapshot
 from agent_bar.operations_view import OperationsView
-from agent_bar.agent_roles import load_roles
-from agent_bar.panel_cards import CARD_CSS, LocksCard, ResourcesPanel, RolesCard, SessionsPanel, card_title, views_from_p2s
+from agent_bar.panel_cards import (
+    CARD_CSS,
+    LocksCard,
+    ResourcesPanel,
+    RolesCard,
+    SessionsPanel,
+    card_title,
+    views_from_p2s,
+)
 from agent_bar.resource_strip import strip_model
 from agent_bar.session_views import bar_sessions
 from agent_bar.trace_view import live_vray_mode, render_progress
@@ -949,7 +957,6 @@ class Details(QWidget):
             rows.append(f"{dot(a.level, a.name)} <b>{a.name}</b> {esc(a.label)}{pid}<br><span style='color:#8f8f98'>&nbsp;&nbsp;&nbsp;{esc(a.detail)}</span>")
         self.agents.setText("<br>".join(rows))
         self.queue.setText(queue_html(s.pr_queue))
-        show = self.bar._prefs().show
         self.locks_card.set_locks(s.p2s)
         self.summary.setText(summary_html(s.p2s, s.pr_queue))
         self.sessions_panel.set_views(views_from_p2s(s.p2s, heartbeats=getattr(s, "heartbeats", None)))
