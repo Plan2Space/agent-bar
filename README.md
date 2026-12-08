@@ -92,6 +92,7 @@ Requer Windows, Python 3.11+ e, para os estados reais, as CLIs `claude` e `gh` n
 | `EVENT_STORE_DB_PATH` | banco SQLite do EventStore do agent-runtime, lido em modo somente leitura (sem ele: "não configurado"; não há outra pasta de busca) |
 | `AGENT_BAR_RUNS_DIR` | execuções do motor (`artifacts\<cômodo>\<run_id>\run_manifest.json`) |
 | `AGENT_BAR_ORG` / `AGENT_BAR_PROJECT` / `AGENT_BAR_COLUMNS` | org, número do Project e colunas (padrão: Plan2Space, #2) |
+| `AGENT_BAR_GPU_ARBITER_DB` | banco do árbitro de GPU do agent-runtime, lido só em `mode=ro` para a fila de GPU (MC-15); sem ele a fila aparece como "não configurada" |
 | `AGENT_BAR_EVIDENCE_DIR` | checkout local do `Plan2Space/evidence` lido pela Revisão visual do cockpit |
 | `AGENT_BAR_SETTINGS` | caminho do `settings.json` (padrão: `%APPDATA%\agent_bar\settings.json`) |
 | `AGENT_BAR_ICONS` | pasta com logos próprios |

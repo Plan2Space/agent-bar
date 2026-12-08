@@ -108,6 +108,7 @@ class Snapshot:
     gpu: object | None = None                          # gpu_telemetry.GpuView (arbitro ou nvidia-smi rotulado); None = UNKNOWN
     ollama: AgentStatus | None = None                  # conectividade do servidor local (coletor real); None = nao coletado
     codex: AgentStatus | None = None                   # CLI/processo; None = nao coletado
+    queues: object | None = None                       # queues.QueueView (EventStore + arbitro de GPU, so leitura); None = nao coletado
 
     def agents(self) -> list[AgentStatus]:
         return [self.claude, self.github]
@@ -115,6 +116,12 @@ class Snapshot:
     def local_agents(self) -> list[AgentStatus]:
         """Ollama e Codex: conectividade honesta, separada da atividade. Fora de agents() até haver logo local e ícone."""
         return [a for a in (self.ollama, self.codex) if a is not None]
+
+    def _queue_lines(self) -> list[str]:
+        from agent_bar.queues import panel_rows
+        if self.queues is None:
+            return []
+        return ["filas: " + "; ".join(f"{a}={b}" + (f" ({c})" if c else "") for a, b, c in panel_rows(self.queues))]
 
     def diagnostic(self) -> str:
         """Texto para a area de transferencia. Sem segredos: so estado observado."""
@@ -133,6 +140,7 @@ class Snapshot:
                  + (f" (sync {self.pr_queue.synced})" if self.pr_queue.synced else "")]
         rows += [f"Event Store: {self.observation.source} ({self.observation.reason})",
                  f"fila: {self.observation.counts}",
+                 *self._queue_lines(),
                  f"mensagens: {self.observation.messages_status}",
                  f"execucoes do motor: {self.runs.state} ({self.runs.reason})"]
         rows += [f"  {r.run_id} {r.status} verdict={r.verdict or 'sem relatorio'} visual={r.visual_verdict or '?'} HEAD={r.engine_commit[:12] or '?'}"

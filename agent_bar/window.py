@@ -70,6 +70,7 @@ from agent_bar.operations_view import OperationsView
 from agent_bar.panel_cards import (
     CARD_CSS,
     LocksCard,
+    QueuesCard,
     ResourcesPanel,
     RolesCard,
     SessionsPanel,
@@ -716,6 +717,9 @@ class Details(QWidget):
         lay.insertWidget(lay.indexOf(self.human) + 1, self.roles_card)
         self.locks_card = LocksCard(self.body)                                   # "Recursos e locks" (selo livre/ocupado)
         lay.insertWidget(lay.indexOf(self.human) + 1, self.locks_card)
+        self.queues_card = QueuesCard(self.body)                                 # "Filas" (EventStore + arbitro de GPU, MC-15)
+        self.queues_card.set_queues(None)
+        lay.insertWidget(lay.indexOf(self.locks_card) + 1, self.queues_card)
         self.summary = QLabel()                                                  # PRs por repo · Sessões totais · Última atualização
         self.summary.setTextFormat(Qt.TextFormat.RichText)
         self.summary.setWordWrap(True)
@@ -724,11 +728,11 @@ class Details(QWidget):
         left, right = QVBoxLayout(), QVBoxLayout()                               # coluna esquerda: sessões; direita: cards de contexto
         left.setSpacing(4)
         right.setSpacing(8)
-        for w in (self.sessions_panel, self.roles_card, self.locks_card, self.resources_card):
+        for w in (self.sessions_panel, self.roles_card, self.locks_card, self.queues_card, self.resources_card):
             lay.removeWidget(w)
         left.addWidget(self.sessions_panel)
         left.addStretch(1)
-        for w in (self.roles_card, self.locks_card, self.resources_card):
+        for w in (self.roles_card, self.locks_card, self.queues_card, self.resources_card):
             right.addWidget(w)
         right.addStretch(1)
         self.columns = QHBoxLayout()
@@ -791,6 +795,7 @@ class Details(QWidget):
         self.sessions_panel.setVisible(p.show["sessions"])
         self.resources_card.setVisible(p.show["resources"])
         self.queue.setVisible(p.show["prs"])
+        self.queues_card.setVisible(p.show["locks"])                             # filas = disputa de recurso, junto dos locks
         self.locks_card.setVisible(p.show["locks"])                              # sessoes = cards, PRs/sessoes = rodape
         self.summary.setVisible(p.show["sessions"] or p.show["prs"])
         for w in (self.agents, self.legend, self.roles_card):
@@ -958,6 +963,7 @@ class Details(QWidget):
         self.agents.setText("<br>".join(rows))
         self.queue.setText(queue_html(s.pr_queue))
         self.locks_card.set_locks(s.p2s)
+        self.queues_card.set_queues(getattr(s, "queues", None))
         self.summary.setText(summary_html(s.p2s, s.pr_queue))
         self.sessions_panel.set_views(views_from_p2s(s.p2s, heartbeats=getattr(s, "heartbeats", None)))
         self.resources_panel.set_resources(getattr(s, "host", None), getattr(s, "gpu", None), time.monotonic())
@@ -1620,7 +1626,7 @@ class Bar(QWidget):
     def _apply_resources(self, s) -> None:
         p2s = getattr(s, "p2s", None)
         nlocks = len(p2s.locks) if p2s is not None and not getattr(p2s, "error", None) else None
-        m = strip_model(getattr(s, "host", None), getattr(s, "gpu", None), time.monotonic(), nlocks)
+        m = strip_model(getattr(s, "host", None), getattr(s, "gpu", None), time.monotonic(), nlocks, getattr(s, "queues", None))
         self.resources.setText(m.text)
         self.resources.setToolTip(esc(m.tooltip).replace(chr(10), "<br>"))
         self._resources_visible = m.visible

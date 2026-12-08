@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 from agent_bar.gpu_telemetry import STALE_S, GpuView
 from agent_bar.host_telemetry import HostSample
+from agent_bar.queues import QueueView, strip_parts
 
 DASH = "—"
 
@@ -28,8 +29,9 @@ def _gib(mib: float | None) -> str:
     return DASH if mib is None else f"{mib / 1024:.1f}".replace(".", ",")
 
 
-def strip_model(host: HostSample | None, gpu: GpuView | None, now_s: float, locks: int | None = None) -> StripModel:
-    if host is None and gpu is None:
+def strip_model(host: HostSample | None, gpu: GpuView | None, now_s: float, locks: int | None = None,
+                queues: QueueView | None = None) -> StripModel:
+    if host is None and gpu is None and not strip_parts(queues)[0]:              # nada medido: faixa oculta
         return StripModel("", "", False)
     parts: list[str] = []
     tips: list[str] = []
@@ -66,4 +68,7 @@ def strip_model(host: HostSample | None, gpu: GpuView | None, now_s: float, lock
         tips.append("GPU: sem leitura (nvidia-smi ausente ou falhou)")
     parts.append(f"Locks {DASH if locks is None else locks}")
     tips.append("Locks: arquivos de lock P2S presentes" if locks is not None else "Locks: sem leitura (pasta P2S ausente)")
+    qparts, qtips = strip_parts(queues)                                      # filas (MC-15), so leitura
+    parts += qparts
+    tips += qtips
     return StripModel(" · ".join(parts), "\n".join(tips), True)
