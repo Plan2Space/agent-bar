@@ -932,9 +932,10 @@ def test_banner_is_green_only_when_the_read_is_good_and_nothing_waits():
 
 
 def test_locks_card_states_free_busy_and_unread():
-    from agent_bar.panel_cards import lock_states
-    from agent_bar.p2s_sessions import LockRow, P2SView
     import datetime as dt
+
+    from agent_bar.p2s_sessions import LockRow, P2SView
+    from agent_bar.panel_cards import lock_states
     now = dt.datetime(2026, 12, 6, 12, 0, tzinfo=dt.timezone.utc)
     free = {r[0]: r[1] for r in lock_states(P2SView(root="x"), now)}
     assert free == {"SketchUp lock": "livre", "gpu.lock (V-Ray GPU)": "livre"}

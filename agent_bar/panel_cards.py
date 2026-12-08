@@ -13,7 +13,13 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from agent_bar.activity import Activity
-from agent_bar.cockpit.ui.mission import ResourceMeter, SessionCard, SessionView, TitleIcon, effective_state
+from agent_bar.cockpit.ui.mission import (
+    ResourceMeter,
+    SessionCard,
+    SessionView,
+    TitleIcon,
+    effective_state,
+)
 from agent_bar.gpu_telemetry import STALE_S, GpuView
 from agent_bar.host_telemetry import HostSample
 from agent_bar.p2s_sessions import P2SView

@@ -87,6 +87,7 @@ def test_done_group_is_hidden_unless_asked():
 
 def test_old_checkpoint_only_sessions_collapse_into_one_history_line():
     import dataclasses
+
     from PySide6.QtWidgets import QApplication
     QApplication.instance() or QApplication([])
     p = SessionsPanel()
@@ -118,6 +119,7 @@ def test_resource_meters_carry_an_icon_and_every_icon_paints():
 def test_group_header_and_lock_badge_keep_their_color_under_a_light_theme_with_the_bridge():
     """Rotulo criado sem pai e tratado como janela pela ponte do tema: ganhava o QSS global (texto marrom sobre preto)."""
     from PySide6.QtWidgets import QApplication, QLabel
+
     from agent_bar.cockpit.ui.theme import catalog
     from agent_bar.cockpit.ui.theme.qt import manager
     from agent_bar.panel_cards import LocksCard
@@ -143,8 +145,9 @@ def test_group_header_and_lock_badge_keep_their_color_under_a_light_theme_with_t
 def test_card_titles_and_banner_paint_a_glyph_next_to_the_text():
     """Icones vetoriais (referencia): cada titulo de card e o banner desenham pixels claros no canto esquerdo."""
     from PySide6.QtWidgets import QApplication
-    from agent_bar.panel_cards import RolesCard, LocksCard
+
     from agent_bar.cockpit.ui.mission import TitleIcon
+    from agent_bar.panel_cards import LocksCard, RolesCard
     QApplication.instance() or QApplication([])
     for card in (RolesCard(), LocksCard()):
         card.resize(320, 200)
