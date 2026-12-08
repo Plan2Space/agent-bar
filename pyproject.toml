@@ -8,7 +8,8 @@ version = "0.1.0"
 description = "Agent Bar: barra do Windows que observa Claude Code, Codex, GPT, o laco de revisao, o GitHub e o EventStore do agent-runtime (somente leitura)"
 requires-python = ">=3.11"
 # risco, aprovacao C9 e decisao de merge vem do runtime (S00-14), fixado por SHA completo (agent-runtime main apos PR #73: perfil de risco por repo do PR desde o #69; aprovadores por nivel desde o #64; main apos o PR #88: estrategia DETERMINISTIC_ONLY, autorizacao externa por pedido e contrato design_request/1.0)
-dependencies = ["agent-runtime @ git+https://github.com/Plan2Space/agent-runtime@0854f588a30edd6373d71fc5491fd7eab04130fb"]
+# pin atual (agent-bar #312): commit HEAD do agent-runtime #112 (peek_file: leitura da fila do arbitro sem construir o GpuArbiter), nao o merge commit dele. O PR entra no main por merge commit, entao este commit continua alcancavel a partir do main; com o PR 0 commits atras do main, a arvore dele e a mesma do merge. Sao 42 commits depois do pin anterior (0854f588): os 41 do main ate afc03781 (arbitro de GPU, heartbeat de sessao, spans, peek) e o do #112
+dependencies = ["agent-runtime @ git+https://github.com/Plan2Space/agent-runtime@30cd01805275fb2bacd53df478f98a9dd62e49cc"]
 
 [project.optional-dependencies]
 gui = ["PySide6-Essentials>=6.7,<7.0"]

@@ -8,7 +8,8 @@ from agent_bar import queues as Q
 from agent_bar.observability import Observation
 from agent_bar.resource_strip import strip_model
 
-# schema of agent_runtime.gpu.arbiter._SCHEMA at agent-runtime 416a4856 (producer of peek(), MC-15)
+# schema of agent_runtime.gpu.arbiter._SCHEMA, written by hand so that a test can put any stamp in a row. It is kept equal
+# to what the pinned runtime creates by test_the_hand_written_fixture_has_the_schema_the_pinned_runtime_creates.
 ARBITER_SCHEMA = """
 CREATE TABLE gpu_fence (gpu_uuid TEXT PRIMARY KEY, token INTEGER NOT NULL);
 CREATE TABLE gpu_lease (
@@ -213,3 +214,175 @@ def test_the_example_local_env_carries_the_arbiter_key(tmp_path):
     f.write_text(line[2:] + "\n", encoding="utf-8")
     env: dict[str, str] = {}
     assert load_local_env(f, env) == [Q.ARBITER_ENV] and env[Q.ARBITER_ENV].endswith("gpu_arbiter.db")
+
+
+# ---- agent-bar #312: the queries are the runtime's (peek_file); the bar builds no arbiter and keeps no copy of them ----
+
+
+class _Clock:
+    def __init__(self):
+        self.ns = NOW
+
+    def __call__(self):
+        return self.ns
+
+
+def _real_arbiter(tmp_path):
+    """A file written by the REAL GpuArbiter of the pinned runtime, in a temporary folder. Only the clock and the GPU reading
+    are test doubles, the ones the runtime's own tests use."""
+    from agent_runtime.gpu.arbiter import GpuArbiter
+    from agent_runtime.gpu.fake import FAKE_UUID, make_sample
+
+    class Source:
+        def read(self, now_ns):
+            return make_sample(now_ns, 55.0, uuid=FAKE_UUID, used_mib=4000.0)
+
+    clock = _Clock()
+    db = tmp_path / "arbiter" / "gpu.sqlite"
+    arb = GpuArbiter(db, Source(), clock_ns=clock, lease_s=30, alive=lambda pid: True, monitor_required=False,
+                     hold_settle_s=0.0)
+    return arb, clock, db
+
+
+def _bar_reads(db, clock):
+    """The bar's own path: the configured variable, then peek_arbiter (here on the arbiter's test clock)."""
+    return Q.read_gpu_queue({Q.ARBITER_ENV: str(db)}, peek=lambda p: Q.peek_arbiter(p, clock_ns=clock))
+
+
+def _without(snap, *keys):
+    lease = snap["lease"]
+    return {**snap, "lease": None if lease is None else {k: v for k, v in lease.items() if k not in keys}}
+
+
+def test_the_bar_reads_a_file_written_by_the_real_arbiter_as_the_arbiter_itself_does(tmp_path):
+    from agent_runtime.gpu.arbiter import Profile
+    arb, clock, db = _real_arbiter(tmp_path)
+    assert _bar_reads(db, clock) == arb.peek()                             # only the schema: free, nobody waiting
+    lease = arb.request("holder", "llama", 8000.0, 111, peak_proven=True).lease
+    arb.set_profile(Profile.GAMING)
+    assert not arb.request("waiter", "render", 4000.0, 222, peak_proven=True).granted
+    assert arb.report_oom("bake") == 30.0
+    clock.ns += 12 * S
+    before = hashlib.sha256(db.read_bytes()).hexdigest()
+    held = _bar_reads(db, clock)
+    assert held == _without(arb.peek(), "pid", "token")                    # the same look, minus what the bar does not keep
+    assert Q.panel_rows(Q.queue_view(_obs(PENDING=0), held))[1:] == [
+        ("GPU", "ocupada", "holder · llama · há 12 s"),
+        ("Espera 1", "render", "waiter · GPU_WAIT · há 12 s"),
+        ("Resfriamento OOM", "bake", "1 OOM · faltam 18 s")]
+    clock.ns += 33 * S                                                     # 15 s past the 30 s lease
+    past = _bar_reads(db, clock)
+    assert past == _without(arb.peek(), "pid", "token")
+    assert Q.panel_rows(Q.queue_view(_obs(PENDING=0), past))[1] == ("GPU", "vencida", "holder · llama · lease venceu há 15 s")
+    assert hashlib.sha256(db.read_bytes()).hexdigest() == before          # the bar looked three times and wrote nothing
+    assert sorted(p.name for p in db.parent.iterdir()) == ["gpu.sqlite"]   # and left no journal or WAL beside the file
+    assert arb.release(lease).released
+    on_hold = _bar_reads(db, clock)
+    assert on_hold == arb.peek() and on_hold["lease"] is None
+    assert Q.panel_rows(Q.queue_view(_obs(PENDING=0), on_hold))[2] == ("Retenção", "ativa", "holder · lease released · há 0 s")
+
+
+def test_the_bar_creates_nothing_where_the_arbiter_file_is_missing(tmp_path):
+    missing = tmp_path / "state" / "gpu" / "gpu_arbiter.db"
+    assert Q.read_gpu_queue({Q.ARBITER_ENV: str(missing)}) == {"available": False, "reason": "gpu_arbiter.db não existe"}
+    assert list(tmp_path.iterdir()) == []                 # no file and no folder: the bar builds no arbiter to look
+
+
+def test_the_runtime_is_asked_only_with_a_path_and_never_when_none_is_configured(tmp_path, monkeypatch):
+    """peek_file() takes a path that is neither text nor a path (None, a number) for a mistake of the caller and raises
+    TypeError: it is not an unreadable file. The bar never gets there. With no path configured the runtime is not called
+    at all, a missing file is answered by the bar, and a configured path is handed over as a Path."""
+    from pathlib import Path
+    handed = []
+    real = Q.peek_file
+    monkeypatch.setattr(Q, "peek_file", lambda p, clock: handed.append(p) or real(p, clock))   # looks on, changes nothing
+    for env in ({}, {Q.ARBITER_ENV: ""}, {Q.ARBITER_ENV: "   "}, {Q.ARBITER_ENV: None}):
+        assert Q.read_gpu_queue(env) is None
+    monkeypatch.delenv(Q.ARBITER_ENV, raising=False)
+    assert Q.read_gpu_queue() is None                                      # the process environment, as the collector reads it
+    assert Q.panel_rows(Q.queue_view(_obs(), Q.read_gpu_queue({})))[-1] == ("Árbitro de GPU", "não configurado", Q.ARBITER_ENV)
+    missing = tmp_path / "nowhere" / "gpu.sqlite"
+    assert Q.read_gpu_queue({Q.ARBITER_ENV: str(missing)}) == {"available": False, "reason": "gpu.sqlite não existe"}
+    assert handed == []                                                    # so far the runtime was never asked
+    arb, clock, db = _real_arbiter(tmp_path)
+    assert Q.read_gpu_queue({Q.ARBITER_ENV: f"  {db}  "})["available"] is True     # text from a settings file, stray blanks
+    assert Q.peek_arbiter(str(db), clock) == Q.peek_arbiter(db, clock) == arb.peek()
+    assert len(handed) == 3 and all(isinstance(p, Path) for p in handed)
+
+
+def test_the_pid_and_the_fencing_token_of_a_lease_are_in_nothing_the_bar_shows_or_writes(tmp_path, caplog, capsys):
+    """The runtime's look returns the pid and the fencing token of the lease. Neither VALUE may be on the card, in a
+    tooltip, in the strip, in the copied diagnostic, in a log line or in the text of the view and of the snapshot."""
+    import logging
+    from contextlib import closing
+    from types import SimpleNamespace
+
+    from PySide6.QtWidgets import QApplication, QLabel, QWidget
+
+    from agent_bar import controls
+    from agent_bar.cockpit import health
+    from agent_bar.models import AgentStatus, Level, Snapshot
+    from agent_bar.panel_cards import QueuesCard
+    pid, token = 4815162, 9051737                                          # no other number on screen can be taken for these
+    caplog.set_level(logging.DEBUG)
+    arb, clock, db = _real_arbiter(tmp_path)
+    assert arb.request("holder", "llama", 8000.0, pid, peak_proven=True).granted
+    with closing(sqlite3.connect(db)) as c, c:
+        c.execute("UPDATE gpu_lease SET token=?", (token,))               # the arbiter's own first token is 1: too common to search
+    produced = arb.peek()["lease"]
+    assert produced["pid"] == pid and produced["token"] == token          # the runtime does return them
+    q = Q.queue_view(_obs(PENDING=1), _bar_reads(db, clock))
+    a = AgentStatus("Claude", Level.GREEN, "ok", "")
+    snap = Snapshot(at="t", claude=a, github=a, queues=q)
+    QApplication.instance() or QApplication([])
+    card = QueuesCard()
+    card.set_queues(q)
+    on_card = [w.text() for w in card.findChildren(QLabel)] + [w.toolTip() for w in card.findChildren(QWidget)]
+    card.deleteLater()
+    strip = strip_model(None, None, 2.0, None, q)
+    shown = "\n".join([*on_card, strip.text, strip.tooltip,                # the card "Filas", its tooltips, the strip and its hint
+                       repr(Q.panel_rows(q)), repr(Q.strip_parts(q)),
+                       snap.diagnostic(), controls.diagnostic_text(snap),  # --once-json and "Copiar diagnóstico"
+                       health.diagnostic_text(SimpleNamespace(snap=snap), []),   # the cockpit's "Copiar diagnóstico"
+                       repr(q), repr(snap),                                 # what a log line that formats either would print
+                       caplog.text, *capsys.readouterr()])                  # what the read itself logged or printed
+    assert "holder · llama · há 0 s" in on_card and "ocupado por holder (llama)" in strip.tooltip   # the lease IS shown
+    assert str(pid) not in shown and str(token) not in shown
+    assert "'pid'" not in shown and "'token'" not in shown
+    assert set(q.gpu["lease"]) == set(Q.LEASE_KEPT) == {"owner", "workload", "vram_mib", "held_s", "expires_in_s", "expired"}
+
+
+def test_the_hand_written_fixture_has_the_schema_the_pinned_runtime_creates(tmp_path):
+    from contextlib import closing
+    _, _, real = _real_arbiter(tmp_path)
+    hand = _arbiter(tmp_path, lease=False, waiters=0, oom=False)
+
+    def tables(db):
+        with closing(sqlite3.connect(db)) as c:
+            names = [r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")]
+            return {n: c.execute(f"PRAGMA table_info({n})").fetchall() for n in names}
+
+    assert tables(hand) == tables(real) and len(tables(real)) == 6
+
+
+def test_the_bar_keeps_no_copy_of_the_arbiter_queries():
+    import inspect
+    source = inspect.getsource(Q)
+    assert "peek_file(" in source and "sqlite3" not in source and "SELECT" not in source
+
+
+def test_the_bar_imports_only_the_read_only_look_from_the_gpu_package():
+    """GpuArbiter writes when it is built (the folder and the schema) and on every call but peek(): the bar never holds one."""
+    import ast
+    from pathlib import Path
+    imported = set()
+    for py in sorted(Path(Q.__file__).resolve().parent.rglob("*.py")):
+        for node in ast.walk(ast.parse(py.read_text(encoding="utf-8-sig"))):
+            if isinstance(node, ast.ImportFrom):
+                names = {f"{node.module}.{a.name}" for a in node.names}       # also `from agent_runtime import gpu`
+            elif isinstance(node, ast.Import):
+                names = {a.name for a in node.names}
+            else:
+                continue
+            imported |= {n for n in names if n == "agent_runtime.gpu" or n.startswith("agent_runtime.gpu.")}
+    assert imported == {"agent_runtime.gpu.arbiter.peek_file"}

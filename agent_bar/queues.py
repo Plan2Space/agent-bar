@@ -5,9 +5,10 @@ Duas filas, ambas SOMENTE LEITURA:
 - **EventStore** do agent-runtime: eventos PENDING / RUNNING / DLQ e a outbox PENDING. Vêm da `Observation` que a barra
   já lê (`observability.collect_observation`, `mode=ro`); nenhuma segunda leitura do banco.
 - **Árbitro de GPU** do agent-runtime: quem detém a GPU, quem espera (com motivo e há quanto tempo), retenção e
-  resfriamento após OOM. Produtor real: `GpuArbiter.peek()` (agent-runtime #103, MC-15). A barra ainda não pode importar o
-  runtime novo (pin fixo, ver `pyproject.toml`), então `peek_arbiter` espelha as MESMAS consultas, em `mode=ro` +
-  `query_only`: nunca admite, recusa, libera ou expira nada, e não cria arquivo.
+  resfriamento após OOM. Quem lê é o próprio runtime: `agent_runtime.gpu.arbiter.peek_file()` (agent-bar #312), a
+  implementação única das consultas do `GpuArbiter.peek()` (MC-15), em `mode=ro` + `query_only`. A barra não tem cópia das
+  consultas e não constrói o `GpuArbiter` (o construtor cria a pasta e grava o schema): nunca admite, recusa, libera ou
+  expira nada, e não cria arquivo.
 
 Caminho do banco do árbitro: `AGENT_BAR_GPU_ARBITER_DB` (o runtime não publica um padrão). Sem configuração, o árbitro de GPU
 aparece como "não configurado", nunca como fila vazia (MC-R39: integração ausente é "não disponível").
@@ -19,57 +20,34 @@ atual) e nunca "livre" (o árbitro não reaproveita a GPU por expiração, GPU-R
 from __future__ import annotations
 
 import os
-import sqlite3
 import time
 from collections.abc import Callable
-from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
+
+from agent_runtime.gpu.arbiter import peek_file
 
 from agent_bar.store_reader import redact_secrets
 
 ARBITER_ENV = "AGENT_BAR_GPU_ARBITER_DB"
-NS_PER_S = 1_000_000_000
+LEASE_KEPT = ("owner", "workload", "vram_mib", "held_s", "expires_in_s", "expired")    # o que a barra guarda da lease
 DASH = "—"
 
 
 def peek_arbiter(path: Path | str, clock_ns: Callable[[], int] = time.monotonic_ns) -> dict:
-    """Espelho de `agent_runtime.gpu.arbiter.GpuArbiter.peek()` (agent-runtime 416a4856, mais o vencimento da lease do
-    agent-runtime #108). Idades pelo relógio monotônico do árbitro (o mesmo do sistema); carimbo do futuro vira None.
-    `expires_in_s` é o tempo que falta para a lease e fica NEGATIVO depois do prazo (há quanto tempo venceu); `expired` é o
-    teste do próprio árbitro (`agora >= expires_ns`). Nada é limpo aqui. Ilegível = `available: False` com o motivo."""
+    """A fila do árbitro, lida pelo `peek_file()` do agent-runtime (agent-bar #312): a mesma implementação do
+    `GpuArbiter.peek()`, sem construir o árbitro. Idades pelo relógio monotônico do árbitro (o mesmo do sistema); carimbo do
+    futuro vira None. `expires_in_s` é o tempo que falta para a lease e fica NEGATIVO depois do prazo (há quanto tempo
+    venceu); `expired` é o teste do próprio árbitro (`agora >= expires_ns`). Nada é limpo aqui. Ilegível = `available: False`
+    com o motivo. Da lease a barra guarda só os campos de `LEASE_KEPT`, os que ela já tinha: o `pid` e o `token` de fencing,
+    que o runtime também devolve, são do árbitro e ficam de fora, como qualquer campo que o runtime acrescente depois."""
     p = Path(path)
     if not p.is_file():
         return {"available": False, "reason": f"{p.name} não existe"}
-    try:
-        con = sqlite3.connect(f"{p.resolve().as_uri()}?mode=ro", uri=True, timeout=2)
-    except sqlite3.Error as exc:
-        return {"available": False, "reason": f"{exc.__class__.__name__}: {exc}"}
-    try:
-        with closing(con):
-            con.row_factory = sqlite3.Row
-            con.execute("PRAGMA query_only=ON")
-            now = clock_ns()
-
-            def age(stamp_ns):
-                return None if stamp_ns is None or stamp_ns > now else (now - stamp_ns) / NS_PER_S
-
-            gpu = con.execute("SELECT value FROM gpu_state WHERE key='gpu_uuid'").fetchone()
-            lease = con.execute("SELECT * FROM gpu_lease LIMIT 1").fetchone()
-            hold = con.execute("SELECT * FROM gpu_hold LIMIT 1").fetchone()
-            waiters = [{"owner": r["owner"], "workload": r["workload"], "reason": r["reason"], "queued_s": age(r["since_ns"])}
-                       for r in con.execute("SELECT owner,workload,reason,since_ns FROM gpu_waiters ORDER BY since_ns")]
-            oom = [{"workload": r["workload"], "count": r["count"], "cool_off_s": max(0.0, (r["until_ns"] - now) / NS_PER_S)}
-                   for r in con.execute("SELECT workload,count,until_ns FROM gpu_oom WHERE until_ns>?", (now,))]
-            return {"available": True, "gpu_uuid": gpu["value"] if gpu else None,
-                    "lease": None if lease is None else {"owner": lease["owner"], "workload": lease["workload"],
-                                                         "vram_mib": lease["vram_mib"], "held_s": age(lease["granted_ns"]),
-                                                         "expires_in_s": (lease["expires_ns"] - now) / NS_PER_S,
-                                                         "expired": now >= lease["expires_ns"]},
-                    "hold": None if hold is None else {"owner": hold["owner"], "why": hold["why"], "held_s": age(hold["since_ns"])},
-                    "waiters": waiters, "oom_cool_off": oom}
-    except sqlite3.Error as exc:
-        return {"available": False, "reason": f"{exc.__class__.__name__}: {exc}"}
+    snap = peek_file(p, clock_ns)
+    if snap.get("lease"):
+        snap["lease"] = {k: v for k, v in snap["lease"].items() if k in LEASE_KEPT}
+    return snap
 
 
 def read_gpu_queue(env: dict | None = None, peek: Callable[[Path], dict] = peek_arbiter) -> dict | None:

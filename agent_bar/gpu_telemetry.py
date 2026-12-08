@@ -3,8 +3,10 @@
 Duas fontes, em ordem, e a tela diz QUAL usou:
 
 1. **Árbitro** (leitura somente leitura do agent-runtime) — AINDA NÃO LIGADA: `GpuArbiter.status()` escreve no banco do
-   árbitro e a barra não pode mexer na política de GPU. `arbiter_view` já converte o formato para quando existir o
-   `peek()` (MC-16); até lá a fonte 1 não é consultada.
+   árbitro e a barra não pode mexer na política de GPU. A leitura que o runtime oferece sem escrever, `peek_file()`
+   (agent-bar #312), traz a fila (lease, retenção, espera) e alimenta o card "Filas" (`queues.py`); não traz a amostra
+   nem o estado térmico. `arbiter_view` já converte o formato do `status()` para quando houver uma leitura somente
+   leitura dele; até lá a fonte 1 não é consultada.
 2. **nvidia-smi, só leitura** (rótulo "nvidia-smi, leitura apenas, não é o árbitro"), usada SÓ para MOSTRAR números
    enquanto não há árbitro em produção (agent-runtime M3). Nunca admite nem nega nada, é limitada a uma consulta por
    `MIN_INTERVAL_S` e roda no worker de coleta, nunca na thread gráfica.
@@ -101,8 +103,9 @@ def arbiter_view(status: dict, taken_s: float) -> GpuView | None:
 
 def no_arbiter() -> dict | None:
     """O árbitro NÃO é consultado pela barra hoje. `GpuArbiter.status()` escreve no banco (esquema, migração de colunas,
-    histerese térmica, fila de espera), então chamá-lo daqui mexeria na política de GPU. A leitura autoritativa entra
-    quando o agent-runtime oferecer um `peek()` somente leitura (SPEC MC-R42, microtarefa MC-16)."""
+    histerese térmica, fila de espera), então chamá-lo daqui mexeria na política de GPU. O que o agent-runtime oferece sem
+    escrever é o `peek_file()` (agent-bar #312), e ele traz a fila, não a amostra nem o estado térmico. A leitura
+    autoritativa de telemetria entra quando o runtime tiver uma leitura somente leitura do `status()`."""
     return None
 
 
