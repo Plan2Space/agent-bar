@@ -1,7 +1,8 @@
 """agent-bar #308 (MC-R21): the panel never cuts a text silently.
 
 - A resource meter shows its value whole (the bar gives up room) or with an explicit ellipsis; never clipped mid-number.
-- The lock detail goes under the badge and wraps, so a long holder cannot push the column past the panel's edge.
+- The lock detail goes under the badge and wraps, so a long holder cannot push the column past the panel's edge. The
+  detail of the "Filas" card wraps the same way.
 - With the demonstration scenarios, in a 720 px panel (the width of the MC-07 captures) and in the normal 900 px one,
   the body is never wider than the visible area and every label fits its card.
 
@@ -11,6 +12,7 @@ font on Windows. The result is the same with and without that variable.
 """
 from __future__ import annotations
 
+import copy
 import dataclasses
 import datetime as dt
 import math
@@ -23,7 +25,8 @@ from agent_bar import demo_scenarios as D
 from agent_bar import host_telemetry as H
 from agent_bar.cockpit.ui import mission as M
 from agent_bar.p2s_sessions import LockRow, P2SView
-from agent_bar.panel_cards import WRAP_CHUNK, LocksCard, ResourcesPanel, soft_breaks
+from agent_bar.panel_cards import WRAP_CHUNK, LocksCard, QueuesCard, ResourcesPanel, soft_breaks
+from agent_bar.queues import QueueView
 
 ELLIPSIS = "…"
 ZWSP = "\u200b"
@@ -32,8 +35,8 @@ NOW = dt.datetime(2026, 12, 8, 12, 0, tzinfo=dt.timezone.utc)
 VALUES = [(400.4, 976.6, "GB", None), (1234.5, 1907.7, "GB", None), (50.0, 100.0, "°C", 60.0), (None, None, "%", None),
           (100.0, None, "%", None)]
 FONTS = {"Arial": "arial.ttf", "Segoe UI": "segoeui.ttf"}
-# lock holders longer than the demonstration's 24 characters: a session name with separators, and a run with almost none
-LONG_HOLDERS = ("P2S-S1-A-RENDER-WITH-A-VERY-LONG-SESSION-NAME-2026-12-08", "S" * 60 + "_" + "x" * 30)
+# names longer than the demonstration's 24 characters: a session name with separators, and a run with almost none
+LONG_NAMES = ("P2S-S1-A-RENDER-WITH-A-VERY-LONG-SESSION-NAME-2026-12-08", "S" * 60 + "_" + "x" * 30)
 
 
 @pytest.fixture()
@@ -146,7 +149,7 @@ def test_soft_breaks_only_touch_long_unbroken_runs():
 
 
 def test_soft_breaks_fall_on_the_separators_of_a_name():
-    name = LONG_HOLDERS[0]
+    name = LONG_NAMES[0]
     pieces = soft_breaks(name).split(ZWSP)
     assert "".join(pieces) == name
     assert all(p.endswith("-") for p in pieces[:-1]) and pieces[-1] == "08"            # "2026" is never split in two
@@ -167,7 +170,7 @@ def test_the_lock_detail_goes_under_the_badge_and_never_widens_the_card(app, rea
     from PySide6.QtWidgets import QLabel
     free = _locks(None)
     floor = free.minimumSizeHint().width()                                              # set by "rótulo: selo" alone
-    for holder in ("Build SKP (DEMONSTRAÇÃO)", *LONG_HOLDERS):
+    for holder in ("Build SKP (DEMONSTRAÇÃO)", *LONG_NAMES):
         card = _locks(holder)
         assert card.minimumSizeHint().width() <= floor, holder                         # the detail does not set the width
         card.resize(floor, 400)
@@ -239,20 +242,66 @@ def test_no_panel_text_is_cut_in_the_demonstration_scenarios(panel, key, screen_
                 assert lab.fontMetrics().horizontalAdvance(lab.text()) <= lab.width() + 1, (key, lab.text())
 
 
+def _scenario_c_with(name: str, where: str, tmp_path):
+    """Scenario C with `name` as the holder of the SketchUp lock, or as the owner of the request waiting for the GPU."""
+    base = D.build("C", tmp_path)
+    if where == "lock":
+        locks = [dataclasses.replace(lk, holder=name) for lk in base.p2s.locks]
+        assert locks                                                                    # scenario C holds the SketchUp lock
+        return dataclasses.replace(base, p2s=dataclasses.replace(base.p2s, locks=locks))
+    gpu = copy.deepcopy(base.queues.gpu)
+    assert gpu["waiters"]                                                               # and has one request in the queue
+    for waiter in gpu["waiters"]:
+        waiter["owner"] = name
+    return dataclasses.replace(base, queues=dataclasses.replace(base.queues, gpu=gpu))
+
+
 @pytest.mark.parametrize("screen_w", [800, 3000])
-@pytest.mark.parametrize("holder", LONG_HOLDERS, ids=["with-separators", "almost-unbroken"])
-def test_a_long_lock_holder_never_pushes_the_column_past_the_panel(panel, holder, screen_w, tmp_path):
-    """Scenario C with a longer name than the demonstration's. Before the fix, 56 characters were enough to push the
-    column past the visible area in the normal 900 px panel too, not only in the 720 px one of the captures."""
+@pytest.mark.parametrize("name", LONG_NAMES, ids=["with-separators", "almost-unbroken"])
+@pytest.mark.parametrize("where", ["lock", "queue"])
+def test_a_long_name_never_pushes_the_column_past_the_panel(panel, where, name, screen_w, tmp_path):
+    """Scenario C with a longer name than the demonstration's. Before the fix, a 56 character lock holder was enough to
+    push the column past the visible area in the normal 900 px panel too, not only in the 720 px one of the captures;
+    and a queue owner with no break point did the same through the "Filas" card."""
     from PySide6.QtCore import QPoint
     from PySide6.QtWidgets import QLabel
-    base = D.build("C", tmp_path)
-    locks = [dataclasses.replace(lk, holder=holder) for lk in base.p2s.locks]
-    assert locks                                                                        # scenario C holds the SketchUp lock
-    d = panel(dataclasses.replace(base, p2s=dataclasses.replace(base.p2s, locks=locks)), screen_w)
+    d = panel(_scenario_c_with(name, where, tmp_path), screen_w)
     view = d.scroll.viewport()
-    assert d.body.width() <= view.width(), (holder, d.body.width(), view.width())
-    (detail,) = [x for x in d.locks_card.findChildren(QLabel) if x.toolTip().startswith(holder)]
-    assert detail.text().replace(ZWSP, "").startswith(holder)                           # the whole name is on the card,
+    assert d.body.width() <= view.width(), (where, name, d.body.width(), view.width())
+    card = d.locks_card if where == "lock" else d.queues_card
+    (detail,) = [x for x in card.findChildren(QLabel) if x.toolTip().startswith(name)]
+    assert detail.text().replace(ZWSP, "") == detail.toolTip()                          # the whole text is on the card,
     assert detail.mapTo(view, QPoint(detail.width(), 0)).x() <= view.width()            # inside the visible width,
     assert detail.height() >= detail.heightForWidth(detail.width())                     # with room for every wrapped line
+
+
+def _queues(owner: str) -> QueuesCard:
+    card = QueuesCard()
+    card.set_queues(QueueView("demonstração", "", 2, 1, 0, 0, {
+        "available": True, "hold": None, "oom_cool_off": [],
+        "lease": {"owner": owner, "workload": "vray_gpu", "held_s": 420.0},
+        "waiters": [{"owner": owner, "workload": "vray_gpu", "reason": "SKETCHUP_BUSY", "queued_s": 420.0}]}))
+    return card
+
+
+def test_the_queue_detail_wraps_and_a_long_owner_never_widens_the_card(app, real_font):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QLabel
+    one_piece = _queues("S" * WRAP_CHUNK)                       # the widest text with no break point that a detail can hold
+    bound = one_piece.minimumSizeHint().width()
+    for owner in (*LONG_NAMES, "S" * 400):
+        card = _queues(owner)
+        assert card.minimumSizeHint().width() <= bound, (len(owner), card.minimumSizeHint().width(), bound)
+        card.resize(bound, 600)
+        card.show()
+        app.processEvents()
+        labels = card.findChildren(QLabel)
+        details = [x for x in labels if x.toolTip().startswith(owner)]
+        assert len(details) == 2                                                        # the lease and the waiting request
+        for detail in details:
+            assert detail.wordWrap() and detail.text().replace(ZWSP, "") == detail.toolTip()   # the whole text is there
+        for x in labels:                                                                # nothing past the card's edge
+            assert x.mapTo(card, QPoint(x.width(), 0)).x() <= card.width(), (len(owner), x.text()[:30])
+        card.close()
+        card.deleteLater()
+    one_piece.deleteLater()

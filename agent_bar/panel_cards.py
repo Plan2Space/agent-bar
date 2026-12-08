@@ -216,6 +216,17 @@ def soft_breaks(text: str, chunk: int = WRAP_CHUNK) -> str:
     return " ".join(word(w) for w in text.split(" "))
 
 
+def detail_label(text: str, parent: QWidget) -> QLabel:
+    """Detalhe cinza embaixo de uma linha de card (locks, filas): quebra de linha, pontos de quebra nos trechos longos e
+    dica com o texto inteiro. Um dono, carga ou motivo longo sem espaço quebra em vez de alargar o card."""
+    d = QLabel(soft_breaks(text), parent)
+    d.setTextFormat(Qt.TextFormat.PlainText)
+    d.setWordWrap(True)
+    d.setToolTip(text)
+    d.setStyleSheet("color:rgb(154,165,181);font-size:11px")
+    return d
+
+
 def card_title(text: str, parent: QWidget | None = None, icon: str | None = None) -> QLabel:
     t = QLabel(text, parent)
     t.setTextFormat(Qt.TextFormat.PlainText)
@@ -288,12 +299,7 @@ class LocksCard(QWidget):
             top.addStretch()
             v.addLayout(top)
             if detail:
-                d = QLabel(soft_breaks(detail), row)
-                d.setTextFormat(Qt.TextFormat.PlainText)
-                d.setWordWrap(True)
-                d.setToolTip(detail)
-                d.setStyleSheet("color:rgb(154,165,181);font-size:11px")
-                v.addWidget(d)
+                v.addWidget(detail_label(detail, row))
             self._lay.addWidget(row)
             self._rows.append(row)
 
@@ -348,11 +354,7 @@ class QueuesCard(QWidget):
             top.addStretch()
             v.addLayout(top)
             if detail:
-                d = QLabel(detail, row)
-                d.setTextFormat(Qt.TextFormat.PlainText)
-                d.setWordWrap(True)
-                d.setStyleSheet("color:rgb(154,165,181);font-size:11px")
-                v.addWidget(d)
+                v.addWidget(detail_label(detail, row))
             self._lay.addWidget(row)
             self._rows.append(row)
 
