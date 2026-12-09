@@ -321,15 +321,30 @@ def _draw_meter_icon(p: QPainter, r: QRectF, kind: str, color) -> None:
     p.restore()
 
 
+HIDPI_SCALES = (1.0, 1.25, 1.5, 2.0, 3.0)
+
+
+def hidpi_pixmap(icon: QIcon, px: int) -> QPixmap:
+    """Pixmap do ícone na resolução física da tela (ícone de arquivo fica nítido em 125%+ de escala)."""
+    from PySide6.QtCore import QSize
+    from PySide6.QtGui import QGuiApplication
+    screen = QGuiApplication.primaryScreen()
+    return icon.pixmap(QSize(px, px), screen.devicePixelRatio() if screen else 1.0)
+
+
 def glyph_icon(kind: str, rgb: tuple[int, int, int] = (230, 230, 230), size: int = 16) -> QIcon:
     """Icone vetorial (mesmos glifos dos titulos) para botoes: sem fonte nem arquivo de imagem."""
-    pm = QPixmap(size, size)
-    pm.fill(Qt.GlobalColor.transparent)
-    p = QPainter(pm)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    _draw_meter_icon(p, QRectF(2, 2, size - 4, size - 4), kind, QColor(*rgb))
-    p.end()
-    return QIcon(pm)
+    icon = QIcon()
+    for dpr in HIDPI_SCALES:                                                     # uma imagem por escala: nítido em 125%/150%/200%/300%
+        pm = QPixmap(round(size * dpr), round(size * dpr))
+        pm.setDevicePixelRatio(dpr)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        _draw_meter_icon(p, QRectF(2, 2, size - 4, size - 4), kind, QColor(*rgb))
+        p.end()
+        icon.addPixmap(pm)
+    return icon
 
 
 class TitleIcon(QWidget):
@@ -686,7 +701,7 @@ class ChipModel:
     state: Activity
 
 
-def session_chip_model(v: SessionView, now: float, max_chars: int = 18) -> ChipModel:
+def session_chip_model(v: SessionView, now: float, max_chars: int = 44) -> ChipModel:
     st = effective_state(v)
     elapsed = session_elapsed(v, now)
     elapsed = elapsed if v.started is not None else "—"                       # sem início real: "—", nunca um relógio inventado

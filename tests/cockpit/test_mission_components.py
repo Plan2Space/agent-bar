@@ -204,7 +204,9 @@ def test_failed_step_with_empty_name_and_later_done_steps_use_the_failed_index()
 
 def test_chip_shows_name_and_time_and_never_cuts_the_time():
     m = M.session_chip_model(_view(name="Layout Customization Optimizer"), NOW)
-    assert m.text.endswith("19:08") and m.text.startswith("Layout") and "…" in m.text and len(m.text) <= 18
+    assert m.text == "Layout Customization Optimizer 19:08"                       # width is available: the name is NOT cut
+    m = M.session_chip_model(_view(name="A very long session name that would never fit in any bar at all, really"), NOW)
+    assert m.text.endswith("19:08") and "…" in m.text and len(m.text) <= 44        # only an extreme name is shortened, never the time
     assert M.session_chip_model(_view(name="Render"), NOW).text == "Render 19:08"
 
 

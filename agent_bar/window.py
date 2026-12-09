@@ -60,8 +60,14 @@ from agent_bar import settings as cfg
 from agent_bar.activity import LABEL as ACT_LABEL
 from agent_bar.activity import SPINNING, WAITING, Activity, AgentActivity, EngineRun, elapsed_text
 from agent_bar.agent_roles import load_roles
-from agent_bar.cockpit.ui.mission import SessionChip, TitleIcon, glyph_icon
+from agent_bar.cockpit.ui.mission import SessionChip, TitleIcon, glyph_icon, hidpi_pixmap
 from agent_bar.cockpit.ui.theme import catalog
+from agent_bar.cockpit.ui.theme.drawing import (
+    LOGO_CODEX_INK,
+    LOGO_CODEX_PLATE,
+    LOGO_OLLAMA_EAR,
+    LOGO_OLLAMA_FACE,
+)
 from agent_bar.cockpit.ui.theme.qt import palette as theme_palette
 from agent_bar.core import AppCore, Worker  # noqa: F401 - Worker reexportado (compatibilidade)
 from agent_bar.inbox import Inbox, human_inbox, waited
@@ -157,7 +163,35 @@ def _logo_mono(text: str):
     return paint
 
 
-LOGO_PAINTERS = {"Claude": _logo_claude, "GitHub": _logo_orbit, "Ollama": _logo_mono("OL"), "Codex": _logo_mono("CX")}
+def _logo_ollama(p: QPainter, size: float, phase: int, color: str) -> None:        # noqa: ARG001
+    """Cabeça de lhama estilizada (orelhas, rosto, olhos, focinho): o ícone padrão só quando o executável não tem o próprio."""
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(LOGO_OLLAMA_FACE))
+    for dx in (0.22, 0.58):                                                       # orelhas longas
+        p.drawRoundedRect(QRectF(size * dx, size * 0.02, size * 0.20, size * 0.42), size * 0.10, size * 0.10)
+    p.drawRoundedRect(QRectF(size * 0.16, size * 0.28, size * 0.68, size * 0.62), size * 0.30, size * 0.30)      # rosto
+    p.setBrush(QColor(30, 30, 34))
+    for dx in (0.34, 0.60):                                                       # olhos
+        p.drawEllipse(QRectF(size * dx, size * 0.46, size * 0.07, size * 0.09))
+    p.setBrush(QColor(LOGO_OLLAMA_EAR))
+    p.drawRoundedRect(QRectF(size * 0.34, size * 0.60, size * 0.32, size * 0.22), size * 0.11, size * 0.11)      # focinho
+    p.setBrush(QColor(30, 30, 34))
+    p.drawEllipse(QRectF(size * 0.465, size * 0.64, size * 0.07, size * 0.05))
+
+
+def _logo_codex(p: QPainter, size: float, phase: int, color: str) -> None:
+    """Terminal com prompt ">_": o Codex CLI não tem ícone de executável; o desenho diz o que ele é."""
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(LOGO_CODEX_PLATE))
+    p.drawRoundedRect(QRectF(0, size * 0.08, size, size * 0.84), size * 0.22, size * 0.22)
+    p.setPen(_pen(LOGO_CODEX_INK, size * 0.11))
+    p.drawLine(QPointF(size * 0.26, size * 0.34), QPointF(size * 0.46, size * 0.50))
+    p.drawLine(QPointF(size * 0.46, size * 0.50), QPointF(size * 0.26, size * 0.66))
+    if phase % 8 < 5:                                                             # cursor piscando só enquanto trabalha
+        p.drawLine(QPointF(size * 0.54, size * 0.68), QPointF(size * 0.76, size * 0.68))
+
+
+LOGO_PAINTERS = {"Claude": _logo_claude, "GitHub": _logo_orbit, "Ollama": _logo_ollama, "Codex": _logo_codex}
 LOCAL_EXE = {"Ollama": lambda: Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama" / "ollama app.exe"}   # Codex: shim npm sem icone
 LOCAL_AGENTS = ("Ollama", "Codex")
 
@@ -241,6 +275,14 @@ def chip_text(run: EngineRun, elapsed: str, mode: str | None = None) -> str:
     return f"{name} {elapsed}"
 
 
+def _group_sep(parent: QWidget) -> QFrame:
+    """Linha vertical discreta entre grupos da barra (agentes | sessoes/executores | recursos)."""
+    f = QFrame(parent)
+    f.setFixedSize(1, 30)
+    f.setStyleSheet("background:rgba(255,255,255,38);border:0")
+    return f
+
+
 class EngineChip(QWidget):
     """Execucao do motor viva: icone reconhecivel + rotulo curto com o tempo ("Testes 3:12"); tooltip com o nome completo."""
 
@@ -283,7 +325,7 @@ class BrandBlock(QWidget):
         h.setSpacing(8)
         self.logo = QLabel()
         if BRAND_ICON.is_file():
-            pm = QIcon(str(BRAND_ICON)).pixmap(30, 30)
+            pm = hidpi_pixmap(QIcon(str(BRAND_ICON)), 30)
             if not pm.isNull():
                 self.logo.setPixmap(pm)
         self.logo.setVisible(self.logo.pixmap() is not None and not self.logo.pixmap().isNull())
@@ -608,7 +650,7 @@ class TitleBar(QWidget):
         lay.setContentsMargins(12, 0, 6, 0)
         lay.setSpacing(2)
         self.logo = QLabel()                                                    # logo do app no cabecalho do painel (REFERENCE-UI); sem o asset, so o texto
-        pm = QIcon(str(BRAND_ICON)).pixmap(18, 18) if BRAND_ICON.is_file() else QPixmap()
+        pm = hidpi_pixmap(QIcon(str(BRAND_ICON)), 18) if BRAND_ICON.is_file() else QPixmap()
         if not pm.isNull():
             self.logo.setPixmap(pm)
             lay.addWidget(self.logo)
@@ -764,7 +806,12 @@ class Details(QWidget):
         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.scroll.setStyleSheet("QScrollArea{background:transparent}QScrollArea>QWidget>QWidget{background:transparent}"
-                                  "QScrollArea QLabel{color:rgb(230,230,230)}")        # a folha de estilo reseta a paleta do corpo: texto claro explicito
+                                  "QScrollArea QLabel{color:rgb(230,230,230)}"        # a folha de estilo reseta a paleta do corpo: texto claro explicito
+                                  "QScrollBar:vertical{background:transparent;width:8px;margin:2px 1px}"          # rolagem fina, so o polegar
+                                  "QScrollBar::handle:vertical{background:rgba(255,255,255,60);border-radius:3px;min-height:28px}"
+                                  "QScrollBar::handle:vertical:hover{background:rgba(255,255,255,120)}"
+                                  "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0}"
+                                  "QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:transparent}")
         self.scroll.setWidget(self.body)
         outer.addWidget(self.scroll, 1)
         self.footer = QWidget()
@@ -1069,6 +1116,8 @@ class Bar(QWidget):
                 lay.addWidget(box)
             else:
                 lay.addLayout(chip)
+        self.sep_agents = _group_sep(self)                                        # separadores discretos entre os grupos
+        lay.addWidget(self.sep_agents)
         self.pr = QLabel("PRs -")
         self.pr.setStyleSheet("color:#bdbdc4;font-size:12px")
         lay.addWidget(self.pr)
@@ -1104,6 +1153,8 @@ class Bar(QWidget):
         mid.addLayout(row1)
         mid.addLayout(row2)
         lay.addLayout(mid)
+        self.sep_res = _group_sep(self)
+        lay.addWidget(self.sep_res)
         self.workflow = QLabel()                                                 # "Render 5/8" (span real) ou "Render 5 câm. concluídas"
         self.workflow.setStyleSheet(self.pr.styleSheet())
         self.workflow.setTextFormat(Qt.TextFormat.PlainText)
@@ -1118,7 +1169,6 @@ class Bar(QWidget):
         self.human_badge.setVisible(False)
         lay.addWidget(self.human_badge)
         self.inbox: Inbox | None = None
-        lay.addStretch(1)
         self.cockpit_btn = QPushButton("Cockpit")                                 # abre o cockpit ACP (chat, fluxos, revisao visual)
         self.cockpit_btn.setFixedHeight(28)
         self.cockpit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -1660,6 +1710,8 @@ class Bar(QWidget):
         """Largura segue o conteudo (nada cortado, sem vazio), entre BAR_W e a largura do monitor. Minimizada: icone."""
         if self.settings.minimized:
             self.setMinimumSize(0, 0)                                            # o minimo imposto pela largura normal nao segura o icone
+            self.sep_agents.setVisible(False)                                    # icone so: sem regua de grupo (senao 54 px)
+            self.sep_res.setVisible(False)
             self.resize(44, 44)
             return
         if getattr(self, "_fitting", False):
@@ -1739,6 +1791,9 @@ class Bar(QWidget):
         for c in self.session_chips.values():
             c.setVisible(not mini and shown["sessions"])
         self.sessions_more.setVisible(bool(getattr(self, "_more_sessions", 0)) and not mini and shown["sessions"])
+        self.sep_agents.setVisible(not mini and (shown["agents"] or shown["prs"]) and (shown["sessions"] or shown["executors"]))
+        self.sep_res.setVisible(not mini and (shown["sessions"] or shown["executors"])
+                                and (shown["resources"] and getattr(self, "_resources_visible", False)))
         for i, c in enumerate(self.engine_chips.values()):
             c.setVisible(not mini and shown["executors"] and i < ENGINE_MAX)
         self.engines_more.setVisible(bool(self.engines_more.text()) and not mini and shown["executors"])

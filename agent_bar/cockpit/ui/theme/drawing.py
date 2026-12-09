@@ -18,3 +18,9 @@ FURN_FILL = (185, 165, 138, 110)   # preenchimento dos móveis (RGBA, translúci
 TEXT_ON_PAPER = {"INK": INK, "DIM": DIM, "DOOR": DOOR, "WINDOW": WINDOW, "FURN_EDGE": FURN_EDGE}
 
 __all__ = ["DIM", "DOOR", "FLOOR", "FURN_EDGE", "FURN_FILL", "INK", "PAPER", "TEXT_ON_PAPER", "WINDOW"]
+
+# Cores FIXAS de marca dos logos desenhados (Ollama/Codex): identidade de produto, nao tema.
+LOGO_OLLAMA_FACE = "#f2f2f2"
+LOGO_OLLAMA_EAR = "#d8d8dc"
+LOGO_CODEX_PLATE = "#e8e8ee"
+LOGO_CODEX_INK = "#1c1c22"
