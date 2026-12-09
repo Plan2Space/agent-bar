@@ -1067,7 +1067,7 @@ def test_a_wide_monitor_again_restores_the_full_badge_and_brand(gui, monkeypatch
     bar.show()
     app.processEvents()
     natural = bar.width()
-    monkeypatch.setattr(W, "screen_bounds", lambda: [geo.Rect(0, 0, 864, 900)])
+    monkeypatch.setattr(W, "screen_bounds", lambda: [geo.Rect(0, 0, 600, 900)])
     bar.settings.bar_w = 0
     bar._reclamp()
     app.processEvents()
