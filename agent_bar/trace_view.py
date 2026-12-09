@@ -136,7 +136,7 @@ def _union(iv: list[tuple[float, float]]) -> float:
     return total
 
 
-def build_waterfall(spans: list[dict[str, Any]], now: dt.datetime) -> Waterfall:
+def build_waterfall(spans: list[dict[str, Any]], now: dt.datetime, *, runtime: bool = False) -> Waterfall:
     w = Waterfall()
     if not spans:
         w.note = "sem spans: a execução não tem spans.jsonl (nada medido)"
@@ -144,7 +144,7 @@ def build_waterfall(spans: list[dict[str, Any]], now: dt.datetime) -> Waterfall:
     summ = _summary(spans)
     t0 = min(_ts(s["start"]).timestamp() for s in spans)                      # type: ignore[union-attr]
     last_seen = max([s["seen"] for s in spans] + ([spans.mtime] if getattr(spans, "mtime", None) else []))
-    stale_run = (now - last_seen).total_seconds() > STALE_S
+    stale_run = False if runtime else (now - last_seen).total_seconds() > STALE_S     # EventStore: nao ha arquivo que "parou"
     ends = [_ts(s["end"]).timestamp() for s in spans if s.get("end")]         # type: ignore[union-attr]
     t1 = max(ends) if ends else None
     span_s = (t1 - t0) if t1 is not None else None
@@ -177,8 +177,9 @@ def build_waterfall(spans: list[dict[str, Any]], now: dt.datetime) -> Waterfall:
     if getattr(spans, "dropped", 0):
         w.note = f"{spans.dropped} span(s) além do limite de {MAX_SPANS} ficaram de fora: totais parciais"
     if summ["open_spans"]:
-        w.note = (w.note + " · " if w.note else "") + (f"{len(summ['open_spans'])} span(s) sem fim: " + ("sem confirmação (arquivo parado há mais de "
-                  f"{int(STALE_S)} s)" if stale_run else "em curso") + "; fora dos totais")
+        w.note = (w.note + " · " if w.note else "") + (f"{len(summ['open_spans'])} span(s) sem fim: " + (
+            "sem fim registrado no EventStore (em curso ou interrompido)" if runtime else
+            f"sem confirmação (arquivo parado há mais de {int(STALE_S)} s)" if stale_run else "em curso") + "; fora dos totais")
     return w
 
 
@@ -189,7 +190,7 @@ def _fmt(s: float | None) -> str:
     return "—" if s is None else f"{s:.1f} s"
 
 
-def waterfall_html(w: Waterfall, bar_px: int = 220) -> str:
+def waterfall_html(w: Waterfall, bar_px: int = 220, *, render: bool = True) -> str:
     """HTML do painel. Nenhum texto do arquivo entra sem `html.escape`; a barra cheia (caminho crítico) tem contorno branco."""
     if not w.rows:
         return f"<span style='color:rgb(154,165,181)'>{html.escape(w.note)}</span>"
@@ -205,11 +206,12 @@ def waterfall_html(w: Waterfall, bar_px: int = 220) -> str:
                    f"<span style='display:inline-block;margin-left:{pad}px;width:{width}px;height:6px;background:{_COLOR[r.state]};{edge}'></span>")
     if len(w.rows) > MAX_ROWS:
         out.append(f"<span style='color:rgb(154,165,181)'>+{len(w.rows) - MAX_ROWS} linha(s) não mostradas</span>")
-    modes = " · ".join(f"{m.upper() if m != 'unknown' else 'modo desconhecido'} {_fmt(v)}" for m, v in w.by_mode.items())
-    out.append(f"CPU × GPU (render, união): {modes}")
-    if w.cameras:
+    if render:                                                                # rastros do runtime não têm CPU × GPU de render
+        modes = " · ".join(f"{m.upper() if m != 'unknown' else 'modo desconhecido'} {_fmt(v)}" for m, v in w.by_mode.items())
+        out.append(f"CPU × GPU (render, união): {modes}")
+    if w.cameras and render:
         out.append("Por câmera: " + html.escape(" · ".join(f"{c} {d:.1f} s ({m})" for c, d, m in w.cameras[:8])))
-    if w.percentile_note:
+    if w.percentile_note and render:
         out.append(f"<span style='color:rgb(154,165,181)'>{html.escape(w.percentile_note)}</span>")
     if w.note:
         out.append(f"<span style='color:rgb(255,194,51)'>{html.escape(w.note)}</span>")
