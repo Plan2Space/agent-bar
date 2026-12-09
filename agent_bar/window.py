@@ -62,6 +62,12 @@ from agent_bar.activity import SPINNING, WAITING, Activity, AgentActivity, Engin
 from agent_bar.agent_roles import load_roles
 from agent_bar.cockpit.ui.mission import SessionChip, TitleIcon, glyph_icon, hidpi_pixmap
 from agent_bar.cockpit.ui.theme import catalog
+from agent_bar.cockpit.ui.theme.drawing import (
+    LOGO_CODEX_INK,
+    LOGO_CODEX_PLATE,
+    LOGO_OLLAMA_EAR,
+    LOGO_OLLAMA_FACE,
+)
 from agent_bar.cockpit.ui.theme.qt import palette as theme_palette
 from agent_bar.core import AppCore, Worker  # noqa: F401 - Worker reexportado (compatibilidade)
 from agent_bar.inbox import Inbox, human_inbox, waited
@@ -160,14 +166,14 @@ def _logo_mono(text: str):
 def _logo_ollama(p: QPainter, size: float, phase: int, color: str) -> None:        # noqa: ARG001
     """Cabeça de lhama estilizada (orelhas, rosto, olhos, focinho): o ícone padrão só quando o executável não tem o próprio."""
     p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(QColor("#f2f2f2"))
+    p.setBrush(QColor(LOGO_OLLAMA_FACE))
     for dx in (0.22, 0.58):                                                       # orelhas longas
         p.drawRoundedRect(QRectF(size * dx, size * 0.02, size * 0.20, size * 0.42), size * 0.10, size * 0.10)
     p.drawRoundedRect(QRectF(size * 0.16, size * 0.28, size * 0.68, size * 0.62), size * 0.30, size * 0.30)      # rosto
     p.setBrush(QColor(30, 30, 34))
     for dx in (0.34, 0.60):                                                       # olhos
         p.drawEllipse(QRectF(size * dx, size * 0.46, size * 0.07, size * 0.09))
-    p.setBrush(QColor("#d8d8dc"))
+    p.setBrush(QColor(LOGO_OLLAMA_EAR))
     p.drawRoundedRect(QRectF(size * 0.34, size * 0.60, size * 0.32, size * 0.22), size * 0.11, size * 0.11)      # focinho
     p.setBrush(QColor(30, 30, 34))
     p.drawEllipse(QRectF(size * 0.465, size * 0.64, size * 0.07, size * 0.05))
@@ -176,9 +182,9 @@ def _logo_ollama(p: QPainter, size: float, phase: int, color: str) -> None:     
 def _logo_codex(p: QPainter, size: float, phase: int, color: str) -> None:
     """Terminal com prompt ">_": o Codex CLI não tem ícone de executável; o desenho diz o que ele é."""
     p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(QColor("#e8e8ee"))
+    p.setBrush(QColor(LOGO_CODEX_PLATE))
     p.drawRoundedRect(QRectF(0, size * 0.08, size, size * 0.84), size * 0.22, size * 0.22)
-    p.setPen(_pen("#1c1c22", size * 0.11))
+    p.setPen(_pen(LOGO_CODEX_INK, size * 0.11))
     p.drawLine(QPointF(size * 0.26, size * 0.34), QPointF(size * 0.46, size * 0.50))
     p.drawLine(QPointF(size * 0.46, size * 0.50), QPointF(size * 0.26, size * 0.66))
     if phase % 8 < 5:                                                             # cursor piscando só enquanto trabalha
