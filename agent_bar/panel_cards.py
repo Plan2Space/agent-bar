@@ -88,6 +88,7 @@ class SessionsPanel(QWidget):
     def set_views(self, views: list[SessionView], now: float | None = None) -> None:
         self._last = (views, now)
         t = time.time() if now is None else now
+        everything = list(views)                                               # a idade da ultima atividade olha TODAS, nao so as exibidas
         views = [v for v in views if self.show_done or group_of(effective_state(v)) != "idle"]
         old = [v for v in views if is_history(v)]
         views = [v for v in views if not is_history(v)]
@@ -103,7 +104,11 @@ class SessionsPanel(QWidget):
             w = self.cards.pop(sid)
             self._lay.removeWidget(w)
             w.deleteLater()
-        self.empty.setVisible(not views and not old)
+        ages = [a for v in everything for a in (v.heartbeat_age_s, v.updated_age_s) if a is not None]
+        if not views:                                                          # coluna vazia: so fatos medidos, nada ficticio
+            self.empty.setText("Nenhuma sessão ativa agora" + (f" · última atividade registrada há {ago(min(ages))}" if ages else "")
+                               + (f" · {len(old)} no histórico" if old else ""))
+        self.empty.setVisible(not views)
         idx = 1
         for key, title in GROUPS:
             items = groups[key]
@@ -134,6 +139,8 @@ class SessionsPanel(QWidget):
         self._lay.removeWidget(self.history)
         self._lay.insertWidget(idx, self.history)
         idx += 1
+        if not self.show_timers:
+            shown_old = [dataclasses.replace(v, started=None) for v in shown_old]
         for v in shown_old:                                                    # histórico expandido: cards abaixo do cabeçalho
             card = self.cards.get(v.id)
             if card is None:
@@ -435,19 +442,43 @@ class RolesCard(QWidget):
         self._lay.addWidget(card_title("Agentes & papéis", self, "agents"))
         self._rows: list[QWidget] = []
 
-    def set_roles(self, roles) -> None:
+    def set_roles(self, roles, *, make_logo=None, executed: dict[str, str] | None = None) -> None:
+        """`roles` = o que o Felipe DECLARA que cada agente faz. `executed` = o que a coleta MEDE agora (nome -> texto), mostrado
+        à parte, em outra cor e sob o papel — papel declarado nunca é apresentado como atividade. `make_logo(nome)` devolve o
+        logo do agente (ou None); sem logo a linha fica só com texto."""
         for w in self._rows:
             self._lay.removeWidget(w)
             w.deleteLater()
         self._rows = []
+        self._now: dict[str, QLabel] = {}
         for name, role in roles.roles.items():
-            row = QLabel(f"<b>{_esc(name)}:</b> {_esc(role)}")
-            row.setTextFormat(Qt.TextFormat.RichText)
-            row.setWordWrap(True)
+            row = QWidget(self._frame)
+            h = QHBoxLayout(row)
+            h.setContentsMargins(0, 0, 0, 0)
+            h.setSpacing(8)
+            logo = make_logo(name) if make_logo else None
+            if logo is not None:
+                logo.setParent(row)
+                h.addWidget(logo, 0, Qt.AlignmentFlag.AlignTop)
+            col = QVBoxLayout()
+            col.setContentsMargins(0, 0, 0, 0)
+            col.setSpacing(0)
+            text = QLabel(f"<b>{_esc(name)}:</b> {_esc(role)}", row)
+            text.setTextFormat(Qt.TextFormat.RichText)
+            text.setWordWrap(True)
+            col.addWidget(text)
+            now = QLabel(row)
+            now.setTextFormat(Qt.TextFormat.PlainText)
+            now.setStyleSheet("color:rgb(120,200,160);font-size:11px")
+            now.setVisible(False)
+            col.addWidget(now)
+            h.addLayout(col, 1)
+            self._now[name] = now
             self._lay.addWidget(row)
             self._rows.append(row)
+        self.set_executed(executed or {})
         note = {"declarado": f"papéis declarados em {roles.path.name} (não é telemetria)",
-                "padrão": f"papéis padrão (sem {roles.path.name}); edite o arquivo para declarar os seus",
+                "padrão": f"papéis padrão (sem {roles.path.name})",
                 "ilegível": f"{roles.path.name} ilegível ({roles.problem}): usando papéis padrão"}[roles.source]
         foot = QLabel(note, self)
         foot.setTextFormat(Qt.TextFormat.PlainText)
@@ -456,6 +487,24 @@ class RolesCard(QWidget):
         foot.setToolTip(str(roles.path))
         self._lay.addWidget(foot)
         self._rows.append(foot)
+
+    def set_executed(self, executed: dict[str, str]) -> None:
+        """Atualiza só o "agora:" medido de cada agente (nome sem medição = linha escondida, nada inventado)."""
+        for name, label in getattr(self, "_now", {}).items():
+            text = executed.get(name, "")
+            label.setText(f"agora: {text}" if text else "")
+            label.setVisible(bool(text))
+
+
+def ago(seconds: float) -> str:
+    s = int(max(0, seconds))
+    if s < 90:
+        return f"{s} s"
+    if s < 5400:
+        return f"{round(s / 60)} min"
+    if s < 172800:
+        return f"{round(s / 3600)} h"
+    return f"{round(s / 86400)} d"
 
 
 def _esc(text: str) -> str:
