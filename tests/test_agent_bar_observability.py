@@ -1030,3 +1030,30 @@ def test_footer_buttons_carry_a_vector_icon(gui):  # noqa: F811
         assert not icon.isNull(), key
         img = icon.pixmap(16, 16).toImage()
         assert sum(1 for x in range(16) for y in range(16) if img.pixelColor(x, y).alpha() > 40) > 8, key
+
+
+@pytest.mark.parametrize("ollama", [True, False], ids=["ollama-live", "ollama-off"])
+@pytest.mark.parametrize("monitor_w", [864, 600])
+def test_the_visible_bar_fits_narrow_monitors_with_its_irreducible_content(gui, monkeypatch, monitor_w, ollama):  # noqa: F811
+    """The minimum content (Claude, GitHub, "para você" badge, Cockpit, gear, the "+N" of what was shed) must fit the narrow
+    monitor: 864 logical px is the 1080p@125% second monitor. The badge shortens to "⚑ ?" (full text stays in the tooltip),
+    the brand drops to its logo, and live local agents (even the first) go to "+N" before the bar would leave the monitor."""
+    import agent_bar.collectors as col
+    from agent_bar import geometry as geo
+    from agent_bar import window as W
+    if not ollama:
+        monkeypatch.setattr(col, "probe_ollama", lambda *a, **k: False)
+    bar, app, tmp = gui
+    bar.on_snapshot(snap(tmp))
+    bar.show()
+    app.processEvents()
+    assert bar.width() > 800                                                       # natural width on the big monitor
+    monkeypatch.setattr(W, "screen_bounds", lambda: [geo.Rect(0, 0, monitor_w, 900)])
+    bar.settings.bar_w = 0
+    bar._reclamp()
+    app.processEvents()
+    cap = max(W.BAR_W, monitor_w - W.SCREEN_MARGIN)
+    assert bar.width() <= cap, (bar.width(), cap, bar.layout().sizeHint().width())
+    assert bar.minimumWidth() <= cap                                               # no stale minimum left behind
+    assert "badge" in bar._compact and bar.human_badge.isVisible() and "para você" not in bar.human_badge.text()
+    assert "para você" in bar.human_badge.toolTip() or "indisponível" in bar.human_badge.toolTip()   # nothing is lost, only moved

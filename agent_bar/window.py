@@ -298,6 +298,14 @@ class BrandBlock(QWidget):
         h.addWidget(self.logo)
         h.addLayout(col)
 
+    def set_compact(self, on: bool) -> None:
+        """Monitor estreito: só o logo (o texto "Plan2Space / P2S Studio" é o primeiro a ceder)."""
+        self.name.setVisible(not on or not self.logo.isVisibleTo(self))
+        self.sub.setVisible(not on or not self.logo.isVisibleTo(self))
+        self.layout().invalidate()
+        self.layout().activate()                                                 # senao o minimo da barra enxerga o tamanho antigo ate o proximo evento
+        self.updateGeometry()
+
 
 class StatusIcon(QWidget):
     """Logo do agente SEMPRE visivel (PNG do dono em %APPDATA%\\agent_bar\\icons ou o desenho padrao) + selo na cor da CONEXAO
@@ -1476,13 +1484,14 @@ class Bar(QWidget):
         if inbox is None or self.settings.minimized:
             self.human_badge.setVisible(False)
             return
+        short = "badge" in getattr(self, "_compact", ())                      # monitor estreito: "⚑ 2"; o tooltip guarda o texto inteiro
         if inbox.state != "lido":
-            self.human_badge.setText("<span style='color:#8a8f98;font-size:12px'>&#9873; ? para você</span>")
+            self.human_badge.setText("<span style='color:#8a8f98;font-size:12px'>&#9873; ?" + ("" if short else " para você") + "</span>")
             self.human_badge.setToolTip(f"Precisa de você: indisponível ({inbox.reason})")
             self.human_badge.setVisible(True)
             return
         n = len(inbox.items)
-        self.human_badge.setText(f"<b style='color:#ffc233;font-size:12px'>&#9873; {n} para você</b>")
+        self.human_badge.setText(f"<b style='color:#ffc233;font-size:12px'>&#9873; {n}" + ("" if short else " para você") + "</b>")
         self.human_badge.setToolTip("\n".join(f"{i.pr_ref} {i.risk} HEAD {i.head_sha[:7]} · espera há {waited(i.waiting_s)}" for i in inbox.items))
         self.human_badge.setVisible(n > 0)
 
@@ -1663,26 +1672,16 @@ class Bar(QWidget):
         cap = max(geo.MIN_BAR_W, area.width - SCREEN_MARGIN)
         self._shed = set()
         self._shed_agents = set()
+        self._compact = set()
         self._apply_group_visibility()
+        self._apply_compact()
         self.layout().invalidate()                                               # conteudo mudou (texto/chips): recalcula
         if manual:
             limit = min(max(geo.MIN_BAR_W, manual), cap)
-            for key in self.SHED_ORDER:                                          # falta largura: omite o de menor prioridade, nunca corta texto
-                if self.layout().sizeHint().width() <= limit:
-                    break
-                self._shed.add(key)
-                self._apply_group_visibility()
-                self.layout().invalidate()
-            self._shed_agent_boxes(limit)
+            self._shed_to(limit)                                                 # falta largura: omite o de menor prioridade, nunca corta texto
             w = min(max(limit, self.layout().sizeHint().width()), max(limit, cap))   # esgotou o que da pra omitir: cresce em vez de cortar
         else:
-            for key in self.SHED_ORDER:                                          # largura automatica que passa do monitor: omite em vez de vazar da tela
-                if self.layout().sizeHint().width() <= cap:
-                    break
-                self._shed.add(key)
-                self._apply_group_visibility()
-                self.layout().invalidate()
-            self._shed_agent_boxes(cap)
+            self._shed_to(cap)                                                   # largura automatica que passa do monitor: omite em vez de vazar da tela
             w = min(max(BAR_W, self.layout().sizeHint().width()), max(BAR_W, cap))
         if (w, 65) != (self.width(), self.height()):
             self.layout().activate()                                             # minimo velho (grupos recem-omitidos) seguraria a janela larga demais
@@ -1690,11 +1689,34 @@ class Bar(QWidget):
             self.move(self._clamped(self.pos()))
             self._sync_details()
 
+    def _apply_compact(self) -> None:
+        self.brand.set_compact("brand" in self._compact)
+        self._sync_badge()
+
+    def _shed_to(self, limit: int) -> None:
+        """Ate caber em `limit`, na ordem: selo "para voce" curto, grupos de menor prioridade, texto da marca, agentes locais.
+        Claude e GitHub, o botao Cockpit e a engrenagem nunca saem (o minimo irredutivel cabe em MIN_BAR_W)."""
+        def fits() -> bool:
+            return self.layout().sizeHint().width() <= limit
+
+        steps = [("compact", "badge"), *(("group", k) for k in self.SHED_ORDER), ("compact", "brand")]
+        for kind, key in steps:
+            if fits():
+                return
+            if kind == "group":
+                self._shed.add(key)
+                self._apply_group_visibility()
+            else:
+                self._compact.add(key)
+                self._apply_compact()
+            self.layout().invalidate()
+        self._shed_agent_boxes(limit)
+
     def _shed_agent_boxes(self, limit: int) -> None:
-        """Os grupos ja foram omitidos e ainda nao cabe (monitor estreito): omite os agentes, do ultimo para o primeiro, ate caber.
-        O primeiro agente fica sempre; o que sumiu vira "+N" com a lista no tooltip."""
+        """Os grupos ja foram omitidos e ainda nao cabe (monitor estreito): omite os agentes locais, do ultimo para o primeiro, ate
+        caber (Claude e GitHub ficam sempre); o que sumiu vira "+N" com a lista no tooltip."""
         live = [n for n in self.agent_boxes if self._local_live.get(n, False)]
-        for name in reversed(live[1:]):
+        for name in reversed(live):
             if self.layout().sizeHint().width() <= limit:
                 break
             self._shed_agents.add(name)
