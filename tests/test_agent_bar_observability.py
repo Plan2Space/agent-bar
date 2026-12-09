@@ -1084,3 +1084,43 @@ def test_a_brand_without_its_logo_keeps_its_text_even_when_compact(gui):  # noqa
     bar.brand.logo.setVisible(False)                                               # the asset is missing: the text IS the brand
     bar.brand.set_compact(True)
     assert bar.brand.name.isVisibleTo(bar.brand) and bar.brand.sub.isVisibleTo(bar.brand)
+
+
+def test_ollama_and_codex_have_recognisable_logos_that_paint():
+    from PySide6.QtGui import QColor, QImage, QPainter
+
+    from agent_bar import window as W
+    for name in ("Ollama", "Codex"):
+        img = QImage(64, 64, QImage.Format.Format_ARGB32)
+        img.fill(QColor(0, 0, 0, 0))
+        p = QPainter(img)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        W.LOGO_PAINTERS[name](p, 64.0, 0, W.AGENT_COLOR[name])
+        p.end()
+        painted = sum(1 for x in range(64) for y in range(64) if img.pixelColor(x, y).alpha() > 0)
+        assert painted > 600, (name, painted)                                      # a real glyph, not a monogram dot
+    assert W.LOGO_PAINTERS["Ollama"] is not W.LOGO_PAINTERS["Codex"]
+
+
+def test_glyph_icons_carry_one_image_per_screen_scale(gui):  # noqa: F811
+    from agent_bar.cockpit.ui import mission as M
+    ic = M.glyph_icon("cpu", size=16)
+    scaled = {ic.pixmap(16, 16).devicePixelRatio()}
+    from PySide6.QtCore import QSize
+    for dpr in (1.0, 1.5, 2.0, 3.0):
+        pm = ic.pixmap(QSize(16, 16), dpr)
+        assert pm.width() >= round(16 * dpr), (dpr, pm.width())                    # sharp: physical pixels >= logical * scale
+        scaled.add(pm.devicePixelRatio())
+    assert len(scaled) > 1
+
+
+def test_group_separators_follow_their_groups_and_the_panel_scrollbar_is_thin(gui):  # noqa: F811
+    bar, app, tmp = gui
+    bar.on_snapshot(snap(tmp))
+    bar.show()
+    app.processEvents()
+    assert bar.sep_agents.width() == 1 and bar.sep_agents.height() > 20           # discreet vertical rule
+    bar.settings.minimized = True
+    bar._apply_group_visibility()
+    assert not bar.sep_agents.isVisible() and not bar.sep_res.isVisible()          # minimised: icon only, no rules
+    assert "QScrollBar:vertical" in bar.details.scroll.styleSheet() and "width:8px" in bar.details.scroll.styleSheet()

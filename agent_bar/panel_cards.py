@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import dataclasses
 import datetime as dt
+import os
 import time
 
 from PySide6.QtCore import Qt
@@ -72,24 +73,32 @@ class SessionsPanel(QWidget):
         self.empty = QLabel("Nenhuma sessão P2S declarada")
         self.empty.setTextFormat(Qt.TextFormat.PlainText)
         self._lay.addWidget(self.empty)
-        self.history = QLabel(self)                                            # com pai: sem pai o Qt o trata como janela e a ponte do tema repinta a cor
+        self.history_open = False                                              # histórico recolhido por padrão; o clique expande
+        self.history = ToggleLabel(self, self._toggle_history)                 # com pai: sem pai o Qt o trata como janela e a ponte do tema repinta a cor
         self.history.setTextFormat(Qt.TextFormat.PlainText)
         self.history.setStyleSheet("font-size:11px;padding-top:6px;color:rgb(154,154,162)")
         self.history.setVisible(False)
         self._lay.addWidget(self.history)
+        self._last: tuple[list[SessionView], float | None] = ([], None)
+
+    def _toggle_history(self) -> None:
+        self.history_open = not self.history_open
+        self.set_views(*self._last)
 
     def set_views(self, views: list[SessionView], now: float | None = None) -> None:
+        self._last = (views, now)
         t = time.time() if now is None else now
         views = [v for v in views if self.show_done or group_of(effective_state(v)) != "idle"]
         old = [v for v in views if is_history(v)]
         views = [v for v in views if not is_history(v)]
-        self.history.setText(f"Histórico ({len(old)})")
+        self.history.setText(f"{'▾' if self.history_open else '▸'} Histórico ({len(old)})")
         self.history.setToolTip("Sessões só com checkpoint de mais de 24 h e sem heartbeat: " + ", ".join(v.name for v in old))
         self.history.setVisible(bool(old))
         if not self.show_timers:
             views = [dataclasses.replace(v, started=None) for v in views]
         groups = group_sessions(views)
-        keep = {v.id for v in views}
+        shown_old = old if self.history_open else []
+        keep = {v.id for v in views} | {v.id for v in shown_old}
         for sid in [i for i in self.cards if i not in keep]:
             w = self.cards.pop(sid)
             self._lay.removeWidget(w)
@@ -123,7 +132,35 @@ class SessionsPanel(QWidget):
                 self._lay.insertWidget(idx, card)
                 idx += 1
         self._lay.removeWidget(self.history)
-        self._lay.addWidget(self.history)
+        self._lay.insertWidget(idx, self.history)
+        idx += 1
+        for v in shown_old:                                                    # histórico expandido: cards abaixo do cabeçalho
+            card = self.cards.get(v.id)
+            if card is None:
+                card = SessionCard(v, self)
+                self.cards[v.id] = card
+            card.update_view(v, t)
+            self._lay.removeWidget(card)
+            self._lay.insertWidget(idx, card)
+            card.setVisible(True)
+            idx += 1
+
+
+class ToggleLabel(QLabel):
+    """Rótulo clicável (cabeçalho recolhível)."""
+
+    def __init__(self, parent: QWidget, on_click) -> None:
+        super().__init__(parent)
+        self._on_click = on_click
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def mouseReleaseEvent(self, e) -> None:  # noqa: N802 (Qt)
+        if e.button() == Qt.MouseButton.LeftButton:
+            self._on_click()
+        super().mouseReleaseEvent(e)
+
+
+PRIMARY_DISKS = tuple(x.strip().upper().rstrip("\\") for x in os.environ.get("AGENT_BAR_PRIMARY_DISKS", "C:;E:").split(";") if x.strip())
 
 
 class ResourcesPanel(QWidget):
@@ -136,11 +173,23 @@ class ResourcesPanel(QWidget):
         self._lay.setSpacing(2)
         self.meters: dict[str, ResourceMeter] = {}
         self._order = ("cpu", "ram")                                          # fixos; discos vêm depois; GPU por último
+        self.more_open = False                                                 # unidades além de C: e E: ficam recolhidas
+        self.more = ToggleLabel(self, self._toggle_more)
+        self.more.setTextFormat(Qt.TextFormat.PlainText)
+        self.more.setStyleSheet("font-size:11px;color:rgb(154,154,162)")
+        self.more.setVisible(False)
+        self._lay.addWidget(self.more)
         self.source = QLabel()
         self.source.setTextFormat(Qt.TextFormat.PlainText)
         self.source.setWordWrap(True)
         self.source.setStyleSheet("font-size:10px")
         self._lay.addWidget(self.source)
+        self._last_args: tuple | None = None
+
+    def _toggle_more(self) -> None:
+        self.more_open = not self.more_open
+        if self._last_args is not None:
+            self.set_resources(*self._last_args)
 
     def _meter(self, key: str, label: str) -> ResourceMeter:
         m = self.meters.get(key)
@@ -156,6 +205,7 @@ class ResourcesPanel(QWidget):
             self._lay.insertWidget(i, self.meters[k])
 
     def set_resources(self, host: HostSample | None, gpu: GpuView | None, now_s: float) -> None:
+        self._last_args = (host, gpu, now_s)
         self._meter("cpu", "CPU").set_value(None if host is None else host.cpu_pct)
         ram = self._meter("ram", "RAM")
         if host is None or host.ram_used_mib is None or not host.ram_total_mib:
@@ -181,7 +231,15 @@ class ResourcesPanel(QWidget):
         need = max(m.value_need() for m in self.meters.values())             # uma coluna de valor para o card: o valor mais
         for m in self.meters.values():                                       # largo cabe inteiro e as barras ficam alinhadas
             m.value_w = need
-        self._reorder(["cpu", "ram", *sorted(k for k in self.meters if k.startswith("disk:")), "gpu_temp", "gpu_vram"])
+        primary = sorted(k for k in self.meters if k.startswith("disk:") and k[5:].rstrip("\\").upper() in PRIMARY_DISKS)
+        others = sorted(k for k in self.meters if k.startswith("disk:") and k not in primary)
+        for k in others:
+            self.meters[k].setVisible(self.more_open)
+        self.more.setText(f"{'▾' if self.more_open else '▸'} Outras unidades ({len(others)})")
+        self.more.setVisible(bool(others))
+        self._reorder(["cpu", "gpu_temp", "gpu_vram", "ram", *primary, *others])           # prioridade: CPU, GPU, VRAM, RAM, C:, E:
+        self._lay.removeWidget(self.more)
+        self._lay.insertWidget(4 + len(primary), self.more)
         self.source.setText("GPU: sem leitura" if gpu is None else f"GPU via {gpu.source}"
                             + (f" (vencida há {age:.0f} s)" if age is not None and age > STALE_S else ""))
 

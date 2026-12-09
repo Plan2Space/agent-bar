@@ -67,7 +67,10 @@ def test_vanished_disk_meter_is_removed_and_order_is_stable():
     r.set_resources(host, gpu, 1.0)
     order = [r._lay.itemAt(i).widget() for i in range(r._lay.count())]
     keys = [k for w in order for k, m in r.meters.items() if m is w]
-    assert keys == ["cpu", "ram", "disk:E:\\", "disk:I:\\", "gpu_temp", "gpu_vram"]
+    assert keys == ["cpu", "gpu_temp", "gpu_vram", "ram", "disk:E:\\", "disk:I:\\"]        # CPU, GPU, VRAM, RAM, then C:/E: first
+    assert r.meters["disk:I:\\"].isHidden() and r.more.text() == "▸ Outras unidades (1)"       # other drives start collapsed
+    r._toggle_more()
+    assert not r.meters["disk:I:\\"].isHidden() and r.more.text() == "▾ Outras unidades (1)"
     r.set_resources(H.HostSample(taken_s=2.0, disks=(H.DiskUse("E:\\", 1.0, 2.0),)), gpu, 1.0)
     assert "disk:I:\\" not in r.meters
     r.deleteLater()
@@ -96,7 +99,11 @@ def test_old_checkpoint_only_sessions_collapse_into_one_history_line():
     beat = dataclasses.replace(_v("hb", Activity.RUNNING), source="heartbeat", heartbeat_age_s=5.0)
     p.set_views([old, fresh, beat])
     assert set(p.cards) == {"new", "hb"}
-    assert p.history.text() == "Histórico (1)" and not p.history.isHidden()
+    assert p.history.text() == "▸ Histórico (1)" and not p.history.isHidden()      # collapsed: one clickable line
+    p._toggle_history()
+    assert set(p.cards) == {"old", "new", "hb"} and p.history.text() == "▾ Histórico (1)"
+    p._toggle_history()
+    assert set(p.cards) == {"new", "hb"}
     p.set_views([fresh])
     assert p.history.isHidden()
     p.deleteLater()
