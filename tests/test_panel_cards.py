@@ -166,3 +166,70 @@ def test_card_titles_and_banner_paint_a_glyph_next_to_the_text():
                   img.pixelColor(x, y).lightness() > 60)
         assert lit > 6, (type(card).__name__, lit)
         card.deleteLater()
+
+
+def _qapp():
+    from PySide6.QtWidgets import QApplication
+    return QApplication.instance() or QApplication([])
+
+
+def test_empty_left_column_states_measured_facts_not_invented_ones():
+    import dataclasses
+    _qapp()
+    p = SessionsPanel()
+    old = dataclasses.replace(_v("old", Activity.UNKNOWN), source="checkpoint", updated_age_s=3 * 86400.0)
+    p.set_views([old])
+    text = p.empty.text()
+    assert not p.empty.isHidden() and "Nenhuma sessão ativa agora" in text
+    assert "última atividade registrada há 3 d" in text and "1 no histórico" in text
+    p.set_views([])
+    assert p.empty.text() == "Nenhuma sessão ativa agora"                          # nothing measured: no age is made up
+    p.set_views([_v("a", Activity.RUNNING, heartbeat_age_s=2.0)])
+    assert p.empty.isHidden()
+    p.deleteLater()
+
+
+def test_expanded_history_respects_hidden_timers(monkeypatch):
+    import dataclasses
+
+    from agent_bar import panel_cards as PC
+    _qapp()
+    seen = []
+    real = PC.SessionCard.update_view
+    monkeypatch.setattr(PC.SessionCard, "update_view", lambda self, v, t: (seen.append(v.started), real(self, v, t))[1])
+    p = SessionsPanel()
+    p.show_timers = False
+    old = dataclasses.replace(_v("old", Activity.UNKNOWN, started=1000.0), source="checkpoint", updated_age_s=3 * 86400.0)
+    p.set_views([old])
+    p._toggle_history()
+    assert set(p.cards) == {"old"} and seen and all(s is None for s in seen)         # MC-R20: no clock for a hidden-timer panel
+    p.show_timers = True
+    p.set_views([old])
+    assert seen[-1] == 1000.0
+    p.deleteLater()
+
+
+def test_roles_card_keeps_declared_role_and_measured_state_apart_and_draws_logos():
+    from PySide6.QtWidgets import QLabel
+
+    from agent_bar.agent_roles import Roles
+    from agent_bar.panel_cards import RolesCard
+    _qapp()
+    made = []
+
+    def logo(name):
+        if name == "SketchUp / V-Ray":
+            return None
+        w = QLabel(name)
+        made.append(name)
+        return w
+    card = RolesCard()
+    from pathlib import Path
+    card.set_roles(Roles({"Claude": "coordenação", "SketchUp / V-Ray": "render"}, "padrão", Path("agent_roles.json")),
+                   make_logo=logo, executed={"Claude": "executando · 2 em execução"})
+    assert made == ["Claude"]                                                       # no logo known = a text-only row, never a fake mark
+    assert card._now["Claude"].text() == "agora: executando · 2 em execução" and not card._now["Claude"].isHidden()
+    assert card._now["SketchUp / V-Ray"].isHidden()                                 # nothing measured: nothing shown
+    card.set_executed({})
+    assert card._now["Claude"].isHidden()
+    card.deleteLater()

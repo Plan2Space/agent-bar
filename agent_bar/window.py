@@ -766,7 +766,7 @@ class Details(QWidget):
         self.p2s.setStyleSheet(self.queue.styleSheet())
         self.p2s.setVisible(False)                                               # texto de sessoes/locks/PRs substituido por componentes
         self.roles_card = RolesCard(self.body)                                   # "Agentes & papeis" (declarado em agent_roles.json)
-        self.roles_card.set_roles(load_roles())
+        self.roles_card.set_roles(load_roles(), make_logo=self._role_logo)
         lay.insertWidget(lay.indexOf(self.human) + 1, self.roles_card)
         self.locks_card = LocksCard(self.body)                                   # "Recursos e locks" (selo livre/ocupado)
         lay.insertWidget(lay.indexOf(self.human) + 1, self.locks_card)
@@ -835,12 +835,12 @@ class Details(QWidget):
             b.setStyleSheet(BTN_CSS)
             b.clicked.connect(lambda _=False, f=fn: f())
             self.buttons[key] = b
-            grid.addWidget(b, i // 4, i % 4)
-        flay.addLayout(grid)
+            grid.addWidget(b, 0, i)                                              # rodape baixo: uma linha so, os 6 botoes lado a lado
         self.mode_button = QPushButton("Central completa  ↗")
         self.mode_button.setStyleSheet(BTN_CSS)
         self.mode_button.clicked.connect(self.toggle_full_mode)
-        flay.addWidget(self.mode_button)
+        grid.addWidget(self.mode_button, 0, len(specs))
+        flay.addLayout(grid)
         outer.addWidget(self.footer)
         QShortcut(QKeySequence("Esc"), self, activated=self.close_panel)       # Esc recolhe (fecha o painel; NAO encerra a barra)
         self._last_use = time.monotonic()
@@ -1004,6 +1004,15 @@ class Details(QWidget):
         p.setPen(Qt.PenStyle.NoPen)
         p.drawRoundedRect(self.rect(), 14, 14)
 
+    @staticmethod
+    def _role_logo(name: str):
+        """Logo do agente para o card Agentes & papeis (o mesmo desenho/PNG do dono da barra); papel sem logo conhecido = None."""
+        if name not in LOGO_PAINTERS and custom_logo(name) is None:
+            return None
+        icon = StatusIcon(name)
+        icon.set_px(22)
+        return icon
+
     def set_status(self, ok: bool, text: str) -> None:
         color = "#3ddc84" if ok else "#ff6b6d"
         self.status.setText(f'<span style="color:{color}">{"&#10003;" if ok else "&#10007;"}</span> {esc(text)}  <span style="color:#6d6d75">{dt.datetime.now():%H:%M:%S}</span>')
@@ -1070,6 +1079,7 @@ class Bar(QWidget):
         self.labels: dict[str, QLabel] = {}
         self.icons: dict[str, StatusIcon] = {}
         self.clocks: dict[str, QLabel] = {}
+        self._executed: dict[str, str] = {}                                      # estado MEDIDO por agente (card Agentes & papeis)
         self.run_since: dict[str, float] = {}                                    # desde quando a barra ve o agente girando
         self.engine_chips: dict[str, EngineChip] = {}
         self.session_chips: dict[str, SessionChip] = {}
@@ -1619,6 +1629,9 @@ class Bar(QWidget):
         act = acts.get(a.name) or AgentActivity(Activity.UNKNOWN, lines=["atividade não coletada"])
         act = act.aged(time.time() if now is None else now, STALE_S)
         self.icons[a.name].set_state(a.level, act.state)
+        t_now = time.time() if now is None else now
+        self._executed[a.name] = ACT_LABEL[act.state] + (f" · {act.running} em execução" if act.running else "")             + (f" · última leitura há {int(t_now - act.at)} s" if act.state is Activity.STALE and act.at else "")
+        self.details.roles_card.set_executed(self._executed)                     # medido agora; separado do papel declarado
         if act.state in SPINNING:
             self.run_since.setdefault(a.name, time.time() if now is None else now)
         else:

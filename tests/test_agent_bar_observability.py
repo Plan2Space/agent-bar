@@ -1125,3 +1125,28 @@ def test_group_separators_follow_their_groups_and_the_panel_scrollbar_is_thin(gu
     assert not bar.sep_agents.isVisible() and not bar.sep_res.isVisible()          # minimised: icon only, no rules
     assert (bar.width(), bar.height()) == (44, 44)
     assert "QScrollBar:vertical" in bar.details.scroll.styleSheet() and "width:8px" in bar.details.scroll.styleSheet()
+
+
+def test_roles_card_shows_the_measured_state_and_the_stale_reading_age(gui):  # noqa: F811
+    from agent_bar.activity import Activity, AgentActivity
+    bar, app, tmp = gui
+    bar.on_snapshot(snap(tmp))
+    app.processEvents()
+    a = next((x for x in [*bar.snap.agents(), *bar.snap.local_agents()] if x.name == "Ollama"), None)
+    assert a is not None
+    bar.snap.activity["Ollama"] = AgentActivity(Activity.IDLE, at=time.time() - 600.0)
+    bar._apply_activity(a)
+    text = bar._executed["Ollama"]
+    assert text.startswith("telemetria vencida") and "última leitura há 6" in text
+    assert bar.details.roles_card._now["Ollama"].text().startswith("agora: telemetria vencida")
+
+
+def test_the_panel_footer_is_one_row_of_buttons(gui):  # noqa: F811
+    bar, app, tmp = gui
+    bar.on_snapshot(snap(tmp))
+    bar.show()
+    bar.details.show()
+    app.processEvents()
+    d = bar.details
+    ys = {b.mapTo(d, b.rect().topLeft()).y() for b in [*d.buttons.values(), d.mode_button]}
+    assert max(ys) - min(ys) < 8 and len(d.buttons) == 5                                      # a low footer: one row, nothing wrapped
