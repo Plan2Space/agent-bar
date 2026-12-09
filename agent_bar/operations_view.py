@@ -323,8 +323,9 @@ class OperationsView(QWidget):
             head = (f"<b>{_clean(t.trace_id)}</b>" + (f" · sessão {_clean(', '.join(t.sessions))}" if t.sessions else "")
                     + f"<br>processamento {fmt(s.get('processing_s'))} · espera em fila {fmt(s.get('queue_wait_s'))}"
                     f" · espera de lock {fmt(s.get('lock_wait_s'))}"
-                    + (f" <span style='color:#9aa5b5'>(+{t.dropped} span(s) além do limite)</span>" if t.dropped else ""))
-            blocks.append(head + "<br>" + waterfall_html(build_waterfall(t.spans, now), render=False))
+                    + (f" <span style='color:#9aa5b5'>(lista: os {len(t.spans)} spans mais novos; {t.dropped} mais antigo(s) fora da lista, "
+                       "mas dentro do resumo)</span>" if t.dropped else ""))
+            blocks.append(head + "<br>" + waterfall_html(build_waterfall(t.spans, now, runtime=True), render=False))
         return "<br><br>".join(blocks)
 
     def update_observation(self, o: Observation) -> None:

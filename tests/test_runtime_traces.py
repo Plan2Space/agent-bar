@@ -111,3 +111,24 @@ def test_an_event_store_without_spans_says_so(tmp_path):
     o = collect_observation(db_path=tmp_path / "events.sqlite")
     assert o.traces == []
     assert "Nenhum span do runtime" in OperationsView._traces_html(o)
+
+
+def test_a_long_trace_shows_the_newest_spans_and_summarises_all_of_them(tmp_path):
+    from agent_bar.runtime_traces import MAX_SPANS
+    store = _store(tmp_path)
+    n = MAX_SPANS + 15
+    for i in range(n):
+        emit_span(store, "gpu:S1", f"s{i:03d}", "local_job", _t(i * 10), end=_t(i * 10 + 5), outcome="OK", resource="ollama")
+    [t] = collect_observation(db_path=tmp_path / "events.sqlite").traces
+    ids = [s["span_id"] for s in t.spans]
+    assert len(ids) == MAX_SPANS and ids[-1] == f"s{n - 1:03d}" and ids[0] == "s015"          # the NEWEST ones, not the first 60
+    assert t.dropped == 15 and t.summary["processing_s"] == pytest.approx(n * 5.0)             # the summary still covers every span
+    assert "mais antigo(s) fora da lista" in OperationsView._traces_html(collect_observation(db_path=tmp_path / "events.sqlite"))
+
+
+def test_runtime_traces_do_not_show_render_lines_or_blame_a_file_for_an_open_span(tmp_path):
+    store = _store(tmp_path)
+    emit_span(store, "tr", "lease", "gpu_lease", _t(0), resource="gpu")                       # open: a lease still held
+    html = OperationsView._traces_html(collect_observation(db_path=tmp_path / "events.sqlite"))
+    assert "percentis" not in html and "câmera" not in html and "CPU × GPU" not in html
+    assert "arquivo parado" not in html and "sem fim registrado no EventStore" in html

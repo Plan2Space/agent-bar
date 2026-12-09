@@ -4,6 +4,8 @@ O runtime escreve (inferência/tentativa `local_job`, `gpu_lease`, `gpu_queue_wa
 observabilidade. Regras de honestidade (as do `trace_view`): span aberto não entra nos totais; tempo simultâneo não é somado
 (`trace_summary` do runtime faz a união de intervalos); registro inválido é ignorado, nunca reparado; nada medido = "—", nunca 0.
 Se o runtime fixado não tiver `agent_runtime.span`, a lista fica vazia (a barra não quebra).
+Limite honesto: lê só os `MAX_ROWS` eventos mais recentes; um span cuja versão FECHADA caiu fora dessa janela aparece como aberto.
+Rastros longos (um por dono de GPU, sem fim): a lista mostra os `MAX_SPANS` spans MAIS NOVOS, mas o resumo cobre todos os da janela.
 """
 from __future__ import annotations
 
@@ -80,9 +82,9 @@ def read_runtime_traces(db: sqlite3.Connection) -> list[RuntimeTrace]:
     out: list[RuntimeTrace] = []
     for trace_id, recs in sorted(by_trace.items(), key=lambda kv: newest(kv[1]), reverse=True)[:MAX_TRACES]:
         recs.sort(key=lambda r: (_dt(r["start"]), r["span_id"]))
-        shown = recs[:MAX_SPANS]
+        shown = recs[-MAX_SPANS:]                                  # os mais NOVOS; o resumo abaixo cobre todos da janela
         out.append(RuntimeTrace(
-            trace_id=trace_id, spans=[_normal(r) for r in shown], summary=trace_summary(shown),
+            trace_id=trace_id, spans=[_normal(r) for r in shown], summary=trace_summary(recs),
             sessions=tuple(sorted({r["session_id"] for r in shown if r.get("session_id")})), dropped=len(recs) - len(shown),
             last_ts=newest(recs), resources=tuple(sorted({r["resource"] for r in shown if r.get("resource")}))))
     return out
