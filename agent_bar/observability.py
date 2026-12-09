@@ -13,6 +13,7 @@ from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from agent_bar.runtime_traces import RuntimeTrace, read_runtime_traces
 from agent_bar.store_reader import redact_secrets
 
 # A janela de 8 KiB pode comecar no meio de uma chave PEM: o BEGIN fica de fora e o corpo apareceria cru.
@@ -73,6 +74,7 @@ class Observation:
     schema_version: str | None = None
     last_event_age_s: int | None = None          # idade da ultima transicao; None = banco sem transicoes (nunca um 0 inventado)
     heartbeats_status: str = "Heartbeats individuais indisponíveis: o EventStore só registra lease"
+    traces: list[RuntimeTrace] = field(default_factory=list)     # span/1.0 do agent-runtime (MC-13/14/15), mais recentes primeiro
 
 
 def _db_path(explicit: Path | None) -> Path | None:
@@ -154,6 +156,7 @@ def collect_observation(*, db_path: Path | None = None, now: float | None = None
                     'REVIEW_REQUESTED','REVIEW_APPROVED','REVIEW_CHANGES_REQUESTED',
                     'PR_MERGED','WORKFLOW_COMPLETED')
                    ORDER BY id DESC LIMIT 20""").fetchall()]
+            result.traces = read_runtime_traces(db)
             cutoff = (now if now is not None else time.time()) - 86400
             result.completed_24h = db.execute(
                 "SELECT COUNT(*) FROM events WHERE status='DONE' AND updated_at>=?", (cutoff,)).fetchone()[0]

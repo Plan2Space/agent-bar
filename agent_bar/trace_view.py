@@ -189,7 +189,7 @@ def _fmt(s: float | None) -> str:
     return "—" if s is None else f"{s:.1f} s"
 
 
-def waterfall_html(w: Waterfall, bar_px: int = 220) -> str:
+def waterfall_html(w: Waterfall, bar_px: int = 220, *, render: bool = True) -> str:
     """HTML do painel. Nenhum texto do arquivo entra sem `html.escape`; a barra cheia (caminho crítico) tem contorno branco."""
     if not w.rows:
         return f"<span style='color:rgb(154,165,181)'>{html.escape(w.note)}</span>"
@@ -205,8 +205,9 @@ def waterfall_html(w: Waterfall, bar_px: int = 220) -> str:
                    f"<span style='display:inline-block;margin-left:{pad}px;width:{width}px;height:6px;background:{_COLOR[r.state]};{edge}'></span>")
     if len(w.rows) > MAX_ROWS:
         out.append(f"<span style='color:rgb(154,165,181)'>+{len(w.rows) - MAX_ROWS} linha(s) não mostradas</span>")
-    modes = " · ".join(f"{m.upper() if m != 'unknown' else 'modo desconhecido'} {_fmt(v)}" for m, v in w.by_mode.items())
-    out.append(f"CPU × GPU (render, união): {modes}")
+    if render:                                                                # rastros do runtime não têm CPU × GPU de render
+        modes = " · ".join(f"{m.upper() if m != 'unknown' else 'modo desconhecido'} {_fmt(v)}" for m, v in w.by_mode.items())
+        out.append(f"CPU × GPU (render, união): {modes}")
     if w.cameras:
         out.append("Por câmera: " + html.escape(" · ".join(f"{c} {d:.1f} s ({m})" for c, d, m in w.cameras[:8])))
     if w.percentile_note:

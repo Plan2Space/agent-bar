@@ -95,6 +95,10 @@ class OperationsView(QWidget):
         preview_col.addWidget(self.preview_caption)
         runs_row.addLayout(preview_col, 2)
         grid.addWidget(runs_box, 5, 0, 1, 2)
+        traces_box = self._box("Rastros do runtime · span/1.0 no EventStore (inferência, lease da GPU, espera em fila)")
+        self.cards["traces"] = self._label("Não coletado")
+        traces_box.layout().addWidget(self.cards["traces"])
+        grid.addWidget(traces_box, 8, 0, 1, 2)
         bench_box = self._box("Benchmark Claude | Qwen | Llama")
         self.cards["benchmark"] = self._label("Não coletado")
         self.cards["benchmark"].setOpenExternalLinks(True)
@@ -304,6 +308,25 @@ class OperationsView(QWidget):
                 rows.append("&nbsp;&nbsp;<span style='color:#ff9a9b'>sem evidência / problema: " + _clean("; ".join(r.problems)[:400]) + "</span>")
         self.cards["runs"].setText("<br>".join(rows))
 
+    @staticmethod
+    def _traces_html(o: Observation) -> str:
+        """Um bloco por rastro: resumo medido (processamento / espera em fila / espera de lock são UNIÕES, nunca somas) + cascata."""
+        if not o.traces:
+            return "Nenhum span do runtime no EventStore (o runtime grava ao executar uma tentativa, uma espera de GPU ou um lease)"
+        now = dt.datetime.now(dt.timezone.utc)
+
+        def fmt(v: float | None) -> str:
+            return "—" if v is None else f"{v:.1f} s"
+        blocks = []
+        for t in o.traces:
+            s = t.summary
+            head = (f"<b>{_clean(t.trace_id)}</b>" + (f" · sessão {_clean(', '.join(t.sessions))}" if t.sessions else "")
+                    + f"<br>processamento {fmt(s.get('processing_s'))} · espera em fila {fmt(s.get('queue_wait_s'))}"
+                    f" · espera de lock {fmt(s.get('lock_wait_s'))}"
+                    + (f" <span style='color:#9aa5b5'>(+{t.dropped} span(s) além do limite)</span>" if t.dropped else ""))
+            blocks.append(head + "<br>" + waterfall_html(build_waterfall(t.spans, now), render=False))
+        return "<br><br>".join(blocks)
+
     def update_observation(self, o: Observation) -> None:
         if o.source not in ("lido", "demonstração"):
             self.cards["timeline"].setText(f"<b>INDISPONÍVEL</b><br>{_clean(o.reason)}")
@@ -337,6 +360,7 @@ class OperationsView(QWidget):
             avg = "indisponível" if o.mean_run_seconds_24h is None else f"{o.mean_run_seconds_24h:.1f} s"
             self.cards["metrics"].setText(f"Eventos concluídos: {o.completed_24h}<br>DLQ: {o.failed_24h}"
                                           f"<br>Duração média de subprocesso: {avg}")
+        self.cards["traces"].setText(self._traces_html(o) if o.source in ("lido", "demonstração") else "Indisponível · Event Store não observado")
         self.cards["decisions"].setText(_clean(o.decisions_status))
         self.cards["messages"].setText(_clean(o.messages_status))
         self.terminal.setPlainText("\n".join(o.terminal) if o.terminal else o.terminal_status)
