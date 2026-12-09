@@ -1704,6 +1704,8 @@ class Bar(QWidget):
         """Largura segue o conteudo (nada cortado, sem vazio), entre BAR_W e a largura do monitor. Minimizada: icone."""
         if self.settings.minimized:
             self.setMinimumSize(0, 0)                                            # o minimo imposto pela largura normal nao segura o icone
+            self.sep_agents.setVisible(False)                                    # icone so: sem regua de grupo (senao 54 px)
+            self.sep_res.setVisible(False)
             self.resize(44, 44)
             return
         if getattr(self, "_fitting", False):

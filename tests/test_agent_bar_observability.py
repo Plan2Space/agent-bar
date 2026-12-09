@@ -1120,7 +1120,8 @@ def test_group_separators_follow_their_groups_and_the_panel_scrollbar_is_thin(gu
     bar.show()
     app.processEvents()
     assert bar.sep_agents.width() == 1 and bar.sep_agents.height() > 20           # discreet vertical rule
-    bar.settings.minimized = True
-    bar._apply_group_visibility()
+    bar.toggle_minimized()                                                         # the real path, with the bar shown
+    app.processEvents()
     assert not bar.sep_agents.isVisible() and not bar.sep_res.isVisible()          # minimised: icon only, no rules
+    assert (bar.width(), bar.height()) == (44, 44)
     assert "QScrollBar:vertical" in bar.details.scroll.styleSheet() and "width:8px" in bar.details.scroll.styleSheet()
