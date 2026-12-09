@@ -300,8 +300,11 @@ class BrandBlock(QWidget):
 
     def set_compact(self, on: bool) -> None:
         """Monitor estreito: só o logo (o texto "Plan2Space / P2S Studio" é o primeiro a ceder)."""
-        self.name.setVisible(not on or not self.logo.isVisibleTo(self))
-        self.sub.setVisible(not on or not self.logo.isVisibleTo(self))
+        show_text = not on or not self.logo.isVisibleTo(self)                   # sem logo o texto e a marca: nunca some
+        if self.name.isVisibleTo(self) == show_text and self.sub.isVisibleTo(self) == show_text:
+            return
+        self.name.setVisible(show_text)
+        self.sub.setVisible(show_text)
         self.layout().invalidate()
         self.layout().activate()                                                 # senao o minimo da barra enxerga o tamanho antigo ate o proximo evento
         self.updateGeometry()
@@ -1492,7 +1495,8 @@ class Bar(QWidget):
             return
         n = len(inbox.items)
         self.human_badge.setText(f"<b style='color:#ffc233;font-size:12px'>&#9873; {n}" + ("" if short else " para você") + "</b>")
-        self.human_badge.setToolTip("\n".join(f"{i.pr_ref} {i.risk} HEAD {i.head_sha[:7]} · espera há {waited(i.waiting_s)}" for i in inbox.items))
+        self.human_badge.setToolTip("\n".join([f"Precisa de você: {n} PR(s)"]
+                                              + [f"{i.pr_ref} {i.risk} HEAD {i.head_sha[:7]} · espera há {waited(i.waiting_s)}" for i in inbox.items]))
         self.human_badge.setVisible(n > 0)
 
     def set_notifications(self, on: bool) -> None:

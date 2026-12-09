@@ -1057,3 +1057,30 @@ def test_the_visible_bar_fits_narrow_monitors_with_its_irreducible_content(gui, 
     assert bar.minimumWidth() <= cap                                               # no stale minimum left behind
     assert "badge" in bar._compact and bar.human_badge.isVisible() and "para você" not in bar.human_badge.text()
     assert "para você" in bar.human_badge.toolTip() or "indisponível" in bar.human_badge.toolTip()   # nothing is lost, only moved
+
+
+def test_a_wide_monitor_again_restores_the_full_badge_and_brand(gui, monkeypatch):  # noqa: F811
+    from agent_bar import geometry as geo
+    from agent_bar import window as W
+    bar, app, tmp = gui
+    bar.on_snapshot(snap(tmp))
+    bar.show()
+    app.processEvents()
+    natural = bar.width()
+    monkeypatch.setattr(W, "screen_bounds", lambda: [geo.Rect(0, 0, 864, 900)])
+    bar.settings.bar_w = 0
+    bar._reclamp()
+    app.processEvents()
+    assert bar._compact and not bar.brand.name.isVisible()
+    monkeypatch.setattr(W, "screen_bounds", lambda: [geo.Rect(0, 0, 4000, 1200)])
+    bar._reclamp()
+    app.processEvents()
+    assert bar._compact == set() and bar.brand.name.isVisible() and "para você" in bar.human_badge.text()
+    assert bar.width() == natural
+
+
+def test_a_brand_without_its_logo_keeps_its_text_even_when_compact(gui):  # noqa: F811
+    bar, app, _ = gui
+    bar.brand.logo.setVisible(False)                                               # the asset is missing: the text IS the brand
+    bar.brand.set_compact(True)
+    assert bar.brand.name.isVisibleTo(bar.brand) and bar.brand.sub.isVisibleTo(bar.brand)
