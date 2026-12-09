@@ -80,6 +80,7 @@ from agent_bar.panel_cards import (
     ResourcesPanel,
     RolesCard,
     SessionsPanel,
+    ago,
     card_title,
     views_from_p2s,
 )
@@ -357,9 +358,10 @@ class StatusIcon(QWidget):
     (verde conectado, cinza sem integracao, ambar atencao, vermelho erro); TRABALHANDO = anel girando em volta do logo."""
     SIZE = 30
 
-    def __init__(self, name: str, parent: QWidget | None = None):
+    def __init__(self, name: str, parent: QWidget | None = None, *, seal: bool = True):
         super().__init__(parent)
         self.name, self.level, self.activity, self.phase = name, Level.GRAY, Activity.UNKNOWN, 0
+        self.seal = seal                                                        # False = so o logo (card de papeis: o estado MEDIDO vai em texto)
         self.px = self.SIZE
         self.setFixedSize(self.px, self.px)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)       # arrastar a barra pelo icone
@@ -404,6 +406,9 @@ class StatusIcon(QWidget):
             pen.setStyle(Qt.PenStyle.DotLine)
             p.setPen(pen)
             p.drawEllipse(ring)
+        if not self.seal:
+            p.end()
+            return
         d = size * 0.32                                                         # selo separado: CONEXAO
         badge = QRectF(size - d - 0.5, size - d - 0.5, d, d)
         p.setPen(Qt.PenStyle.NoPen)
@@ -841,6 +846,8 @@ class Details(QWidget):
         self.mode_button.clicked.connect(self.toggle_full_mode)
         grid.addWidget(self.mode_button, 0, len(specs))
         flay.addLayout(grid)
+        self._footer_grid = grid
+        self._footer_cols = 0
         outer.addWidget(self.footer)
         QShortcut(QKeySequence("Esc"), self, activated=self.close_panel)       # Esc recolhe (fecha o painel; NAO encerra a barra)
         self._last_use = time.monotonic()
@@ -928,6 +935,18 @@ class Details(QWidget):
         x, y = geo.place_below(b.x(), b.y(), b.height(), self.width(), self.height(), screen_areas())
         self.move(x, y)
 
+    def _layout_footer(self) -> None:
+        """Uma linha de 6 botoes no painel largo; em monitor estreito (botao nao encolhe abaixo do hint) quebra em 3 colunas."""
+        cols = 6 if self.target_width() >= 820 else 3
+        if cols == self._footer_cols:
+            return
+        self._footer_cols = cols
+        widgets = [*self.buttons.values(), self.mode_button]
+        for w in widgets:
+            self._footer_grid.removeWidget(w)
+        for i, w in enumerate(widgets):
+            self._footer_grid.addWidget(w, i // cols, i % cols)
+
     def target_width(self) -> int:
         """Largura do modo atual, limitada à área útil do monitor (duas colunas pedem ~900 px; telas estreitas encolhem)."""
         want = self.FULL_WIDTH if self.full_mode else self.WIDTH
@@ -936,6 +955,7 @@ class Details(QWidget):
     def fit(self) -> None:
         """Altura = conteudo, limitada a area util do monitor; o excedente rola por dentro (titulo e botoes continuam visiveis)."""
         self.setFixedWidth(self.target_width())                                  # nunca mais largo que o monitor
+        self._layout_footer()
         if self.collapsed:
             self.setFixedHeight(TitleBar.HEIGHT)
             return
@@ -1009,7 +1029,7 @@ class Details(QWidget):
         """Logo do agente para o card Agentes & papeis (o mesmo desenho/PNG do dono da barra); papel sem logo conhecido = None."""
         if name not in LOGO_PAINTERS and custom_logo(name) is None:
             return None
-        icon = StatusIcon(name)
+        icon = StatusIcon(name, seal=False)
         icon.set_px(22)
         return icon
 
@@ -1630,7 +1650,8 @@ class Bar(QWidget):
         act = act.aged(time.time() if now is None else now, STALE_S)
         self.icons[a.name].set_state(a.level, act.state)
         t_now = time.time() if now is None else now
-        self._executed[a.name] = ACT_LABEL[act.state] + (f" · {act.running} em execução" if act.running else "")             + (f" · última leitura há {int(t_now - act.at)} s" if act.state is Activity.STALE and act.at else "")
+        self._executed[a.name] = (ACT_LABEL[act.state] + (f" · {act.running} em execução" if act.running else "")
+                                  + (f" · última leitura há {ago(t_now - act.at)}" if act.state is Activity.STALE and act.at else ""))
         self.details.roles_card.set_executed(self._executed)                     # medido agora; separado do papel declarado
         if act.state in SPINNING:
             self.run_since.setdefault(a.name, time.time() if now is None else now)

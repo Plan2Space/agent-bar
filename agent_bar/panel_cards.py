@@ -88,6 +88,7 @@ class SessionsPanel(QWidget):
     def set_views(self, views: list[SessionView], now: float | None = None) -> None:
         self._last = (views, now)
         t = time.time() if now is None else now
+        everything = list(views)                                               # a idade da ultima atividade olha TODAS, nao so as exibidas
         views = [v for v in views if self.show_done or group_of(effective_state(v)) != "idle"]
         old = [v for v in views if is_history(v)]
         views = [v for v in views if not is_history(v)]
@@ -103,9 +104,9 @@ class SessionsPanel(QWidget):
             w = self.cards.pop(sid)
             self._lay.removeWidget(w)
             w.deleteLater()
-        ages = [a for v in old + views for a in (v.heartbeat_age_s, v.updated_age_s) if a is not None]
+        ages = [a for v in everything for a in (v.heartbeat_age_s, v.updated_age_s) if a is not None]
         if not views:                                                          # coluna vazia: so fatos medidos, nada ficticio
-            self.empty.setText("Nenhuma sessão ativa agora" + (f" · última atividade registrada há {_ago(min(ages))}" if ages else "")
+            self.empty.setText("Nenhuma sessão ativa agora" + (f" · última atividade registrada há {ago(min(ages))}" if ages else "")
                                + (f" · {len(old)} no histórico" if old else ""))
         self.empty.setVisible(not views)
         idx = 1
@@ -495,7 +496,7 @@ class RolesCard(QWidget):
             label.setVisible(bool(text))
 
 
-def _ago(seconds: float) -> str:
+def ago(seconds: float) -> str:
     s = int(max(0, seconds))
     if s < 90:
         return f"{s} s"

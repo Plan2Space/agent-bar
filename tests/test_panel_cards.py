@@ -189,6 +189,24 @@ def test_empty_left_column_states_measured_facts_not_invented_ones():
     p.deleteLater()
 
 
+def test_last_activity_age_looks_at_hidden_finished_sessions_too():
+    _qapp()
+    p = SessionsPanel()                                                            # show_done = False: finished sessions are hidden
+    done = _v("done", Activity.IDLE, heartbeat_age_s=300.0)
+    old = __import__("dataclasses").replace(_v("old", Activity.UNKNOWN), source="checkpoint", updated_age_s=3 * 86400.0)
+    p.set_views([done, old])
+    assert "última atividade registrada há 5 min" in p.empty.text()                # not "há 3 d" from the old checkpoint
+    p.deleteLater()
+
+
+def test_role_logos_draw_only_the_logo_without_a_connection_seal():
+    from agent_bar.window import Details
+    _qapp()
+    icon = Details._role_logo("Claude")
+    assert icon is not None and icon.seal is False
+    assert Details._role_logo("SketchUp / V-Ray") is None
+
+
 def test_expanded_history_respects_hidden_timers(monkeypatch):
     import dataclasses
 

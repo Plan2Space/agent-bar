@@ -1134,19 +1134,39 @@ def test_roles_card_shows_the_measured_state_and_the_stale_reading_age(gui):  # 
     app.processEvents()
     a = next((x for x in [*bar.snap.agents(), *bar.snap.local_agents()] if x.name == "Ollama"), None)
     assert a is not None
-    bar.snap.activity["Ollama"] = AgentActivity(Activity.IDLE, at=time.time() - 600.0)
-    bar._apply_activity(a)
+    now = 1_000_000.0
+    bar.snap.activity["Ollama"] = AgentActivity(Activity.IDLE, at=now - 7200.0)
+    bar._apply_activity(a, now)
     text = bar._executed["Ollama"]
-    assert text.startswith("telemetria vencida") and "última leitura há 6" in text
+    assert text == "telemetria vencida · última leitura há 2 h"                       # readable, not "7200 s"
     assert bar.details.roles_card._now["Ollama"].text().startswith("agora: telemetria vencida")
 
 
-def test_the_panel_footer_is_one_row_of_buttons(gui):  # noqa: F811
+def test_the_panel_footer_is_one_row_of_buttons(gui, monkeypatch):  # noqa: F811
+    from agent_bar import geometry as geo
     bar, app, tmp = gui
     bar.on_snapshot(snap(tmp))
     bar.show()
-    bar.details.show()
-    app.processEvents()
     d = bar.details
+    monkeypatch.setattr(type(d), "area", lambda self: geo.Rect(0, 0, 3000, 1400), raising=False)   # a wide monitor
+    d.show()
+    d.fit()
+    app.processEvents()
     ys = {b.mapTo(d, b.rect().topLeft()).y() for b in [*d.buttons.values(), d.mode_button]}
     assert max(ys) - min(ys) < 8 and len(d.buttons) == 5                                      # a low footer: one row, nothing wrapped
+
+
+def test_the_panel_footer_wraps_on_a_narrow_monitor(gui, monkeypatch):  # noqa: F811
+    from agent_bar import geometry as geo
+    from agent_bar import window as W
+    bar, app, tmp = gui
+    bar.on_snapshot(snap(tmp))
+    d = bar.details
+    monkeypatch.setattr(W, "screen_bounds", lambda: [geo.Rect(0, 0, 700, 900)])
+    monkeypatch.setattr(type(d), "area", lambda self: geo.Rect(0, 0, 700, 900), raising=False)
+    d.fit()
+    positions = {d._footer_grid.getItemPosition(i)[:2] for i in range(d._footer_grid.count())}
+    assert d._footer_cols == 3 and max(r for r, _ in positions) == 1                 # two rows: no button is clipped
+    monkeypatch.setattr(type(d), "area", lambda self: geo.Rect(0, 0, 3000, 1400), raising=False)
+    d.fit()
+    assert d._footer_cols == 6 and {r for r, _ in {d._footer_grid.getItemPosition(i)[:2] for i in range(d._footer_grid.count())}} == {0}
