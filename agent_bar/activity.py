@@ -53,10 +53,16 @@ class AgentActivity:
     last_heartbeat: float | None = None    # epoch da evidencia mais recente
     lines: list[str] = field(default_factory=list)   # detalhe para o tooltip (de onde veio cada numero)
     at: float = 0.0                        # quando foi medido (para STALE)
+    short: str = ""                        # palavra mais precisa que o rótulo do estado ("carregado", "indeterminado")
+
+    def word(self) -> str | None:
+        """A palavra própria da leitura, enquanto ela vale (leitura vencida perde a palavra)."""
+        return self.short if self.short and self.state in (Activity.IDLE, Activity.RUNNING, Activity.UNKNOWN) else None
 
     def aged(self, now: float, stale_s: float) -> AgentActivity:
-        """Mesma leitura, marcada STALE se ficou velha (a coleta parou)."""
-        if self.at and now - self.at > stale_s and self.state is not Activity.UNKNOWN:
+        """Mesma leitura, marcada STALE se ficou velha (a coleta parou). Desconhecido sem palavra própria não envelhece;
+        com palavra ("carregado", "indeterminado") é uma leitura, e leitura vence."""
+        if self.at and now - self.at > stale_s and (self.state is not Activity.UNKNOWN or self.short):
             return AgentActivity(Activity.STALE, 0, 0, self.waiting, self.last_heartbeat,
                                  [f"última leitura há {int(now - self.at)}s", *self.lines], self.at)
         return self
