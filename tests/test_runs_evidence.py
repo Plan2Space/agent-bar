@@ -255,3 +255,47 @@ def test_spans_next_to_an_invalid_manifest_do_not_mask_the_broken_manifest(tmp_p
     (d / "spans.jsonl").write_text("", encoding="utf-8")
     (d / "manifest.json").write_text("{not json", encoding="utf-8")
     assert collect_runs(tmp_path).runs[0].status == "MANIFEST_ILEGIVEL"
+
+
+# ------------------------------------------------------------------------------- varias raizes (AGENT_BAR_RUNS_DIR com ';')
+def test_the_env_value_may_list_several_roots_separated_by_semicolons(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_BAR_RUNS_DIR", f" {tmp_path / 'a'} ;; {tmp_path / 'b'} ; ")
+    assert rn.runs_dirs_from_env() == [tmp_path / "a", tmp_path / "b"]
+    monkeypatch.setenv("AGENT_BAR_RUNS_DIR", "  ")
+    assert rn.runs_dirs_from_env() == []
+    monkeypatch.delenv("AGENT_BAR_RUNS_DIR")
+    assert rn.runs_dirs_from_env() == []
+
+
+def test_a_running_render_in_a_second_root_appears_and_pushes_nothing_out_of_the_first(tmp_path):
+    evidence, engine = tmp_path / "evidence", tmp_path / "engine" / "runs"
+    for i in range(12):
+        make_run(evidence, f"done-{i:02d}", started=f"2026-11-20T10:{i:02d}:00Z")
+    before = [r.run_id for r in rn.collect_runs(evidence).runs]
+    live = engine / "20261209-live"                                                  # layout padrao do motor: runs/<run_id>/
+    live.mkdir(parents=True)
+    (live / "spans.jsonl").write_text("", encoding="utf-8")
+    view = rn.collect_runs([evidence, engine])
+    ids = [r.run_id for r in view.runs]
+    assert len(before) == 10 and ids[0] == "20261209-live" and set(before) <= set(ids) and len(ids) == 11
+    assert str(evidence) in view.reason and str(engine) in view.reason and view.reason.startswith("13 ")
+
+
+def test_a_missing_root_is_said_and_does_not_hide_the_others(tmp_path):
+    make_run(tmp_path / "ok", "done-01")
+    view = rn.collect_runs([tmp_path / "gone", tmp_path / "ok"])
+    assert view.state == "lido" and [r.run_id for r in view.runs] == ["done-01"]
+    assert "nao existe" in view.reason and str(tmp_path / "gone") in view.reason
+    assert not (tmp_path / "gone").exists()                                          # leitura nunca cria a pasta
+
+
+def test_overlapping_roots_do_not_show_the_same_run_twice(tmp_path):
+    make_run(tmp_path / "runs" / "room", "done-01")
+    view = rn.collect_runs([tmp_path / "runs", tmp_path / "runs" / "room", tmp_path / "runs"])
+    assert [r.run_id for r in view.runs] == ["done-01"]
+
+
+def test_no_root_at_all_is_sem_fonte_and_only_missing_roots_are_sem_dados(tmp_path):
+    assert rn.collect_runs([]).state == "sem_fonte"
+    view = rn.collect_runs([tmp_path / "x", tmp_path / "y"])
+    assert view.state == "sem_dados" and str(tmp_path / "x") in view.reason and str(tmp_path / "y") in view.reason

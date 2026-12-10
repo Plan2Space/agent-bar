@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -256,32 +257,61 @@ def read_run(run_dir: Path) -> RunView:
     return r
 
 
-def runs_dir_from_env() -> Path | None:
-    raw = os.environ.get("AGENT_BAR_RUNS_DIR")
-    return Path(raw) if raw else None
+def runs_dirs_from_env() -> list[Path]:
+    """`AGENT_BAR_RUNS_DIR`: uma ou várias raízes separadas por `;` (como `AGENT_BAR_DESIGN_ROOTS`). Ex.: a pasta de evidências e a
+    `runs/` do motor, onde `render_room` grava por padrão. Nenhum caminho é presumido pelo código."""
+    return [Path(p.strip()) for p in os.environ.get("AGENT_BAR_RUNS_DIR", "").split(";") if p.strip()]
 
 
-def collect_runs(runs_dir: Path | None, limit: int = 10) -> RunsView:
-    if runs_dir is None:
+def _run_dirs(root: Path) -> list[Path]:
+    """runs/<run_id>/ (C10) ou artifacts/<room>/<run_id>/ (motor): até 2 níveis."""
+    dirs = []
+    for d in root.iterdir():
+        if not d.is_dir():
+            continue
+        if _has_run_marker(d):
+            dirs.append(d)
+        else:
+            dirs += [e for e in d.iterdir() if e.is_dir() and _has_run_marker(e)]
+    return dirs
+
+
+def _order(r: RunView) -> tuple:
+    return (r.status == "SEM_MANIFESTO", r.started_at, r.run_id)      # em andamento (so spans) primeiro: nunca cortado pelo limite
+
+
+def collect_runs(roots: Path | Sequence[Path] | None, limit: int = 10) -> RunsView:
+    """Até `limit` execuções POR raiz (uma raiz nova nunca empurra para fora o que já era lido de outra), ordenadas juntas."""
+    roots = [roots] if isinstance(roots, Path) else list(roots or [])
+    if not roots:
         return RunsView("sem_fonte", "AGENT_BAR_RUNS_DIR nao configurado: nenhuma execucao do motor e exibida")
-    if not runs_dir.is_dir():
-        return RunsView("sem_dados", f"pasta de execucoes nao existe: {runs_dir}", str(runs_dir))
-    try:                                                     # runs/<run_id>/ (C10) ou artifacts/<room>/<run_id>/ (motor): ate 2 niveis
-        dirs = []
-        for d in runs_dir.iterdir():
-            if not d.is_dir():
-                continue
-            if _has_run_marker(d):
-                dirs.append(d)
-            else:
-                dirs += [e for e in d.iterdir() if e.is_dir() and _has_run_marker(e)]
-    except OSError as exc:
-        return RunsView("sem_dados", f"pasta de execucoes ilegivel: {type(exc).__name__}", str(runs_dir))
-    if not dirs:
-        return RunsView("sem_dados", f"nenhuma execucao com run_manifest.json/manifest.json/spans.jsonl em {runs_dir}", str(runs_dir))
-    runs = [read_run(d) for d in dirs]
-    runs.sort(key=lambda r: (r.status == "SEM_MANIFESTO", r.started_at, r.run_id), reverse=True)   # em andamento (so spans) primeiro: nunca cortado pelo limite
-    for r in runs[:limit]:                                   # spans so das execucoes exibidas (no worker, nunca na GUI)
+    source = "; ".join(str(r) for r in roots)
+    seen: set[Path] = set()
+    shown: list[RunView] = []
+    problems: list[str] = []
+    total = 0
+    for root in roots:
+        if not root.is_dir():
+            problems.append(f"pasta de execucoes nao existe: {root}")
+            continue
+        try:
+            fresh = []
+            for d in _run_dirs(root):
+                key = d.resolve()
+                if key not in seen:                                  # raizes sobrepostas: cada execucao uma vez
+                    seen.add(key)
+                    fresh.append(d)
+        except OSError as exc:
+            problems.append(f"pasta de execucoes ilegivel: {root} ({type(exc).__name__})")
+            continue
+        found = sorted((read_run(d) for d in fresh), key=_order, reverse=True)
+        total += len(found)
+        shown += found[:limit]
+    if not shown:
+        empty = f"nenhuma execucao com run_manifest.json/manifest.json/spans.jsonl em {source}"
+        return RunsView("sem_dados", "; ".join(problems) or empty, source)
+    shown.sort(key=_order, reverse=True)
+    for r in shown:                                                  # spans so das execucoes exibidas (no worker, nunca na GUI)
         r.spans = read_engine_spans(r.dir)
-    return RunsView("lido", f"{len(runs)} execucao(oes) lida(s) de {runs_dir}", str(runs_dir), runs[:limit])
-
+    reason = " · ".join([f"{total} execucao(oes) lida(s) de {source}", *problems])
+    return RunsView("lido", reason, source, shown)
