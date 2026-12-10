@@ -161,9 +161,8 @@ def test_run_in_progress_without_manifest_is_listed_and_shows_render_progress(tm
     run.mkdir()
     _write(run, _line("span_started", "r1", 0, name="entardecer_frente", stage="render", camera="frente",
                       vray_mode="cpu", unit_index=1, unit_total=3))
-    view = collect_runs(tmp_path)
-    assert view.runs and view.runs[0].status == "SEM_MANIFESTO"
-    assert any("manifesto ainda nao publicado" in p for p in view.runs[0].problems)
+    view = collect_runs(tmp_path, now=T0.timestamp() + 2)
+    assert view.runs and view.runs[0].status == "EM_ANDAMENTO" and view.runs[0].problems == []   # span aberto, arquivo recente
     assert T.render_progress(view, T0 + dt.timedelta(seconds=2)) == "Render 0/3"
     assert T.live_vray_mode(view, T0 + dt.timedelta(seconds=2)) == "cpu"
 

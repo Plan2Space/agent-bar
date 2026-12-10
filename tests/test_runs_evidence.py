@@ -244,9 +244,10 @@ def test_run_in_progress_is_not_cut_by_the_limit_even_with_many_manifest_runs(tm
         make_run(tmp_path, f"done-{i:02d}", started=f"2026-11-20T10:{i:02d}:00Z")
     live = tmp_path / "live"
     live.mkdir()
-    (live / "spans.jsonl").write_text("", encoding="utf-8")
+    (live / "spans.jsonl").write_text(json.dumps({"schema": "p2s_span/1.0", "event": "span_started", "span_id": "s1", "name": "run",
+                                                  "start_ts": "2026-11-01T00:00:00Z"}) + "\n", encoding="utf-8")
     view = collect_runs(tmp_path)
-    assert len(view.runs) == 10 and view.runs[0].status == "SEM_MANIFESTO" and view.runs[0].run_id == "live"
+    assert len(view.runs) == 10 and view.runs[0].status == "EM_ANDAMENTO" and view.runs[0].run_id == "live"
 
 
 def test_spans_next_to_an_invalid_manifest_do_not_mask_the_broken_manifest(tmp_path):
@@ -331,7 +332,7 @@ def test_only_the_runs_that_will_be_listed_are_read_and_hashed(tmp_path, monkeyp
         make_run(tmp_path, f"done-{i:02d}", started=f"2026-11-20T10:{i:02d}:00Z")
     read = []
     real = rn.read_run
-    monkeypatch.setattr(rn, "read_run", lambda d: read.append(d.name) or real(d))
+    monkeypatch.setattr(rn, "read_run", lambda d, **kw: read.append(d.name) or real(d, **kw))
     view = rn.collect_runs(tmp_path)
     assert len(read) == 10 and sorted(read) == [f"done-{i:02d}" for i in range(5, 15)]
     assert view.reason.startswith("15 ")

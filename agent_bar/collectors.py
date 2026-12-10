@@ -482,7 +482,7 @@ def collect_snapshot(procs_fn=list_processes, gh=run_gh, cache: GithubCache | No
     observation = collect_observation(now=n.timestamp())
     from agent_bar.runs import collect_runs, runs_dirs_from_env
 
-    runs = collect_runs(runs_dirs_from_env())
+    runs = collect_runs(runs_dirs_from_env(), procs=procs)
     from agent_bar.benchmark import benchmark_from_env
 
     benchmark = benchmark_from_env()

@@ -281,13 +281,22 @@ class OperationsView(QWidget):
             return
         rows = [f"<span style='color:#9aa5b5'>{_clean(v.reason)} · lido não comprova produção</span>"]
         for r in per_root(v.runs, 6):
+            running = r.status == "EM_ANDAMENTO"
             color = "#3ddc84" if r.verdict == "PASS" and not r.problems else "#ff6b6d" if r.verdict in ("FAIL", "BLOCKED") or r.status not in ("OK", "?") else "#ffc233"
+            if running:
+                color = "rgb(143,180,255)"
+            state = "em andamento" if running else "render concluído" if r.kind == "render" and r.status == "OK" else r.status
+            verdict = r.verdict or ("sem relatório ainda" if running else "sem relatório")
             links = " ".join(f"<a href=\"{path.as_uri()}\" style='color:#8fb4ff'>{_clean(name)}</a>" for name, path in r.report_paths.items())
             dur = "" if r.duration_s is None else f" · {r.duration_s}s"
             steps = ", ".join(f"{_clean(st.name)} {_clean(st.status)}" for st in r.steps[:7])
-            rows.append(f"<b>{_clean(r.run_id)}</b> · {_clean(r.status)} · <span style='color:{color}'><b>{_clean(r.verdict or 'sem relatório')}</b></span>"
+            rows.append(f"<b>{_clean(r.run_id)}</b> · {_clean(state)} · <span style='color:{color}'><b>{_clean(verdict)}</b></span>"
                         f" · visual {_clean(r.visual_verdict or '?')}<br>&nbsp;&nbsp;HEAD {_clean(r.engine_repo)}@{_clean(r.engine_commit[:12] or '?')}"
                         f"{dur} · {steps}<br>&nbsp;&nbsp;{links or 'nenhum arquivo conferido'}")
+            if r.note:
+                rows.append(f"&nbsp;&nbsp;<span style='color:{color}'>{_clean(r.note)}</span>")
+            if r.image_times:
+                rows.append("&nbsp;&nbsp;tempo por imagem: " + _clean(", ".join(f"{n} {s:.1f} s" for n, s in r.image_times[:8])))
             if r.continuity is not None:
                 c = r.continuity
                 color = "#3ddc84" if c.continuous else "#ff9a9b"
