@@ -74,7 +74,7 @@ from agent_bar.core import AppCore, Worker  # noqa: F401 - Worker reexportado (c
 from agent_bar.inbox import Inbox, human_inbox, waited
 from agent_bar.models import Level, Snapshot
 from agent_bar.operations_view import OperationsView
-from agent_bar.p2s_sessions import undeclared_sketchup
+from agent_bar.p2s_sessions import undeclared_lock, undeclared_sketchup
 from agent_bar.panel_cards import (
     CARD_CSS,
     LOCK_ROWS,
@@ -1758,7 +1758,9 @@ class Bar(QWidget):
         nlocks = len(p2s.locks) if read else None
         total = len({name for name, _ in LOCK_ROWS} | {lk.name for lk in p2s.locks}) if read else None
         engines = getattr(s, "engines", None)
-        warning = (undeclared_sketchup(p2s, engines) or "") if read and engines is not None else ""
+        conflicts = ([undeclared_lock(p2s, engines, name) for name, _ in LOCK_ROWS]    # os mesmos locks do card do painel
+                     if read and engines is not None else [])
+        warning = "; ".join(dict.fromkeys(c for c in conflicts if c))
         unread = read and engines is None and nlocks < total                    # sem processos: "sem lock" não é "livre"
         m = strip_model(getattr(s, "host", None), getattr(s, "gpu", None), time.monotonic(), nlocks, getattr(s, "queues", None),
                         total, warning, unread)

@@ -16,7 +16,7 @@ from agent_bar import window as W
 from agent_bar.activity import Activity, EngineRun
 from agent_bar.bar_widgets import Featured, featured_workflow
 from agent_bar.cockpit.ui.mission import SessionView, progress_model
-from agent_bar.p2s_sessions import P2SView
+from agent_bar.p2s_sessions import LockRow, P2SView
 from tests.test_agent_bar import gui  # noqa: F401
 
 NOW = dt.datetime(2026, 12, 9, 12, 0, tzinfo=dt.timezone.utc)
@@ -28,6 +28,14 @@ def fixed_clock(monkeypatch):
     monkeypatch.setattr(W, "bar_sessions", lambda view, heartbeats=None: session_views.bar_sessions(view, NOW, heartbeats))
     monkeypatch.setattr(W, "featured_workflow", lambda runs, rows, _now: bar_widgets.featured_workflow(runs, rows, NOW))
     monkeypatch.setattr(W, "live_vray_mode", lambda runs, _now: trace_view.live_vray_mode(runs, NOW))
+
+
+def _demo(tmp_path):
+    """Cenário E no relógio do teste, inclusive o carimbo do arquivo de spans (que seria o da máquina)."""
+    snap = demo.build("E", tmp_path, now=NOW)
+    for run in snap.runs.runs:
+        run.spans.mtime = NOW
+    return snap
 
 
 def _flush(app) -> None:
@@ -43,7 +51,7 @@ def _resize_screen(bar, app, monkeypatch, width: int) -> None:
 
 
 def _narrow(bar, app, monkeypatch, width: int, tmp_path, snap=None) -> None:
-    bar.on_snapshot(snap or demo.build("E", tmp_path, now=NOW))
+    bar.on_snapshot(snap or _demo(tmp_path))
     bar.show()
     _flush(app)
     _resize_screen(bar, app, monkeypatch, width)
@@ -59,7 +67,7 @@ def _session(**kw) -> SessionView:
 def _crowd(monkeypatch, tmp_path, sessions: list[SessionView]):
     """Cenário E com as sessões dadas e dois executores vivos."""
     monkeypatch.setattr(W, "bar_sessions", lambda *_a, **_k: (list(sessions), 0))
-    snap = demo.build("E", tmp_path, now=NOW)
+    snap = _demo(tmp_path)
     snap.engines = [EngineRun("vray", "V-Ray", 7007, NOW.timestamp() - 330),
                     EngineRun("sketchup", "SketchUp", 7008, NOW.timestamp() - 400)]
     return snap
@@ -172,13 +180,25 @@ def test_nothing_overlaps_on_the_narrow_monitor(gui, monkeypatch, tmp_path):  # 
 @pytest.mark.parametrize("engines, expected", [(None, "sem leitura"), ([], "0/2")], ids=["unread", "read"])
 def test_the_bar_does_not_call_a_lock_free_without_the_process_table(gui, monkeypatch, tmp_path, engines, expected):  # noqa: F811
     bar, _, _ = gui
-    snap = demo.build("E", tmp_path, now=NOW)
+    snap = _demo(tmp_path)
     snap.p2s, snap.engines = P2SView(root=str(tmp_path)), engines
     models = []
     real = bar.resources.set_model
     monkeypatch.setattr(bar.resources, "set_model", lambda m: models.append(m) or real(m))
     bar.on_snapshot(snap)
     assert next(r.value for r in models[-1].rows if r.key == "lock") == expected
+
+
+def test_the_bar_warns_about_the_gpu_lock_like_the_panel_does(gui, monkeypatch, tmp_path):  # noqa: F811
+    bar, _, _ = gui
+    snap = _demo(tmp_path)
+    snap.p2s = P2SView(root=str(tmp_path), locks=[LockRow("sketchup.lock", "S1", NOW)])
+    snap.engines = [EngineRun("vray", "V-Ray", 7007, None)]                          # V-Ray vivo, gpu.lock ausente
+    models = []
+    real = bar.resources.set_model
+    monkeypatch.setattr(bar.resources, "set_model", lambda m: models.append(m) or real(m))
+    bar.on_snapshot(snap)
+    assert next(r.value for r in models[-1].rows if r.key == "lock") == "1/2 · sem lock"
 
 
 def test_text_from_a_file_is_not_rendered_as_html_in_the_workflow_tooltip(gui):  # noqa: F811
