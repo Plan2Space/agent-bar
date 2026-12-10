@@ -18,12 +18,14 @@ from agent_bar import (
     session_heartbeats,
 )
 from agent_bar import collectors as col
+from agent_bar import geometry as geo
 from agent_bar import settings as cfg
 from agent_bar import window as W
 from agent_bar.activity import SPINNING, WAITING, Activity
 from agent_bar.core import Worker
 from agent_bar.inbox import human_inbox
 from agent_bar.models import AgentStatus, Level, PrQueue, PrRow
+from tests.real_fonts import fonts, real_font  # noqa: F401
 from tests.test_agent_bar import gui  # noqa: F401
 from tests.test_bar_narrow_live import NOW, _crowd, _flush, _resize_screen, _session, fixed_clock  # noqa: F401
 
@@ -317,3 +319,31 @@ def test_a_stopped_bar_still_fits_the_monitor(gui, monkeypatch, tmp_path, width)
     _resize_screen(bar, app, monkeypatch, 3840)
     _stall(bar, monkeypatch, 120)
     assert bar.stale_note.text() == "coleta parada há 2 min"                       # com espaço, o texto inteiro volta
+
+
+@pytest.mark.parametrize("count", [1, 3])
+def test_the_stopped_note_is_the_last_thing_the_width_cut_shortens(real_font, gui, monkeypatch, tmp_path, count):  # noqa: F811
+    """O aviso entra no corte, por último: encurta para "⚠" (texto inteiro na dica) e nunca some. Antes disso saem
+    todos os itens parados; o espaço que o texto libera volta para o que estava vivo, como em qualquer corte."""
+    bar, app, _ = gui
+    sessions = [_session(id=f"s{i}", name=f"Sessão {i}") for i in range(count)]
+    bar.on_snapshot(_crowd(monkeypatch, tmp_path, sessions))
+    bar.show()
+    _flush(app)
+    _resize_screen(bar, app, monkeypatch, 3840)
+    _stall(bar, monkeypatch, 120)
+    widths = range(360, 2401, 20)
+    short_at = set()
+    for width in [*reversed(widths), *widths]:                                      # estreitando e alargando a mesma barra
+        _resize_screen(bar, app, monkeypatch, width)
+        text = bar.stale_note.text()
+        assert bar.stale_note.isVisibleTo(bar), width
+        assert bar.width() <= max(width - W.SCREEN_MARGIN, geo.MIN_BAR_W), (width, bar.width(), text)
+        assert bar.height() == W.BAR_H, (width, bar.height())
+        assert text in ("⚠", "coleta parada há 2 min"), (width, text)
+        if text == "⚠":
+            short_at.add(width)
+            idle = {s for s in bar.WIDTH_STEPS[:-1] if s not in (*bar.LIVE_STEPS, "idle_agents")
+                    and (s not in bar.SHED_ORDER or bar._hides(s))}
+            assert idle <= bar._compact | bar._shed, (width, idle - bar._compact - bar._shed)
+    assert short_at and short_at == {w for w in widths if w <= max(short_at)}        # um limite só, nos dois sentidos
