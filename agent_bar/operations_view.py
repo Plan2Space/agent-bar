@@ -294,7 +294,7 @@ class OperationsView(QWidget):
                         f" · visual {_clean(r.visual_verdict or '?')}<br>&nbsp;&nbsp;HEAD {_clean(r.engine_repo)}@{_clean(r.engine_commit[:12] or '?')}"
                         f"{dur} · {steps}<br>&nbsp;&nbsp;{links or 'nenhum arquivo conferido'}")
             if r.note:
-                rows.append(f"&nbsp;&nbsp;<span style='color:{color}'>{_clean(r.note)}; o manifesto sai no fim</span>")
+                rows.append(f"&nbsp;&nbsp;<span style='color:{color}'>{_clean(r.note)}</span>")
             if r.image_times:
                 rows.append("&nbsp;&nbsp;tempo por imagem: " + _clean(", ".join(f"{n} {s:.1f} s" for n, s in r.image_times[:8])))
             if r.continuity is not None:

@@ -4,7 +4,9 @@ Lê `spans.jsonl` da pasta da execução (somente leitura; o motor escreve) e mo
 caminho crítico, CPU × GPU do V-Ray e o tempo por câmera. Regras de honestidade:
 - tempo simultâneo NÃO é somado (união de intervalos e caminho crítico sem sobreposição, `_summary`);
 - ausente = desconhecido ("—"), nunca 0; `vray_mode` nunca é adivinhado;
-- span sem `span_finished` é "em curso" só se a última linha do arquivo for recente, senão "sem confirmação" (não gira);
+- span sem `span_finished` é "em curso" só com prova: o arquivo gravado há até 120 s, ou um `vray.exe` (ou um
+  `SketchUp.exe` lançado com `-RubyStartup`) com o caminho ABSOLUTO desta execução na linha de comando; senão é
+  "sem confirmação" (não gira);
 - percentis só com amostra suficiente (MIN_SAMPLES câmeras), senão diz que a amostra é insuficiente.
 Todo texto vindo do arquivo é tratado como texto puro (escapado na saída HTML).
 """
@@ -26,6 +28,7 @@ MAX_ROWS = 40                   # linhas desenhadas por execução (o resto vira
 MAX_TEXT = 80                  # texto vindo do arquivo é cortado aqui
 _MODES = ("cpu", "gpu", "unknown")
 STALE_S = 120.0                # última linha mais velha que isso: span aberto vira "sem confirmação"
+CLOCK_SKEW_S = 60.0             # folga entre o relógio do arquivo e o da barra; mais no futuro não prova nada
 MIN_SAMPLES = 5                # câmeras necessárias para falar em percentil
 _OUTCOME = {"ok": "OK", "failed": "FAILED", "blocked": "CANCELLED", "interrupted": "CANCELLED"}
 
@@ -44,7 +47,7 @@ class SpanSet(list):
     """Lista de spans + o que o leitor sabe sobre o arquivo: quantos foram cortados e quando foi gravado pela última vez."""
     dropped: int = 0
     mtime: dt.datetime | None = None
-    alive: bool = False                        # um processo do motor trabalha nesta execução: arquivo parado não é fim
+    alive: bool = False                        # a coleta PROVOU que a execução anda (processo ou arquivo recente)
 
 
 def _txt(v: object) -> str | None:
@@ -146,7 +149,7 @@ def build_waterfall(spans: list[dict[str, Any]], now: dt.datetime, *, runtime: b
     t0 = min(_ts(s["start"]).timestamp() for s in spans)                      # type: ignore[union-attr]
     last_seen = max([s["seen"] for s in spans] + ([spans.mtime] if getattr(spans, "mtime", None) else []))
     alive = runtime or getattr(spans, "alive", False)                          # EventStore: nao ha arquivo que "parou"
-    stale_run = False if alive else (now - last_seen).total_seconds() > STALE_S
+    stale_run = False if alive else not -CLOCK_SKEW_S <= (now - last_seen).total_seconds() <= STALE_S
     ends = [_ts(s["end"]).timestamp() for s in spans if s.get("end")]         # type: ignore[union-attr]
     t1 = max(ends) if ends else None
     span_s = (t1 - t0) if t1 is not None else None

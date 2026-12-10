@@ -2,14 +2,14 @@
 from __future__ import annotations
 
 import json
-import time
 
 import pytest
 
 from agent_bar import runs as R
+from tests.test_runs_render import NOW as CLOCK
 from tests.test_runs_render import make_open_render, make_render
 
-NOW = time.time()
+NOW = CLOCK.timestamp()
 
 
 def _edit(run_dir, name, change):
@@ -62,4 +62,4 @@ def test_a_spans_file_dated_in_the_future_is_not_proof_of_life(tmp_path):
     d = make_open_render(tmp_path, "run-future", age_s=-30 * 86400.0)
     r = R.read_run(d, now=NOW, procs=[])
     assert r.status == "SEM_MANIFESTO", r.note
-    assert R.read_run(make_open_render(tmp_path, "run-now"), procs=[]).status == R.RUNNING
+    assert R.read_run(make_open_render(tmp_path, "run-now"), now=NOW, procs=[]).status == R.RUNNING

@@ -22,7 +22,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from agent_bar.trace_view import SPANS_FILE, STALE_S, read_engine_spans
+from agent_bar.trace_view import CLOCK_SKEW_S, SPANS_FILE, STALE_S, read_engine_spans
 
 SUPPORTED_MAJOR = "1"
 RENDER_MAJOR = "1"                                    # C13: render_manifest.json e render_report.json
@@ -195,9 +195,6 @@ def _manifest_path(run_dir: Path) -> Path:
     return next((run_dir / n for n in MANIFEST_NAMES if (run_dir / n).exists()), run_dir / MANIFEST_NAMES[0])
 
 
-CLOCK_SKEW_S = 60.0                                          # folga entre o relógio do arquivo e o da barra
-
-
 def _has_run_marker(d: Path) -> bool:
     """Execucao = manifesto publicado OU spans.jsonl (o motor so grava o manifesto no fim; render em curso so tem spans)."""
     return any((d / n).is_file() for n in (*MANIFEST_NAMES, SPANS_FILE))
@@ -227,7 +224,8 @@ def _unpublished(run_dir: Path, now: float, procs) -> RunView:
     if proc is not None:
         r.status, r.note, spans.alive = RUNNING, f"processo vivo desta execução: {proc.name} (PID {proc.pid})", True
     elif age is not None and -CLOCK_SKEW_S <= age <= STALE_S:          # data no futuro não prova nada
-        r.status, r.note = RUNNING, f"arquivo recente: spans gravados há {max(0, int(age))} s"
+        # `alive`: a cascata usa o mesmo julgamento do card (o relógio da tela é outro e discordaria perto dos 120 s)
+        r.status, r.note, spans.alive = RUNNING, f"arquivo recente: spans gravados há {max(0, int(age))} s", True
     else:
         r.problems.append(f"sem manifesto, nada gravado há mais de {int(STALE_S)} s e nenhum processo do motor nesta pasta: "
                           "interrompida ou sem confirmação")
@@ -436,6 +434,16 @@ def _unreadable(run_dir: Path, exc: Exception) -> RunView:
     return RunView(run_dir.name, "MANIFEST_ILEGIVEL", run_dir, problems=[f"leitura falhou: {type(exc).__name__}"])
 
 
+def _first_start(spans_file: Path) -> float:
+    """Início da execução pela primeira linha dos spans (leitura limitada). 0.0 = não deu para saber."""
+    try:
+        with spans_file.open(encoding="utf-8", errors="replace") as f:
+            record = json.loads(f.readline(65_536))
+        return _epoch(record.get("start_ts"))
+    except (OSError, ValueError, AttributeError, RecursionError):
+        return 0.0
+
+
 def _peek(run_dir: Path, now: float, procs) -> tuple[bool, float, str]:
     """Chave de ordem BARATA, sem conferir sha256: (em andamento, início, pasta). Só quem entra na lista é lido por inteiro.
     Uma execução interrompida não está em andamento: volta para a ordem de data."""
@@ -443,8 +451,11 @@ def _peek(run_dir: Path, now: float, procs) -> tuple[bool, float, str]:
         mpath = _manifest_path(run_dir)
         if mpath.exists():
             return (False, _epoch((_read_json(mpath) or {}).get("started_at")), run_dir.name)
+        spans_file = run_dir / SPANS_FILE
+        touched = spans_file.stat().st_mtime
+        if not -CLOCK_SKEW_S <= now - touched <= STALE_S and _engine_process(run_dir, procs) is None:
+            return (False, _first_start(spans_file) or touched, run_dir.name)   # parada: sem reler o arquivo inteiro
         r = _unpublished(run_dir, now, procs)
-        touched = r.spans.mtime.timestamp() if r.spans.mtime else 0.0
         return (r.status == RUNNING, _epoch(r.started_at) or touched, run_dir.name)
     except Exception:                                        # a leitura completa dira o motivo
         return (False, 0.0, run_dir.name)

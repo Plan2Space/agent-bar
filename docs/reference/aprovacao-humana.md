@@ -14,7 +14,7 @@ Na Central completa, card **"Aprovação humana no HEAD exato"**: um item por PR
 | **Risco** e motivos | `classify_risk(arquivos, labels, status+patch)` do runtime. A barra não tem regra própria |
 | **HEAD** (SHA completo) | `headRefOid` lido do GitHub |
 | **CI** | `statusCheckRollup` do último commit (`success` / `failure` / `pending` / `none`) |
-| **Evidência** | `sketchup-mcp-next`: precisa de uma execução do motor **neste HEAD**, PASS e sem problema (card "Execuções do motor"). Outros repos: "não se aplica (sem motor): vale o CI", escrito assim, nunca como verde |
+| **Evidência** | `sketchup-mcp-next`: precisa de uma execução de **build** do motor **neste HEAD**, PASS e sem problema (card "Execuções do motor"). Um render PASS não conta: ele não valida a construção. Outros repos: "não se aplica (sem motor): vale o CI", escrito assim, nunca como verde |
 | **Aprovação** | comentários e reviews do PR reconhecidos por `from_github_comment` / `from_github_review`, mais os fatos `GITHUB_REVIEW_SUBMITTED` que o runtime gravou no EventStore (lidos em `mode=ro`) |
 | **Estado** | `merge_decision` do runtime: `AGUARDANDO`, `APROVADO no HEAD`, `BLOQUEADO` (CI ou evidência) ou `ERRO de leitura` |
 
