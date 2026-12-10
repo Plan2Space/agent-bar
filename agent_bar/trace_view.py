@@ -70,7 +70,7 @@ def read_engine_spans(run_dir: Path) -> SpanSet:
     for line in lines:
         try:
             r = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):                  # aninhamento absurdo estoura o parser: linha inválida
             continue
         if not isinstance(r, dict) or r.get("schema") != SCHEMA or not isinstance(r.get("span_id"), str):
             continue

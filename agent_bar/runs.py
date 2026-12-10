@@ -108,7 +108,9 @@ class RunView:
     @property
     def duration_s(self) -> int | None:
         a, b = _iso(self.started_at), _iso(self.finished_at)
-        return int((b - a).total_seconds()) if a and b else None
+        if not a or not b or (a.tzinfo is None) != (b.tzinfo is None):      # um com fuso e outro sem: desconhecida
+            return None
+        return int((b - a).total_seconds())
 
 
 @dataclass
@@ -193,6 +195,9 @@ def _manifest_path(run_dir: Path) -> Path:
     return next((run_dir / n for n in MANIFEST_NAMES if (run_dir / n).exists()), run_dir / MANIFEST_NAMES[0])
 
 
+CLOCK_SKEW_S = 60.0                                          # folga entre o relógio do arquivo e o da barra
+
+
 def _has_run_marker(d: Path) -> bool:
     """Execucao = manifesto publicado OU spans.jsonl (o motor so grava o manifesto no fim; render em curso so tem spans)."""
     return any((d / n).is_file() for n in (*MANIFEST_NAMES, SPANS_FILE))
@@ -221,7 +226,7 @@ def _unpublished(run_dir: Path, now: float, procs) -> RunView:
     age = now - spans.mtime.timestamp() if spans.mtime else None
     if proc is not None:
         r.status, r.note, spans.alive = RUNNING, f"processo vivo desta execução: {proc.name} (PID {proc.pid})", True
-    elif age is not None and age <= STALE_S:
+    elif age is not None and -CLOCK_SKEW_S <= age <= STALE_S:          # data no futuro não prova nada
         r.status, r.note = RUNNING, f"arquivo recente: spans gravados há {max(0, int(age))} s"
     else:
         r.problems.append(f"sem manifesto, nada gravado há mais de {int(STALE_S)} s e nenhum processo do motor nesta pasta: "
@@ -293,19 +298,35 @@ def _read_render(r: RunView, m: dict) -> None:
         r.problems.append(f"veredito do manifest ({m.get('verdict')}) difere do relatório ({report.get('verdict')})")
     if r.verdict == "PASS" and r.status != "OK":
         r.problems.append(f"relatório PASS numa execução com status {r.status}")
+    if r.verdict == "PASS" and r.failed_checks:
+        r.problems.append(f"relatório PASS com {len(r.failed_checks)} verificação(ões) reprovada(s)")
     if report.get("blocked_reason"):
         r.problems.append(f"bloqueado: {str(report['blocked_reason'])[:200]}")
-    images = report.get("images") if isinstance(report.get("images"), dict) else {}
-    for name, img in images.items():
+    images = report.get("images")
+    if images is not None and not isinstance(images, dict):
+        r.problems.append("campo images ilegivel (esperado um objeto)")
+    described: set[str] = set()
+    for name, img in (images if isinstance(images, dict) else {}).items():
         if not isinstance(img, dict):
+            r.problems.append(f"{name}: imagem ilegivel no relatório")
             continue
         if isinstance(img.get("frame_s"), (int, float)):
             r.image_times.append((str(name), float(img["frame_s"])))
-        png = str(img.get("png") or "")
-        if png in hashes and str(img.get("sha256") or "").lower() != hashes[png]:
+        png = str(img.get("png") or "").replace("\\", "/").rsplit("/", 1)[-1]
+        if not png:                                          # câmera que não chegou a gerar imagem
+            continue
+        described.add(png)
+        if png not in hashes:
+            r.problems.append(f"{name}: imagem do relatório não confere com nenhuma do manifest")
+        elif str(img.get("sha256") or "").lower() != hashes[png]:
             r.problems.append(f"{name}: sha256 do relatório difere do manifest")
+    if r.verdict == "PASS" and set(hashes) - described:
+        r.problems.append(f"relatório PASS não descreve {len(set(hashes) - described)} imagem(ns) do manifest")
     if r.verdict == "PASS" and not r.artifacts:
         r.problems.append("PASS sem nenhuma imagem no manifest")
+
+
+_OWN_STATUS = (RUNNING, "SEM_MANIFESTO", "MANIFEST_ILEGIVEL", "MANIFEST_INCOMPATIVEL")
 
 
 def read_run(run_dir: Path, *, now: float | None = None, procs=None) -> RunView:
@@ -321,9 +342,12 @@ def read_run(run_dir: Path, *, now: float | None = None, procs=None) -> RunView:
     if version.split(".")[0] != major:
         return RunView(str(m.get("run_id") or run_dir.name), "MANIFEST_INCOMPATIVEL", run_dir,
                        problems=[f"schema_version {version or '?'} (a barra le {major}.x)"])
-    r = RunView(str(m.get("run_id") or run_dir.name), str(m.get("status") or "?"), run_dir,
+    status = str(m.get("status") or "?")
+    r = RunView(str(m.get("run_id") or run_dir.name), "?" if status in _OWN_STATUS else status, run_dir,
                 started_at=str(m.get("started_at") or ""), finished_at=str(m.get("finished_at") or ""))
     r.report_paths["manifest"] = mpath
+    if status in _OWN_STATUS:                                # estados que só a barra conclui, com prova
+        r.problems.append(f"manifest declara o status {status}, que um resultado publicado não pode ter")
     r.problems += [f"manifest sem o campo {k}" for k in (_RENDER_REQUIRED if render else _REQUIRED) if k not in m]
     if r.run_id != run_dir.name:
         r.problems.append(f"run_id {r.run_id} difere da pasta {run_dir.name}")
@@ -473,11 +497,11 @@ def collect_runs(roots: Path | Sequence[Path] | None, limit: int = 10, *, now: f
     for _peeked, root_name, d in sorted(chosen, key=lambda c: c[0], reverse=True):
         try:
             r = read_run(d, now=now, procs=procs)
+            if not r.spans:                                  # spans so das execucoes listadas (no worker, nunca na GUI)
+                r.spans = read_engine_spans(r.dir)
         except Exception as exc:                             # um arquivo ruim nunca para a coleta inteira
             r = _unreadable(d, exc)
         r.root = root_name
-        if not r.spans:                                              # spans so das execucoes listadas (no worker, nunca na GUI)
-            r.spans = read_engine_spans(r.dir)
         shown.append(r)
     found_read = f"{len(counted)} execucao(oes) encontrada(s), {len(shown)} lida(s) (até {limit} por pasta) em {source}"
     reason = " · ".join([found_read, *problems])
