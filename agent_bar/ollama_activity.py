@@ -3,7 +3,8 @@
 Fonte medida: o tempo de CPU do processo runner numa amostra curta, mais `GET /api/ps` (modelos carregados). Numa
 medição com inferência real o runner ficou em 0 % de um núcleo com o modelo carregado e parado, e em 90–104 % durante a
 inferência; os contadores de uso de GPU por processo custam uma consulta WMI e não separam a fase de carga.
-Sem leitura o estado é desconhecido, nunca "ocioso".
+Limitação: uma inferência quase toda na GPU, com a CPU parada, não é detectada por este sinal.
+Sem leitura, ou com um sinal que não decide, o estado é desconhecido, nunca "ocioso".
 """
 from __future__ import annotations
 
@@ -17,7 +18,9 @@ from collections.abc import Callable
 from agent_bar.activity import Activity, AgentActivity
 
 SAMPLE_S = 1.0                      # janela da amostra de CPU (roda na thread de coleta, nunca na de UI)
-BUSY_PCT = 15.0                     # % de um núcleo: parado mede 0, em inferência mede perto de 100
+IDLE_MAX_PCT = 5.0                  # % de um núcleo: parado mede 0
+BUSY_MIN_PCT = 50.0                 # em inferência mede 90–104; entre os dois limites não dá para dizer
+LIMITATION = "limitação: inferência quase toda na GPU, com a CPU parada, não aparece aqui"
 PS_URL = "http://127.0.0.1:11434/api/ps"
 PS_TIMEOUT_S = 1.0
 _RUNNER = re.compile(r"^(llama-server|ollama_llama_server)(\.exe)?$", re.I)
@@ -31,15 +34,16 @@ def runners(procs) -> list:
     for p in procs:
         name, cmd = p.name.lower(), (p.cmdline or "").lower()
         if _RUNNER.match(name):
-            if p.ppid in servers or "ollama" in cmd:
+            if p.ppid in servers or re.search(r"[\\/]\.?ollama[\\/]", cmd):    # uma pasta do Ollama, não um nome parecido
                 found.append(p)
         elif name.startswith("ollama") and re.search(r"\brunner\b", cmd):
             found.append(p)
     return found
 
 
-def process_cpu_seconds(pid: int) -> float | None:
-    """CPU (usuário + kernel) já gasta pelo processo. None = não deu para ler."""
+def process_cpu_sample(pid: int) -> tuple[int, float] | None:
+    """(instante de criação, segundos de CPU usuário+kernel) do processo. None = não deu para ler.
+    A criação identifica o processo: um PID reaproveitado não é comparado com o anterior."""
     if os.name != "nt":
         return None
     import ctypes
@@ -57,7 +61,8 @@ def process_cpu_seconds(pid: int) -> float | None:
         times = [wintypes.FILETIME() for _ in range(4)]                # criação, saída, kernel, usuário
         if not k32.GetProcessTimes(handle, *(ctypes.byref(t) for t in times)):
             return None
-        return sum((t.dwHighDateTime << 32 | t.dwLowDateTime) for t in times[2:]) / 1e7
+        ticks = [t.dwHighDateTime << 32 | t.dwLowDateTime for t in times]
+        return ticks[0], (ticks[2] + ticks[3]) / 1e7
     finally:
         k32.CloseHandle(handle)
 
@@ -73,7 +78,7 @@ def loaded_models(url: str = PS_URL, timeout: float = PS_TIMEOUT_S) -> list[str]
         return None
 
 
-def read_activity(procs, *, cpu_time: Callable[[int], float | None] = process_cpu_seconds,
+def read_activity(procs, *, cpu_sample: Callable[[int], tuple[int, float] | None] = process_cpu_sample,
                   models: Callable[[], list[str] | None] = loaded_models, sleep: Callable[[float], None] = time.sleep,
                   clock: Callable[[], float] = time.monotonic, wall: Callable[[], float] = time.time) -> AgentActivity:
     """Estado do Ollama com a evidência escrita nas linhas da dica."""
@@ -83,23 +88,37 @@ def read_activity(procs, *, cpu_time: Callable[[int], float | None] = process_cp
     if procs is None:
         return result(Activity.UNKNOWN, "", "sem leitura de atividade: tabela de processos não lida")
     found = runners(procs)
-    if not found:
-        return result(Activity.IDLE, "", "nenhum modelo carregado (nenhum runner na tabela de processos)")
-    start, before = clock(), {p.pid: cpu_time(p.pid) for p in found}
+    if not found:                                          # pode rodar fora desta tabela (WSL, contêiner)
+        names = models()
+        if names == []:
+            return result(Activity.IDLE, "", "nenhum modelo carregado (o servidor não lista nenhum e não há runner)")
+        if names:
+            return result(Activity.UNKNOWN, "carregado", f"modelo carregado segundo o servidor: {', '.join(names)}",
+                          "atividade não medida: nenhum runner na tabela de processos")
+        return result(Activity.UNKNOWN, "", "sem leitura de atividade: nenhum runner na tabela e o servidor não respondeu")
+    start, before = clock(), {p.pid: cpu_sample(p.pid) for p in found}
     sleep(SAMPLE_S)
     elapsed = clock() - start
-    used = [(after - before[pid]) / elapsed * 100 for pid in before
-            if before[pid] is not None and (after := cpu_time(pid)) is not None and elapsed > 0]
+    used = []
+    for pid, first in before.items():
+        second = cpu_sample(pid)
+        # sem as duas leituras do MESMO processo, ou com o contador recuando, não há número
+        if first and second and elapsed > 0 and second[0] == first[0] and second[1] >= first[1]:
+            used.append((second[1] - first[1]) / elapsed * 100)
+    pct = max(used, default=None)
+    cpu = "" if pct is None else f"CPU do runner {pct:.0f}% de um núcleo (amostra de {elapsed:.1f} s)"
     names = models()
     if names == []:
-        return result(Activity.RUNNING, "carregando", "carregando modelo: o runner está no ar e o servidor ainda não o lista")
+        return result(Activity.UNKNOWN, "indeterminado",
+                      "há um runner no ar e o servidor não lista modelo: carga ou descarga em curso (não confirmado)",
+                      *([cpu] if cpu else []))
     label = ", ".join(names) if names else "nome não lido"
-    if not used:
+    if pct is not None and pct >= BUSY_MIN_PCT:
+        return result(Activity.RUNNING, "", f"inferência em curso · {cpu}", f"modelo: {label}")
+    if len(used) < len(before):                             # um runner sem leitura pode ser o que está trabalhando
         return result(Activity.UNKNOWN, "", f"modelo carregado: {label}",
                       "sem leitura de atividade: CPU do runner não lida")
-    pct = max(used)
-    if pct >= BUSY_PCT:
-        return result(Activity.RUNNING, "", f"inferência em curso · CPU do runner {pct:.0f}% (amostra de {elapsed:.1f} s)",
-                      f"modelo: {label}")
-    return result(Activity.IDLE, "carregado", f"modelo carregado, sem inferência: {label}",
-                  f"CPU do runner {pct:.0f}% (amostra de {elapsed:.1f} s)")
+    if pct <= IDLE_MAX_PCT:
+        return result(Activity.IDLE, "carregado", f"modelo carregado, CPU parada: {label}", cpu, LIMITATION)
+    return result(Activity.UNKNOWN, "indeterminado", f"modelo carregado: {label}",
+                  f"{cpu}: muito para dizer parado, pouco para dizer em inferência")

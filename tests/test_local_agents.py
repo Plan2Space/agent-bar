@@ -26,10 +26,20 @@ def test_codex_never_green_without_login_evidence():
 
 
 def test_local_activity_reads_ollama_only_when_connected_and_codex_alive_is_unknown():
-    from agent_bar.activity import Activity, AgentActivity
-    green = C.collect_ollama([_p("ollama.exe", "ollama runner --x")], probe=lambda: True)
-    act = C.local_activity(green, C.collect_codex([], installed=lambda: False), [], lambda procs: AgentActivity(Activity.RUNNING))
-    assert act["Ollama"].state is Activity.RUNNING and "Codex" not in act
+    from agent_bar.activity import Activity
+    from agent_bar.ollama_activity import read_activity
+    procs = [_p("ollama.exe", "ollama runner --x")]
+    green = C.collect_ollama(procs, probe=lambda: True)
+    seen = []
+
+    def reader(table):                                    # o leitor real, com CPU parada e relógio falsos
+        seen.append(table)
+        return read_activity(table, cpu_sample=lambda pid: (1, 10.0), models=lambda: ["m1"], sleep=lambda s: None,
+                             clock=iter([0.0, 1.0]).__next__)
+
+    act = C.local_activity(green, C.collect_codex([], installed=lambda: False), procs, reader)
+    assert seen == [procs] and "Codex" not in act
+    assert act["Ollama"].state is Activity.IDLE and act["Ollama"].short == "carregado" and "m1" in act["Ollama"].lines[0]
     gray = C.collect_ollama([], probe=lambda: False)
     assert "Ollama" not in C.local_activity(gray, C.collect_codex([_p("codex.exe")], installed=lambda: True), [_p("codex.exe")])
     alive = C.local_activity(gray, C.collect_codex([_p("codex.exe")], installed=lambda: True), [_p("codex.exe")])

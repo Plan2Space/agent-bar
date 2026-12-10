@@ -211,8 +211,8 @@ def agent_title(name: str, act: AgentActivity) -> str:
 
 def agent_subline(act: AgentActivity) -> str:
     """Linha sob o nome (REFERENCE-UI: "ativos"/"ocioso"): só o que a leitura prova. Sem leitura = "sem leitura", nunca "ocioso"."""
-    if act.short and act.state in (Activity.IDLE, Activity.RUNNING):
-        return act.short                                                      # "carregado" não é "ocioso"; "carregando" não é "ativo"
+    if act.word():
+        return act.word()                                                     # "carregado" não é "ocioso"
     if act.state in SPINNING:
         return "ativos" if act.running > 1 else "ativo"
     if act.state in WAITING:
@@ -228,7 +228,8 @@ def agent_tooltip(a, act: AgentActivity) -> str:
     """Tooltip do logo: conexao numa linha, atividade comprovada e de onde veio cada numero."""
     hb = "nunca" if act.last_heartbeat is None else dt.datetime.fromtimestamp(act.last_heartbeat).strftime("%H:%M:%S")
     return "\n".join([f"{a.name} — conexão: {LEVEL_NAME[a.level]} ({a.label})",
-                      f"atividade: {act.state.value} — {ACT_LABEL[act.state]}" + (f" · {act.running} em execução" if act.running else ""),
+                      f"atividade: {act.state.value} — {act.word() or ACT_LABEL[act.state]}"
+                      + (f" · {act.running} em execução" if act.running else ""),
                       *act.lines, f"último heartbeat: {hb}", "clique para abrir o painel"])
 
 
@@ -1680,7 +1681,7 @@ class Bar(QWidget):
         act = act.aged(self.wall() if now is None else now, STALE_S)
         self.icons[a.name].set_state(a.level, act.state)
         t_now = self.wall() if now is None else now
-        self._executed[a.name] = (ACT_LABEL[act.state] + (f" · {act.running} em execução" if act.running else "")
+        self._executed[a.name] = ((act.word() or ACT_LABEL[act.state]) + (f" · {act.running} em execução" if act.running else "")
                                   + (f" · última leitura há {ago(t_now - act.at)}" if act.state is Activity.STALE and act.at else ""))
         self.details.roles_card.set_executed(self._executed)                     # medido agora; separado do papel declarado
         if act.state in SPINNING:
