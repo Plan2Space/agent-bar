@@ -266,6 +266,11 @@ class BackgroundCache:
             self._asked += 1
 
     @property
+    def running(self) -> bool:
+        with self._lock:
+            return self._running
+
+    @property
     def pending(self) -> bool:
         """Há leitura em andamento, ou a que está na mão não vale mais."""
         with self._lock:
@@ -537,7 +542,8 @@ def collect_snapshot(procs_fn=list_processes, gh=run_gh, cache: GithubCache | No
     if pr_queue.error and not pr_queue.rows:
         approvals = ApprovalBoard(error=pr_queue.error)                          # fila não lida: não vira "0 pendentes" nem entra no cache
     elif approval_cache:
-        approvals = approval_cache.get("approvals:" + ",".join(f"{a}#{b}" for a, b in refs), afetch)
+        key = f"approvals:{pr_queue.synced}:" + ",".join(f"{a}#{b}" for a, b in refs)
+        approvals = approval_cache.get(key, afetch)
     else:
         approvals = _isolated("aprovações", afetch, lambda why: ApprovalBoard(error=why))
     ollama = _isolated("Ollama", lambda: collect_ollama(procs), lambda why: AgentStatus("Ollama", Level.YELLOW, UNREAD, why))

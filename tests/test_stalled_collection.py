@@ -23,9 +23,9 @@ from agent_bar import window as W
 from agent_bar.activity import SPINNING, WAITING, Activity
 from agent_bar.core import Worker
 from agent_bar.inbox import human_inbox
-from agent_bar.models import AgentStatus, Level
+from agent_bar.models import AgentStatus, Level, PrQueue, PrRow
 from tests.test_agent_bar import gui  # noqa: F401
-from tests.test_bar_narrow_live import NOW, _crowd, _flush, _session, fixed_clock  # noqa: F401
+from tests.test_bar_narrow_live import NOW, _crowd, _flush, _resize_screen, _session, fixed_clock  # noqa: F401
 
 OLLAMA = AgentStatus("Ollama", Level.GRAY, "desligado", "sonda falsa do teste")
 
@@ -248,3 +248,72 @@ def test_changing_a_preference_while_stalled_brings_nothing_back(gui, monkeypatc
         assert "vencida" in bar.resources._text and "%" not in bar.resources._text
         assert [c.view.state for c in bar.session_chips.values()] == [Activity.STALE]
         assert bar.details.resources_panel._last_args[:2] == (None, None)
+
+
+def test_the_session_clocks_of_the_panel_stop_at_the_last_reading(gui, monkeypatch, tmp_path):  # noqa: F811
+    bar, app, _ = gui
+    session = _session(started=NOW.timestamp() - 600)
+    monkeypatch.setattr(W, "views_from_p2s", lambda *_a, **_k: [session])
+    bar.on_snapshot(_crowd(monkeypatch, tmp_path, [session]))
+    bar.show()
+    _flush(app)
+    for seconds in (120, 3600):
+        _stall(bar, monkeypatch, seconds)
+        title = bar.details.sessions_panel.cards["s1"].title.text()
+        assert "10:00" in title, (seconds, title)
+
+
+def _cached_cycle(worker, gh=_offline_gh):
+    return col.collect_snapshot(procs_fn=lambda: [], gh=gh, now=NOW, cache=worker._cache, backlog_cache=worker._backlog,
+                                queue_cache=worker._queue, approval_cache=worker._approvals)
+
+
+def _caches(worker):
+    return (worker._cache, worker._backlog, worker._queue, worker._approvals)
+
+
+def test_a_queue_that_failed_does_not_leave_github_being_read_forever(no_machine):
+    worker = Worker(cfg.Settings())
+    for cache in _caches(worker):
+        cache.spawn = lambda fn: fn()
+    for _ in range(3):
+        snap = _cached_cycle(worker)
+    assert snap.pr_queue.error and not worker.github_pending()
+
+
+def test_approvals_are_read_again_when_the_queue_is(no_machine, monkeypatch):
+    head = ["AAA"]
+    monkeypatch.setattr(col, "collect_org_pr_queue",
+                        lambda *_a, **_k: PrQueue(rows=[PrRow(1, "t", "u", "aguarda", "o/r", head=head[0])], synced=head[0]))
+    monkeypatch.setattr(col, "collect_github_status", lambda *_a, **_k: AgentStatus("GitHub", Level.GREEN, "ok", ""))
+    monkeypatch.setattr(col, "_approvals_for", lambda queue, *_a, **_k: f"aprovações de {queue.rows[0].head}")
+    worker = Worker(cfg.Settings())
+    jobs: list = []
+    for cache in _caches(worker):
+        cache.spawn = jobs.append
+
+    def cycles(n: int):
+        for _ in range(n):
+            snap = _cached_cycle(worker)
+            while jobs:
+                jobs.pop(0)()
+        return snap
+
+    assert cycles(4).approvals == "aprovações de AAA"
+    head[0] = "BBB"                                                              # a mesma PR, com commit novo
+    worker.refresh(force=True)
+    assert cycles(4).approvals == "aprovações de BBB"
+
+
+@pytest.mark.parametrize("width", [480, 600, 864])
+def test_a_stopped_bar_still_fits_the_monitor(gui, monkeypatch, tmp_path, width):  # noqa: F811
+    bar, app, _ = gui
+    _live_bar(bar, app, monkeypatch, tmp_path)
+    _resize_screen(bar, app, monkeypatch, width)
+    _stall(bar, monkeypatch, 120)
+    _flush(app)
+    assert bar.width() <= width, (bar.width(), bar.stale_note.text())
+    assert bar.stale_note.isVisibleTo(bar) and "coleta parada há 2 min" in bar.stale_note.toolTip().lower()
+    _resize_screen(bar, app, monkeypatch, 3840)
+    _stall(bar, monkeypatch, 120)
+    assert bar.stale_note.text() == "coleta parada há 2 min"                       # com espaço, o texto inteiro volta

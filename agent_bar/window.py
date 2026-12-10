@@ -1128,7 +1128,7 @@ class Details(QWidget):
         if not text or s is None:
             return
         views = views_from_p2s(s.p2s, heartbeats=getattr(s, "heartbeats", None))
-        self.sessions_panel.set_views([stalled_view(v) for v in views])
+        self.sessions_panel.set_views([stalled_view(v) for v in views], self.bar._read_wall)   # cronômetro parado na leitura
         self.resources_panel.set_resources(None, None, time.monotonic())
         self.locks_card.set_locks(None)                                          # lock e fila de antes não valem como estado de agora
         self.queues_card.set_queues(None)
@@ -1322,7 +1322,7 @@ class Bar(QWidget):
     # agente ocioso saem antes de sessao, executor e progresso de render. O bloco de progresso sai antes das duas pilulas:
     # elas dividem uma coluna, entao tirar so a sessao pode nao liberar largura nenhuma.
     WIDTH_STEPS = ("badge", "brand", "prs", "strip", "idle", "spacing", "extra", "idle_agents", "logo", "resources",
-                   "short_flow", "one_chip", "progress", "sessions", "executors")
+                   "short_flow", "one_chip", "progress", "sessions", "executors", "short_note")
     LIVE_STEPS = ("short_flow", "one_chip", "progress", "sessions", "executors")     # escondem ou encurtam o vivo
     SHED_ORDER = ("prs", "strip", "resources", "progress", "sessions", "executors")  # grupos que viram "+N"; o resto so encurta
     SHED_NAMES = {"prs": "PRs", "strip": "resumo de sessões", "resources": "recursos", "progress": "progresso do workflow",
@@ -1748,11 +1748,15 @@ class Bar(QWidget):
         """"coleta parada há X" enquanto estiver parada; vazio com a coleta em dia."""
         return f"coleta parada há {ago(self.monotonic() - self._read_at)}" if self._stalled else ""
 
+    def _sync_stale_note(self) -> None:
+        self.stale_note.setText("⚠" if "short_note" in getattr(self, "_compact", ()) else self.stalled_text())
+
     def _show_stalled(self) -> None:
         """A coleta parou: a tela diz isso, em vez de seguir com ponto verde, cronômetro correndo e número velho."""
         self._stalled = True
         text = self.stalled_text()
-        self.stale_note.setText(text)
+        self._sync_stale_note()
+        self.stale_note.setToolTip(f"{text.capitalize()}. O que está na barra é a última leitura.")
         self.stale_note.setVisible(not self.settings.minimized)
         if self.snap is not None:
             for a in [*self.snap.agents(), *self.snap.local_agents()]:
@@ -1930,6 +1934,8 @@ class Bar(QWidget):
         self.layout().setSpacing(8 if tight else 14)
         self.layout().setContentsMargins(12 if tight else 20, BAR_PAD_V, 12 if tight else 18, BAR_PAD_V)
         self.workflow.set_short("short_flow" in self._compact)
+        if getattr(self, "_stalled", False):
+            self._sync_stale_note()
         self._sync_badge()
 
     def _is_idle(self, name: str) -> bool:
