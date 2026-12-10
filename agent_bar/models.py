@@ -7,7 +7,7 @@ from enum import Enum
 from agent_bar.approvals import ApprovalBoard
 from agent_bar.benchmark import BenchmarkView
 from agent_bar.observability import Observation
-from agent_bar.runs import RunsView
+from agent_bar.runs import RunsView, per_root
 
 
 class Level(str, Enum):
@@ -144,7 +144,7 @@ class Snapshot:
                  f"mensagens: {self.observation.messages_status}",
                  f"execucoes do motor: {self.runs.state} ({self.runs.reason})"]
         rows += [f"  {r.run_id} {r.status} verdict={r.verdict or 'sem relatorio'} visual={r.visual_verdict or '?'} HEAD={r.engine_commit[:12] or '?'}"
-                 + (f" problemas: {'; '.join(r.problems)}" if r.problems else " evidencia conferida (sha256)") for r in self.runs.runs[:5]]
+                 + (f" problemas: {'; '.join(r.problems)}" if r.problems else " evidencia conferida (sha256)") for r in per_root(self.runs.runs, 5)]
         rows += [f"benchmark: {self.benchmark.state} ({self.benchmark.reason}; commit de origem {self.benchmark.origin_commit or 'nao informado'})"]
         rows += [f"  {b.backend}: sucesso {b.success}/{b.runs} visiveis {b.visible_pass} ocultos {b.hidden_pass} recomendacao {b.recommendation}"
                  f" result.json lidos {len(b.results)}" + (f" problemas: {'; '.join(b.problems)}" if b.problems else "") for b in self.benchmark.backends]

@@ -13,11 +13,12 @@ import hashlib
 import json
 import os
 import re
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from agent_bar.trace_view import SPANS_FILE, read_engine_spans
+from agent_bar.trace_view import SPANS_FILE, STALE_S, read_engine_spans
 
 SUPPORTED_MAJOR = "1"
 _SHA_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -91,6 +92,7 @@ class RunView:
     continuity: Continuity | None = None                        # so no C4 v2; v1 = "nao medida"
     plan_override: bool | None = None                           # execucao com plano forcado (ex.: erro de planner injetado)
     spans: list = field(default_factory=list)                   # spans.jsonl do motor (MC-12), lido no worker; vazio = nao medido
+    root: str = ""                                              # pasta configurada de onde a execucao veio
 
     @property
     def duration_s(self) -> int | None:
@@ -127,8 +129,8 @@ def _sha256(path: Path) -> str:
     with path.open("rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
-    if len(_HASH_CACHE) > 512:
-        _HASH_CACHE.clear()
+    while len(_HASH_CACHE) >= 512:                      # sai o mais antigo; limpar tudo faria re-hashear em todo ciclo
+        del _HASH_CACHE[next(iter(_HASH_CACHE))]
     _HASH_CACHE[key] = h.hexdigest()
     return _HASH_CACHE[key]
 
@@ -276,42 +278,74 @@ def _run_dirs(root: Path) -> list[Path]:
     return dirs
 
 
-def _order(r: RunView) -> tuple:
-    return (r.status == "SEM_MANIFESTO", r.started_at, r.run_id)      # em andamento (so spans) primeiro: nunca cortado pelo limite
+def _epoch(text: object) -> float:
+    t = _iso(text)
+    if t is None:
+        return 0.0
+    return (t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)).timestamp()
 
 
-def collect_runs(roots: Path | Sequence[Path] | None, limit: int = 10) -> RunsView:
+def _peek(run_dir: Path, now: float) -> tuple[bool, float, str]:
+    """Chave de ordem BARATA, sem conferir sha256: (ainda gravando, início, pasta). Só quem entra na lista é lido por inteiro.
+    Sem manifesto, "ainda gravando" exige spans.jsonl recente: uma execução interrompida volta para a ordem de data."""
+    mpath = _manifest_path(run_dir)
+    if mpath.exists():
+        return (False, _epoch((_read_json(mpath) or {}).get("started_at")), run_dir.name)
+    spans = read_engine_spans(run_dir)
+    touched = spans.mtime.timestamp() if spans.mtime else 0.0
+    return (now - touched <= STALE_S, _epoch(spans[0]["start"]) if spans else touched, run_dir.name)
+
+
+def per_root(runs: Sequence[RunView], n: int) -> list[RunView]:
+    """As `n` primeiras de CADA pasta, na ordem da lista: uma pasta com execuções mais novas não tira as de outra da tela."""
+    count: dict[str, int] = {}
+    out = []
+    for r in runs:
+        count[r.root] = count.get(r.root, 0) + 1
+        if count[r.root] <= n:
+            out.append(r)
+    return out
+
+
+def collect_runs(roots: Path | Sequence[Path] | None, limit: int = 10, *, now: float | None = None) -> RunsView:
     """Até `limit` execuções POR raiz (uma raiz nova nunca empurra para fora o que já era lido de outra), ordenadas juntas."""
     roots = [roots] if isinstance(roots, Path) else list(roots or [])
     if not roots:
         return RunsView("sem_fonte", "AGENT_BAR_RUNS_DIR nao configurado: nenhuma execucao do motor e exibida")
+    now = time.time() if now is None else now
     source = "; ".join(str(r) for r in roots)
-    seen: set[Path] = set()
-    shown: list[RunView] = []
+    counted: set[Path] = set()
+    listed: set[Path] = set()                                        # raizes sobrepostas: cada execucao uma vez
+    chosen: list[tuple[tuple[bool, float, str], str, Path]] = []
     problems: list[str] = []
-    total = 0
+    empty: list[str] = []
     for root in roots:
         if not root.is_dir():
             problems.append(f"pasta de execucoes nao existe: {root}")
             continue
         try:
-            fresh = []
-            for d in _run_dirs(root):
-                key = d.resolve()
-                if key not in seen:                                  # raizes sobrepostas: cada execucao uma vez
-                    seen.add(key)
-                    fresh.append(d)
+            found = {d.resolve(): d for d in _run_dirs(root)}
         except OSError as exc:
             problems.append(f"pasta de execucoes ilegivel: {root} ({type(exc).__name__})")
             continue
-        found = sorted((read_run(d) for d in fresh), key=_order, reverse=True)
-        total += len(found)
-        shown += found[:limit]
-    if not shown:
-        empty = f"nenhuma execucao com run_manifest.json/manifest.json/spans.jsonl em {source}"
-        return RunsView("sem_dados", "; ".join(problems) or empty, source)
-    shown.sort(key=_order, reverse=True)
-    for r in shown:                                                  # spans so das execucoes exibidas (no worker, nunca na GUI)
-        r.spans = read_engine_spans(r.dir)
-    reason = " · ".join([f"{total} execucao(oes) lida(s) de {source}", *problems])
+        if not found:
+            empty.append(str(root))
+        counted.update(found)
+        keyed = sorted(((_peek(d, now), key, d) for key, d in found.items() if key not in listed), reverse=True)
+        for peek, key, d in keyed[:limit]:
+            listed.add(key)
+            chosen.append((peek, str(root), d))
+    if not chosen:
+        if empty:
+            problems.append(f"nenhuma execucao com run_manifest.json/manifest.json/spans.jsonl em {'; '.join(empty)}")
+        return RunsView("sem_dados", "; ".join(problems), source)
+    shown = []
+    for _peeked, root_name, d in sorted(chosen, key=lambda c: c[0], reverse=True):
+        r = read_run(d)
+        r.root = root_name
+        r.spans = read_engine_spans(r.dir)                           # spans so das execucoes listadas (no worker, nunca na GUI)
+        if not r.started_at and r.spans:
+            r.started_at = r.spans[0]["start"]
+        shown.append(r)
+    reason = " · ".join([f"{len(counted)} execucao(oes) lida(s) de {source}", *problems])
     return RunsView("lido", reason, source, shown)

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 
 from agent_bar import runs as rn
@@ -299,3 +300,63 @@ def test_no_root_at_all_is_sem_fonte_and_only_missing_roots_are_sem_dados(tmp_pa
     assert rn.collect_runs([]).state == "sem_fonte"
     view = rn.collect_runs([tmp_path / "x", tmp_path / "y"])
     assert view.state == "sem_dados" and str(tmp_path / "x") in view.reason and str(tmp_path / "y") in view.reason
+
+
+def _spans_only(root: Path, run_id: str, *, started: str, age_s: float = 0.0) -> Path:
+    """Execucao sem manifesto: so um span aberto; `age_s` envelhece o arquivo."""
+    d = root / run_id
+    d.mkdir(parents=True)
+    f = d / "spans.jsonl"
+    f.write_text(json.dumps({"schema": "p2s_span/1.0", "event": "span_started", "span_id": "s1", "stage": "run", "name": "render",
+                             "start_ts": started}) + "\n", encoding="utf-8")
+    t = f.stat().st_mtime - age_s
+    os.utime(f, (t, t))
+    return d
+
+
+def test_an_interrupted_run_does_not_stay_on_top_of_newer_finished_ones(tmp_path):
+    _spans_only(tmp_path, "interrupted", started="2026-11-19T10:00:00Z", age_s=3600)
+    make_run(tmp_path, "newer-done", started="2026-11-20T10:00:00Z")
+    assert [r.run_id for r in rn.collect_runs(tmp_path).runs] == ["newer-done", "interrupted"]
+
+
+def test_a_run_still_writing_comes_first_across_folders(tmp_path):
+    make_run(tmp_path / "a", "done", started="2026-11-30T10:00:00Z")
+    _spans_only(tmp_path / "b", "writing", started="2026-11-01T10:00:00Z")
+    assert [r.run_id for r in rn.collect_runs([tmp_path / "a", tmp_path / "b"]).runs] == ["writing", "done"]
+
+
+def test_only_the_runs_that_will_be_listed_are_read_and_hashed(tmp_path, monkeypatch):
+    for i in range(15):
+        make_run(tmp_path, f"done-{i:02d}", started=f"2026-11-20T10:{i:02d}:00Z")
+    read = []
+    real = rn.read_run
+    monkeypatch.setattr(rn, "read_run", lambda d: read.append(d.name) or real(d))
+    view = rn.collect_runs(tmp_path)
+    assert len(read) == 10 and sorted(read) == [f"done-{i:02d}" for i in range(5, 15)]
+    assert view.reason.startswith("15 ")
+
+
+def test_a_run_cut_by_one_root_limit_still_appears_through_an_overlapping_root(tmp_path):
+    make_run(tmp_path / "all", "newer", started="2026-11-20T11:00:00Z")
+    make_run(tmp_path / "all" / "room", "older", started="2026-11-20T10:00:00Z")
+    view = rn.collect_runs([tmp_path / "all", tmp_path / "all" / "room"], limit=1)
+    assert [r.run_id for r in view.runs] == ["newer", "older"] and view.reason.startswith("2 ")
+
+
+def test_an_empty_root_is_named_next_to_a_missing_one(tmp_path):
+    (tmp_path / "empty").mkdir()
+    view = rn.collect_runs([tmp_path / "empty", tmp_path / "gone"])
+    assert view.state == "sem_dados" and str(tmp_path / "empty") in view.reason and str(tmp_path / "gone") in view.reason
+
+
+def test_the_card_keeps_showing_the_runs_of_a_folder_when_another_has_only_newer_ones(gui, tmp_path):  # noqa: F811
+    bar, app, tmp = gui
+    for i in range(7):
+        make_run(tmp_path / "evidence", f"evid-{i}", started=f"2026-11-20T10:{i:02d}:00Z")
+        make_run(tmp_path / "engine", f"engine-{i}", started=f"2026-12-01T10:{i:02d}:00Z")
+    s = snap(tmp)
+    s.runs = rn.collect_runs([tmp_path / "evidence", tmp_path / "engine"])
+    text = _full(bar, s).cards["runs"].text()
+    for prefix in ("evid", "engine"):
+        assert all(f"<b>{prefix}-{i}</b>" in text for i in range(1, 7)) and f"<b>{prefix}-0</b>" not in text   # 6 por pasta
