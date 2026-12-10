@@ -49,7 +49,7 @@ def code_majors() -> dict[str, dict[str, set[str]]]:
     from agent_bar import runs
     from agent_bar.platform import contracts as pc
     return {
-        "plan2space/P2S-CONTRACTS-v1.md": {"C3": {runs.SUPPORTED_MAJOR}, "C4": set(runs.GEOMETRY_MAJORS)},
+        "plan2space/P2S-CONTRACTS-v1.md": {"C3": {runs.SUPPORTED_MAJOR}, "C4": set(runs.GEOMETRY_MAJORS), "C13": {runs.RENDER_MAJOR}},
         "agent-bar/P2S-STUDIO-MULTI-AGENT-PLATFORM.md": {
             name: {s["$id"].rsplit(".v", 1)[1]} for name, s in pc.SCHEMAS.items()},
     }

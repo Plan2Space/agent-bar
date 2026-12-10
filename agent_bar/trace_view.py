@@ -44,6 +44,7 @@ class SpanSet(list):
     """Lista de spans + o que o leitor sabe sobre o arquivo: quantos foram cortados e quando foi gravado pela última vez."""
     dropped: int = 0
     mtime: dt.datetime | None = None
+    alive: bool = False                        # um processo do motor trabalha nesta execução: arquivo parado não é fim
 
 
 def _txt(v: object) -> str | None:
@@ -144,7 +145,8 @@ def build_waterfall(spans: list[dict[str, Any]], now: dt.datetime, *, runtime: b
     summ = _summary(spans)
     t0 = min(_ts(s["start"]).timestamp() for s in spans)                      # type: ignore[union-attr]
     last_seen = max([s["seen"] for s in spans] + ([spans.mtime] if getattr(spans, "mtime", None) else []))
-    stale_run = False if runtime else (now - last_seen).total_seconds() > STALE_S     # EventStore: nao ha arquivo que "parou"
+    alive = runtime or getattr(spans, "alive", False)                          # EventStore: nao ha arquivo que "parou"
+    stale_run = False if alive else (now - last_seen).total_seconds() > STALE_S
     ends = [_ts(s["end"]).timestamp() for s in spans if s.get("end")]         # type: ignore[union-attr]
     t1 = max(ends) if ends else None
     span_s = (t1 - t0) if t1 is not None else None

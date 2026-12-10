@@ -185,7 +185,8 @@ def evidence_for(repo: str, head_sha: str, runs) -> tuple[bool | None, str]:
     """Motor: precisa de uma execucao neste HEAD, PASS e sem problema. Outros repos: nao se aplica (vale o CI), escrito assim."""
     if repo != ENGINE_REPO:
         return None, "evidência de execução não se aplica a este repo (sem motor): vale o CI do HEAD"
-    at_head = [r for r in (getattr(runs, "runs", None) or []) if r.engine_commit == head_sha]
+    at_head = [r for r in (getattr(runs, "runs", None) or [])                  # um render PASS não valida a construção
+               if r.engine_commit == head_sha and getattr(r, "kind", "build") == "build"]
     if not at_head:
         return False, f"sem evidência: nenhuma execução do motor no HEAD {head_sha[:12]}"
     good = [r for r in at_head if r.verdict == "PASS" and not r.problems]

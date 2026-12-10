@@ -5,11 +5,11 @@
  "consumes": [
   {
    "spec": "plan2space/P2S-CONTRACTS-v1.md",
-   "version": "2.3.0",
+   "version": "2.17.0",
    "ref": "main",
-   "commit": "7ae2341eb85dc1ef4220aa31752f48fd6d837354",
-   "sha256": "495527540eab9788da2e41efdabb22446ec14a195995ef440a872f88de5c8b30",
-   "contracts": {"C3": "1", "C4": "2"},
+   "commit": "460daf17b882bef3163a62fb97de3f69354d0345",
+   "sha256": "4f1788149ffb5057b9e3ec38c2815b8432e61eb5e4f6243f700dff48d5ec366f",
+   "contracts": {"C3": "1", "C4": "2", "C13": "1"},
    "reader": "agent_bar/runs.py",
    "compat": "MAJOR igual e aceito pelo codigo; MINOR/PATCH novo e aditivo (campo desconhecido e ignorado)"
   },

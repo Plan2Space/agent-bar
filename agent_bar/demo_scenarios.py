@@ -194,7 +194,7 @@ def _render_spans(run_dir: Path, now: dt.datetime, total: int = 8, done: int = 5
 def scenario_e(now: dt.datetime, now_s: float, tmp: Path) -> Snapshot:
     t = now.timestamp()
     run_dir = tmp / "demo-e-run"
-    run = RunView("demo-e-run (DEMONSTRAÇÃO)", "SEM_MANIFESTO", run_dir, started_at=_iso(now - dt.timedelta(minutes=6)),
+    run = RunView("demo-e-run (DEMONSTRAÇÃO)", "EM_ANDAMENTO", run_dir, started_at=_iso(now - dt.timedelta(minutes=6)),
                   spans=_render_spans(run_dir, now), problems=["DEMONSTRAÇÃO: fixture sintética"])
     hbs = {"demo-e-render": _hb("demo-e-render", "Render", Activity.RUNNING, now, started_min=6, agents=["claude"],
                                 current_task="render por câmera (DEMONSTRAÇÃO)", progress_current=5, progress_total=8,
