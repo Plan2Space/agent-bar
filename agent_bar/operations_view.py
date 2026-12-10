@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 from agent_bar.approvals import ApprovalBoard, PrApproval, approvers_text
 from agent_bar.benchmark import BenchmarkView
 from agent_bar.observability import Observation
-from agent_bar.runs import RunsView
+from agent_bar.runs import RunsView, per_root
 from agent_bar.trace_view import build_waterfall, waterfall_html
 
 
@@ -280,7 +280,7 @@ class OperationsView(QWidget):
             self.cards["runs"].setText(f"<b>{tag}</b><br>{_clean(v.reason)}")
             return
         rows = [f"<span style='color:#9aa5b5'>{_clean(v.reason)} · lido não comprova produção</span>"]
-        for r in v.runs[:6]:
+        for r in per_root(v.runs, 6):
             color = "#3ddc84" if r.verdict == "PASS" and not r.problems else "#ff6b6d" if r.verdict in ("FAIL", "BLOCKED") or r.status not in ("OK", "?") else "#ffc233"
             links = " ".join(f"<a href=\"{path.as_uri()}\" style='color:#8fb4ff'>{_clean(name)}</a>" for name, path in r.report_paths.items())
             dur = "" if r.duration_s is None else f" · {r.duration_s}s"
