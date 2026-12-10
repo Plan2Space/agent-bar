@@ -1099,7 +1099,7 @@ class Details(QWidget):
         self.queues_card.set_queues(getattr(s, "queues", None))
         read = dt.datetime.fromtimestamp(self.bar._read_wall, dt.timezone.utc)      # hora da leitura, não a do redesenho
         self.summary.setText(summary_html(s.p2s, s.pr_queue, updated=read))
-        self.sessions_panel.error = s.p2s.error or ""                            # lista vazia por falha não é "nenhuma sessão"
+        self.sessions_panel.error = getattr(s.p2s, "error", None) or ""                            # lista vazia por falha não é "nenhuma sessão"
         self.sessions_panel.set_views(views_from_p2s(s.p2s, heartbeats=getattr(s, "heartbeats", None)))
         self.resources_panel.set_resources(getattr(s, "host", None), getattr(s, "gpu", None), time.monotonic())
         self.backlog.setText(board_html(s.board))
