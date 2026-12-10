@@ -70,7 +70,7 @@ class Worker(QObject):
 
     def github_pending(self) -> bool:
         """Alguma leitura do GitHub ainda não voltou."""
-        return any(c.pending for c in (self._cache, self._backlog, self._queue))
+        return any(c.pending for c in (self._cache, self._backlog, self._queue, self._approvals))
 
     def refresh(self, force: bool = False) -> None:
         if force:
