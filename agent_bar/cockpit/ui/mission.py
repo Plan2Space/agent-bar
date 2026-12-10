@@ -705,10 +705,11 @@ class ChipModel:
     state: Activity
 
 
-def session_chip_model(v: SessionView, now: float, max_chars: int = 44) -> ChipModel:
+def session_chip_model(v: SessionView, now: float | None, max_chars: int = 44) -> ChipModel:
+    """`now=None`: o relógio ainda não foi lido."""
     st = effective_state(v)
-    elapsed = session_elapsed(v, now)
-    elapsed = elapsed if v.started is not None else "—"                       # sem início real: "—", nunca um relógio inventado
+    known = v.started is not None and now is not None
+    elapsed = session_elapsed(v, now) if known else "—"                       # sem início ou sem relógio: "—", nunca "0s"
     text = f"{v.name} {elapsed}"
     if len(text) > max_chars:                                                 # encurta o nome, nunca o tempo
         keep = max(3, max_chars - len(elapsed) - 2)
@@ -768,13 +769,13 @@ class SessionChip(QWidget):
         self.view = view
         self.on_dark = on_dark
         self.on_click = on_click
-        self.model = session_chip_model(view, 0.0)
+        self.model = session_chip_model(view, None)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFixedHeight(26)
         _themed(self)
-        self.tick(0.0)
+        self.tick(None)
 
-    def tick(self, now: float) -> None:
+    def tick(self, now: float | None) -> None:
         self.model = session_chip_model(self.view, now)
         self.setToolTip(self.model.tooltip)
         self.setFixedWidth(self.fontMetrics().horizontalAdvance(self.model.text) + 44)

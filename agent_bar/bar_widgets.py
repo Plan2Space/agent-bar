@@ -98,6 +98,10 @@ class ResourceStack(QWidget):
             self._short = on
             self._apply_rows()
 
+    def hidden_names(self) -> list[str]:
+        """Linhas que a versão curta deixou de fora."""
+        return [name.text() for _icon, name, _value in self._cells[ROWS_PER_COLUMN:self._count]] if self._short else []
+
     def _apply_rows(self) -> None:
         shown = min(self._count, ROWS_PER_COLUMN) if self._short else self._count
         for i, cell in enumerate(self._cells):

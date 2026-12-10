@@ -100,6 +100,7 @@ BTN_CSS = ("QPushButton{background:#2a2a30;color:#ddd;border:0;border-radius:6px
 AGENT_COLOR = {"Claude": "#d97757", "GitHub": "#e6e6e6", "Ollama": "steelblue", "Codex": "mediumpurple"}
 BAR_W = 640
 BAR_H = 78                                                                       # cabem 5 linhas de recursos empilhados
+BAR_PAD_V = 4                                                                    # folga de cima e de baixo: em Segoe UI as 5 linhas pedem 70
 SCREEN_MARGIN = 40                                                               # a barra nunca passa disto da largura do monitor
 ENGINE_MAX = 2                                                                   # chips do motor na faixa; o resto vira +N
 TIMER_CSS = f"color:{COLORS[Level.GRAY]};font-size:9px"
@@ -1127,7 +1128,7 @@ class Bar(QWidget):
         self.engine_chips: dict[str, EngineChip] = {}
         self.session_chips: dict[str, SessionChip] = {}
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(20, 6, 18, 6)
+        lay.setContentsMargins(20, BAR_PAD_V, 18, BAR_PAD_V)
         lay.setSpacing(14)
         self.brand = BrandBlock()                                                # marca do produto (asset local), antes dos agentes
         lay.addWidget(self.brand)
@@ -1273,13 +1274,14 @@ class Bar(QWidget):
         return lp.effective(self.settings)
 
     # Falta de largura (MC-R21): do que menos importa para o que mais importa. O parado cede antes do vivo: texto da marca e
-    # agente ocioso saem antes de sessao, executor e progresso de render.
+    # agente ocioso saem antes de sessao, executor e progresso de render. O bloco de progresso sai antes das duas pilulas:
+    # elas dividem uma coluna, entao tirar so a sessao pode nao liberar largura nenhuma.
     WIDTH_STEPS = ("badge", "brand", "prs", "strip", "idle", "spacing", "extra", "idle_agents", "logo", "resources",
-                   "short_flow", "one_chip", "sessions", "executors")
-    LIVE_STEPS = ("short_flow", "one_chip", "sessions", "executors")        # escondem ou encurtam o vivo
-    RESOURCE_STEPS = ("extra", "resources")                                  # encolhem ou escondem as medidas da máquina
-    SHED_ORDER = ("prs", "strip", "resources", "sessions", "executors")  # grupos que viram "+N"; o resto so encurta
-    SHED_NAMES = {"strip": "resumo de sessões"}
+                   "short_flow", "one_chip", "progress", "sessions", "executors")
+    LIVE_STEPS = ("short_flow", "one_chip", "progress", "sessions", "executors")     # escondem ou encurtam o vivo
+    SHED_ORDER = ("prs", "strip", "resources", "progress", "sessions", "executors")  # grupos que viram "+N"; o resto so encurta
+    SHED_NAMES = {"prs": "PRs", "strip": "resumo de sessões", "resources": "recursos", "progress": "progresso do workflow",
+                  "sessions": "sessões", "executors": "executores"}
 
     def _shown(self) -> dict[str, bool]:
         """O que aparece AGORA: as preferencias menos o que foi omitido por falta de largura (MC-R21), sem mexer nas preferencias."""
@@ -1746,9 +1748,8 @@ class Bar(QWidget):
                                    parent=self, on_dark=True)                     # a barra tem fundo escuro fixo
                 self.session_chips[r.id] = chip
                 self.sessions_box.addWidget(chip)
-            else:
-                chip.view = r
-                chip.tick(self.wall())
+            chip.view = r
+            chip.tick(self.wall())                                               # o chip novo ja nasce com o tempo real
         self._more_sessions = extra
         self._layout_sessions()
 
@@ -1804,8 +1805,8 @@ class Bar(QWidget):
         self._shed = set()
         self._shed_agents = set()
         self._compact = set()
+        self._apply_compact()                                                    # antes: o "+N" lê as linhas já de volta
         self._apply_group_visibility()
-        self._apply_compact()
         key = self._fit_key(limit, cap)
         cached = getattr(self, "_fit_cache", None)
         if cached is not None and cached[0] == key:                              # mesma largura e conteúdo: mesmo corte
@@ -1821,7 +1822,7 @@ class Bar(QWidget):
         if manual:
             w = min(max(limit, hint), max(limit, cap))                           # esgotou o que da pra omitir: cresce em vez de cortar
         else:
-            w = min(max(BAR_W, hint), max(BAR_W, cap))
+            w = min(max(BAR_W, hint), cap)                                       # o piso de BAR_W nunca passa do monitor
         h = max(BAR_H, self.layout().minimumSize().height())                     # fonte ou escala maiores: a barra cresce
         if (w, h) != (self.width(), self.height()):
             self.layout().activate()                                             # minimo velho (grupos recem-omitidos) seguraria a janela larga demais
@@ -1843,7 +1844,7 @@ class Bar(QWidget):
         self.resources.set_short("extra" in self._compact)
         tight = "spacing" in self._compact
         self.layout().setSpacing(8 if tight else 14)
-        self.layout().setContentsMargins(12 if tight else 20, 6, 12 if tight else 18, 6)
+        self.layout().setContentsMargins(12 if tight else 20, BAR_PAD_V, 12 if tight else 18, BAR_PAD_V)
         self.workflow.set_short("short_flow" in self._compact)
         self._sync_badge()
 
@@ -1873,44 +1874,45 @@ class Bar(QWidget):
         return self.layout().sizeHint().width()
 
     def _shed_to(self, limit: int) -> None:
-        """Ate caber em `limit`, na ordem de WIDTH_STEPS; depois devolve o que voltou a caber, em tres niveis: o vivo,
-        depois os recursos, depois o parado. Um nivel so volta quando o anterior esta inteiro.
+        """Ate caber em `limit`. Uma regra so: corta na ordem de WIDTH_STEPS, e o que e parado ou medida da maquina nao
+        volta, mesmo que sobre espaco; por isso estreitar nunca faz nada disso reaparecer. So o vivo aproveita a sobra,
+        tentando nesta ordem: executor, sessao, progresso (que so volta com as duas pilulas), "+N" e etapa. As duas
+        pilulas dividem uma coluna, da largura da mais larga: quem sai primeiro e a pilula mais larga, seja qual for.
         Claude e GitHub (o icone), o botao Cockpit e a engrenagem nunca saem (o minimo irredutivel cabe em MIN_BAR_W)."""
         applied = []
         for step in self.WIDTH_STEPS:
             if self._needed_width() <= limit:
                 break
+            if step in self.SHED_ORDER and not self._hides(step):
+                continue
             self._set_step(step, True)
             applied.append(step)
         self._shed_agent_boxes(limit)
-        idle = [s for s in applied if s not in (*self.LIVE_STEPS, *self.RESOURCE_STEPS, "badge", "brand")]  # texto curto fica
-        for level, still_cut in ((self.LIVE_STEPS, self._live_cut), (self.RESOURCE_STEPS, self._resources_cut), (idle, None)):
-            for step in reversed(applied):
-                if step in level:
-                    self._try_restore(step, limit)
-            if still_cut and still_cut():
-                return
+        for step in reversed(applied):
+            if step not in self.LIVE_STEPS or (step == "progress" and self._shed & {"sessions", "executors"}):
+                continue
+            self._try_restore(step, limit)
+
+    def _hides(self, group: str) -> bool:
+        """O grupo tem algo à vista para esconder? Sem isso o corte não o aplica nem o conta no "+N". Medir a largura
+        antes e depois não serve: as duas pilulas dividem uma coluna, e tirar uma só pode não liberar nada."""
+        show = self._prefs().show
+        if group == "strip":
+            return show["sessions"]
+        if group == "resources":
+            return show["resources"] and getattr(self, "_resources_visible", False)
+        if group == "progress":
+            return show["executors"] and bool(self.workflow.text())
+        if group == "sessions":
+            return show["sessions"] and bool(self.session_chips)
+        if group == "executors":
+            return show["executors"] and bool(self.engine_chips)
+        return show[group]
 
     def _try_restore(self, step: str, limit: int) -> None:
         self._set_step(step, False)
         if self._needed_width() > limit:
             self._set_step(step, True)
-
-    def _live_cut(self) -> bool:
-        """Algo vivo esta fora ou encurtado agora (passo que nao escondeu nada nao conta)."""
-        sessions = len(self.session_chips) + getattr(self, "_more_sessions", 0)
-        if "sessions" in self._shed and sessions:
-            return True
-        if "executors" in self._shed and (self.engine_chips or self.workflow.text()):
-            return True
-        if any(not self._is_idle(n) for n in self._shed_agents):
-            return True
-        if "one_chip" in self._compact and (len(self.session_chips) > 1 or len(self.engine_chips) > 1):
-            return True
-        return "short_flow" in self._compact and bool(self.workflow.step.text())
-
-    def _resources_cut(self) -> bool:
-        return getattr(self, "_resources_visible", False) and ("resources" in self._shed or "extra" in self._compact)
 
     def _shed_agent_boxes(self, limit: int) -> None:
         """Tudo ja foi encurtado e ainda nao cabe (monitor muito estreito): omite os agentes locais, do ultimo para o primeiro,
@@ -1954,13 +1956,16 @@ class Bar(QWidget):
         self.engines_more.setText(f"+{len(extra)}" if extra else "")
         self.engines_more.setToolTip("\n".join(c.run.label for c in extra))
         self.engines_more.setVisible(bool(extra) and not mini and shown["executors"])
-        self.workflow.setVisible(bool(self.workflow.text()) and not mini and shown["executors"])
-        hidden = [k for k in self.SHED_ORDER if k in getattr(self, "_shed", ()) and self._prefs().show.get(k, True)]
-        hidden += [n for n in self.agent_boxes if n in getattr(self, "_shed_agents", ())]
-        self.shed_more.setText(f"+{len(hidden)}" if hidden else "")
+        self.workflow.setVisible(bool(self.workflow.text()) and not mini and shown["executors"] and "progress" not in shed)
+        hidden = [k for k in self.SHED_ORDER if k in shed and self._hides(k)]
+        hidden += [n for n in self.agent_boxes if n in getattr(self, "_shed_agents", ()) and self._prefs().show["agents"]]
         names = [self.SHED_NAMES.get(k, k) for k in hidden]
-        self.shed_more.setToolTip("Omitido por falta de largura: " + ", ".join(names) if hidden else "")
-        self.shed_more.setVisible(bool(hidden) and not mini)
+        rows = self.resources.hidden_names() if getattr(self, "_resources_visible", False) and shown["resources"] else []
+        if rows:                                                                  # a 2a coluna saiu: a barra avisa
+            names.append(f"parte dos recursos ({', '.join(rows)})")
+        self.shed_more.setText(f"+{len(names)}" if names else "")
+        self.shed_more.setToolTip("Fora da barra nesta largura: " + ", ".join(names) if names else "")
+        self.shed_more.setVisible(bool(names) and not mini)
 
     def _layout_engines(self) -> None:
         """No maximo ENGINE_MAX chips na faixa (o resto vira "+N" com a lista no tooltip); minimizado, nenhum."""
