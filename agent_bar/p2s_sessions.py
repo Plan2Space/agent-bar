@@ -120,6 +120,21 @@ def read_lock(f: Path) -> LockRow:
     return LockRow(name=f.name, holder=holder[:80], since=since, eta=kv.get("eta"))
 
 
+SKETCHUP_LOCK = "sketchup.lock"
+_ENGINE_WORDS = {"sketchup": "SketchUp aberto", "vray": "V-Ray rodando"}
+
+
+def undeclared_sketchup(view: P2SView, engines) -> str | None:
+    """SketchUp ou V-Ray vivo sem `sketchup.lock`: os dois fatos numa frase; None = não há conflito (ou há lock).
+    `engines` = activity.EngineRun vivos agora; None = tabela de processos não lida, e aí "livre" também não se afirma."""
+    if any(lk.name == SKETCHUP_LOCK for lk in view.locks):
+        return None
+    if engines is None:
+        return "sem lock declarado · processos não lidos"
+    alive = [f"{_ENGINE_WORDS[e.kind]}, PID {e.pid}" for e in engines if e.kind in _ENGINE_WORDS]
+    return " · ".join(["sem lock declarado", *alive]) if alive else None
+
+
 def collect_p2s(root: Path | None = None) -> P2SView:
     r = root or root_from_env()
     view = P2SView(root=str(r))
