@@ -1822,7 +1822,7 @@ class Bar(QWidget):
         if manual:
             w = min(max(limit, hint), max(limit, cap))                           # esgotou o que da pra omitir: cresce em vez de cortar
         else:
-            w = min(max(BAR_W, hint), max(BAR_W, cap))
+            w = min(max(BAR_W, hint), cap)                                       # o piso de BAR_W nunca passa do monitor
         h = max(BAR_H, self.layout().minimumSize().height())                     # fonte ou escala maiores: a barra cresce
         if (w, h) != (self.width(), self.height()):
             self.layout().activate()                                             # minimo velho (grupos recem-omitidos) seguraria a janela larga demais
@@ -1883,6 +1883,8 @@ class Bar(QWidget):
         for step in self.WIDTH_STEPS:
             if self._needed_width() <= limit:
                 break
+            if step in self.SHED_ORDER and not self._hides(step):
+                continue
             self._set_step(step, True)
             applied.append(step)
         self._shed_agent_boxes(limit)
@@ -1890,6 +1892,22 @@ class Bar(QWidget):
             if step not in self.LIVE_STEPS or (step == "progress" and self._shed & {"sessions", "executors"}):
                 continue
             self._try_restore(step, limit)
+
+    def _hides(self, group: str) -> bool:
+        """O grupo tem algo à vista para esconder? Sem isso o corte não o aplica nem o conta no "+N". Medir a largura
+        antes e depois não serve: as duas pilulas dividem uma coluna, e tirar uma só pode não liberar nada."""
+        show = self._prefs().show
+        if group == "strip":
+            return show["sessions"]
+        if group == "resources":
+            return show["resources"] and getattr(self, "_resources_visible", False)
+        if group == "progress":
+            return show["executors"] and bool(self.workflow.text())
+        if group == "sessions":
+            return show["sessions"] and bool(self.session_chips)
+        if group == "executors":
+            return show["executors"] and bool(self.engine_chips)
+        return show[group]
 
     def _try_restore(self, step: str, limit: int) -> None:
         self._set_step(step, False)
@@ -1939,16 +1957,14 @@ class Bar(QWidget):
         self.engines_more.setToolTip("\n".join(c.run.label for c in extra))
         self.engines_more.setVisible(bool(extra) and not mini and shown["executors"])
         self.workflow.setVisible(bool(self.workflow.text()) and not mini and shown["executors"] and "progress" not in shed)
-        wanted = self._prefs().show
-        hidden = [k for k in self.SHED_ORDER if k in shed and wanted.get(k, True)
-                  and (k != "progress" or (self.workflow.text() and wanted.get("executors", True)))]
-        hidden += [n for n in self.agent_boxes if n in getattr(self, "_shed_agents", ()) and wanted.get("agents", True)]
+        hidden = [k for k in self.SHED_ORDER if k in shed and self._hides(k)]
+        hidden += [n for n in self.agent_boxes if n in getattr(self, "_shed_agents", ()) and self._prefs().show["agents"]]
         names = [self.SHED_NAMES.get(k, k) for k in hidden]
         rows = self.resources.hidden_names() if getattr(self, "_resources_visible", False) and shown["resources"] else []
         if rows:                                                                  # a 2a coluna saiu: a barra avisa
             names.append(f"parte dos recursos ({', '.join(rows)})")
         self.shed_more.setText(f"+{len(names)}" if names else "")
-        self.shed_more.setToolTip("Omitido por falta de largura: " + ", ".join(names) if names else "")
+        self.shed_more.setToolTip("Fora da barra nesta largura: " + ", ".join(names) if names else "")
         self.shed_more.setVisible(bool(names) and not mini)
 
     def _layout_engines(self) -> None:

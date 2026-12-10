@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QDialog, QLabel
 from agent_bar import bar_widgets, session_views, trace_view
 from agent_bar import demo_scenarios as demo
 from agent_bar import geometry as geo
+from agent_bar import layout_prefs as lp
 from agent_bar import window as W
 from agent_bar.activity import Activity, EngineRun
 from agent_bar.bar_widgets import Featured, featured_workflow
@@ -29,6 +30,11 @@ SWEEP = range(480, 2400, 20)
 
 @pytest.fixture(autouse=True)
 def fixed_clock(monkeypatch):
+    fix_clock(monkeypatch)
+
+
+def fix_clock(monkeypatch) -> None:
+    """A barra no relógio do cenário de demonstração (outros arquivos de teste também usam)."""
     monkeypatch.setattr(W, "bar_sessions", lambda view, heartbeats=None: session_views.bar_sessions(view, NOW, heartbeats))
     monkeypatch.setattr(W, "featured_workflow", lambda runs, rows, _now: bar_widgets.featured_workflow(runs, rows, NOW))
     monkeypatch.setattr(W, "live_vray_mode", lambda runs, _now: trace_view.live_vray_mode(runs, NOW))
@@ -108,7 +114,8 @@ def test_idle_things_give_way_before_anything_alive(gui, monkeypatch, tmp_path):
                  and bar.engine_chips["vray"].isVisibleTo(bar) and bar.workflow.isVisibleTo(bar))
         idle = bar.brand.name.isVisibleTo(bar) or bar.sublabels["GitHub"].isVisibleTo(bar)
         seen.add((alive, idle))
-        assert bar.width() <= max(W.BAR_W, width - W.SCREEN_MARGIN), width           # nunca passa do monitor
+        assert bar.width() <= width, (width, bar.width())                             # nunca maior que o monitor
+        assert bar.width() <= max(width - W.SCREEN_MARGIN, bar.layout().minimumSize().width()), width
         assert bar.icons["GitHub"].isVisibleTo(bar) and bar.cockpit_btn.isVisibleTo(bar)
     assert (True, False) in seen          # há largura em que o parado já saiu e o vivo continua inteiro
     assert (False, True) not in seen      # e nunca o contrário
@@ -385,7 +392,8 @@ def test_without_a_workflow_the_mark_does_not_claim_one_was_left_out(gui, monkey
     cut = 0
     for width in range(2400, 350, -10):
         _resize_screen(bar, app, monkeypatch, width)
-        cut += "progress" in bar._shed                          # o passo de corte rodou mesmo sem haver o que cortar
+        cut += "sessions" in bar._shed                          # o corte passou do ponto em que o progresso sairia
+        assert "progress" not in bar._shed, width
         assert "progresso do workflow" not in bar.shed_more.toolTip(), width
         if bar.shed_more.text():
             assert bar.shed_more.text() == f"+{len(_omitted(bar))}", (width, bar.shed_more.toolTip())
@@ -440,3 +448,34 @@ def test_a_hidden_agents_group_is_not_counted_as_omitted_for_lack_of_room(gui, m
     monkeypatch.setattr(bar, "_prefs", lambda: prefs)
     bar._apply_group_visibility()
     assert "Ollama" not in bar.shed_more.toolTip() and "Codex" not in bar.shed_more.toolTip()
+
+
+@pytest.mark.parametrize("pref, never", [("sessions", {"resumo de sessões", "sessões"}), ("executors", {"executores", "progresso do workflow"}),
+                                         ("resources", {"recursos"}), ("prs", {"PRs"})])
+def test_a_group_switched_off_is_never_listed_as_left_out(gui, monkeypatch, tmp_path, pref, never):  # noqa: F811
+    bar, app, _ = gui
+    lp.set_mode(bar.settings, "custom", seed=True)
+    setattr(bar.settings, f"show_{pref}", False)
+    bar.apply_prefs()
+    _narrow(bar, app, monkeypatch, 3840, tmp_path, _crowd(monkeypatch, tmp_path, [_session()]))
+    assert bar._prefs().show[pref] is False
+    listed: set[str] = set()
+    for width in range(2400, 350, -10):
+        _resize_screen(bar, app, monkeypatch, width)
+        listed.update(_omitted(bar))
+        assert not set(_omitted(bar)) & never, (width, bar.shed_more.toolTip())
+    assert listed                                            # os outros grupos saíram e foram ditos
+
+
+def test_without_a_resource_reading_the_mark_never_lists_resources(gui, monkeypatch, tmp_path):  # noqa: F811
+    bar, app, _ = gui
+    snap = _crowd(monkeypatch, tmp_path, [_session()])
+    snap.host, snap.gpu, snap.queues = None, None, None
+    _narrow(bar, app, monkeypatch, 3840, tmp_path, snap)
+    assert not bar.resources.isVisibleTo(bar)
+    listed: set[str] = set()
+    for width in range(2400, 350, -10):
+        _resize_screen(bar, app, monkeypatch, width)
+        listed.update(_omitted(bar))
+        assert "resources" not in bar._shed and "recursos" not in bar.shed_more.toolTip(), width
+    assert listed
