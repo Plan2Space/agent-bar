@@ -937,9 +937,9 @@ def test_locks_card_states_free_busy_and_unread():
     from agent_bar.p2s_sessions import LockRow, P2SView
     from agent_bar.panel_cards import lock_states
     now = dt.datetime(2026, 12, 6, 12, 0, tzinfo=dt.timezone.utc)
-    free = {r[0]: r[1] for r in lock_states(P2SView(root="x"), now)}
+    free = {r[0]: r[1] for r in lock_states(P2SView(root="x"), now, [])}   # processos lidos, nenhum motor vivo
     assert free == {"SketchUp lock": "livre", "gpu.lock (V-Ray GPU)": "livre"}
-    busy = lock_states(P2SView(root="x", locks=[LockRow("sketchup.lock", "S1", now - dt.timedelta(minutes=5))]), now)
+    busy = lock_states(P2SView(root="x", locks=[LockRow("sketchup.lock", "S1", now - dt.timedelta(minutes=5))]), now, [])
     assert busy[0][1] == "ocupado" and "S1" in busy[0][2] and "5 min" in busy[0][2] and busy[1][1] == "livre"
     unread = lock_states(None, now)
     assert [r[1] for r in unread] == ["sem leitura", "sem leitura"]               # nunca "livre" sem leitura

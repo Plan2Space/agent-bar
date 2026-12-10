@@ -110,5 +110,5 @@ def test_strip_without_locks_shows_no_lock_text():
     from agent_bar.p2s_sessions import P2SView
     from agent_bar.window import p2s_strip_text
 
-    text, tip = p2s_strip_text(P2SView(root="r"))
+    text, tip = p2s_strip_text(P2SView(root="r"), engines=[])          # processos lidos, nenhum motor vivo
     assert text == "Sessões 0" and "locks: livres" in tip

@@ -501,7 +501,7 @@ def inbox_html(inbox: Inbox) -> str:
     return f"{head} ({len(inbox.items)}){extra}{when}<br>" + "<br>".join(rows)
 
 
-def p2s_strip_text(view, locks: bool = True, engines=()) -> tuple[str, str]:
+def p2s_strip_text(view, locks: bool = True, engines=None) -> tuple[str, str]:
     """Resumo das sessoes P2S NA PROPRIA barra (sem abrir o painel): (texto curto, tooltip com o detalhe)."""
     if view is None:
         return "Sessões ?", "sessões P2S: não coletado"
@@ -515,11 +515,12 @@ def p2s_strip_text(view, locks: bool = True, engines=()) -> tuple[str, str]:
         text += f" · {held[0].name.removesuffix('.lock')[:10]}: {held[0].holder.split(' ')[0][:12]}"
     elif held:
         text += f" · {len(held)} locks"
+    who = "V-Ray" if engines and not any(e.kind == "sketchup" for e in engines) else "SketchUp"   # nomeia quem está vivo
     if locks and conflict and engines is not None:
-        text += " · SketchUp sem lock"
+        text += f" · {who} sem lock"
     lines = [f"{r.name} — {r.state}" + (f" — esperando: {r.waiting}" if r.waiting else "") for r in view.sessions]
     if conflict:
-        lines.append(f"SketchUp: {conflict}")
+        lines.append(f"{who}: {conflict}")
     elif not view.locks:
         lines.append("locks: livres")
     lines += [f"{lk.name}: {lk.holder} desde {lk.since.astimezone():%H:%M}" for lk in view.locks]    # o tooltip diz tudo

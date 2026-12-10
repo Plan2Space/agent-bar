@@ -127,7 +127,8 @@ class EngineRun:
 # (kind, rotulo, nome do processo, exige no cmdline). Ordem = ordem na barra.
 ENGINE_RULES = (
     ("sketchup", "SketchUp", re.compile(r"^sketchup\.exe$", re.I), None),
-    ("vray", "V-Ray", re.compile(r"^vray(_\w+)?\.exe$|^vray\.bin$", re.I), None),
+    # só o renderizador: utilitários como vray_gpu_device_select.exe não são um render
+    ("vray", "V-Ray", re.compile(r"^vray\.exe$|^vray\.bin$", re.I), None),
     ("blender", "Blender", re.compile(r"^blender\.exe$", re.I), None),
     ("ollama", "Ollama (modelo carregado)", re.compile(r"^ollama(\.exe)?$", re.I), re.compile(r"\brunner\b")),
     ("tests", "Testes (pytest)", re.compile(r"^(pythonw?|pytest)(\.exe)?$", re.I), None),
