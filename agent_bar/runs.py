@@ -199,10 +199,15 @@ def _has_run_marker(d: Path) -> bool:
 
 
 def _engine_process(run_dir: Path, procs) -> object | None:
-    """O `vray.exe`/`SketchUp.exe` que tem a pasta DESTA execução na linha de comando, se houver."""
+    """O `vray.exe`/`SketchUp.exe` do motor que tem a pasta ABSOLUTA desta execução na linha de comando, se houver.
+    O SketchUp só conta com `-RubyStartup` (o motor sempre passa; abrir o .skp da pasta à mão não). Linha de comando
+    ilegível ou com caminho relativo não prova nada."""
     needle = str(run_dir.resolve()).replace("\\", "/").lower() + "/"
-    return next((p for p in procs or [] if _ENGINE_PROCESS.match(p.name or "")
-                 and needle in (p.cmdline or "").replace("\\", "/").lower()), None)
+    for p in procs or []:
+        name, cmd = (p.name or "").lower(), (p.cmdline or "").replace("\\", "/").lower()
+        if _ENGINE_PROCESS.match(name) and needle in cmd and (not name.startswith("sketchup") or "-rubystartup" in cmd):
+            return p
+    return None
 
 
 def _unpublished(run_dir: Path, now: float, procs) -> RunView:
@@ -215,13 +220,24 @@ def _unpublished(run_dir: Path, now: float, procs) -> RunView:
     proc = _engine_process(run_dir, procs)
     age = now - spans.mtime.timestamp() if spans.mtime else None
     if proc is not None:
-        r.status, r.note, spans.alive = RUNNING, f"{proc.name} (PID {proc.pid}) trabalhando nesta execução", True
+        r.status, r.note, spans.alive = RUNNING, f"processo vivo desta execução: {proc.name} (PID {proc.pid})", True
     elif age is not None and age <= STALE_S:
-        r.status, r.note = RUNNING, f"spans gravados há {max(0, int(age))} s"
+        r.status, r.note = RUNNING, f"arquivo recente: spans gravados há {max(0, int(age))} s"
     else:
         r.problems.append(f"sem manifesto, nada gravado há mais de {int(STALE_S)} s e nenhum processo do motor nesta pasta: "
                           "interrompida ou sem confirmação")
     return r
+
+
+def _rows(r: RunView, doc: dict, key: str) -> list[dict]:
+    """`doc[key]` como lista de objetos. Outro tipo vira problema da execução, nunca exceção que apaga a tela."""
+    value = doc.get(key)
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        r.problems.append(f"campo {key} ilegivel (esperada uma lista)")
+        return []
+    return [x for x in value if isinstance(x, dict)]
 
 
 def _read_verdict(r: RunView, report: dict, name: str) -> None:
@@ -231,7 +247,7 @@ def _read_verdict(r: RunView, report: dict, name: str) -> None:
         r.problems.append(f"{name} com verdict invalido: {verdict!r}")
     r.failed_checks = [f"{c.get('target') or c.get('id')}: esperado {c.get('expected')}, medido {c.get('measured')}"
                        + (f" (tol {c.get('tolerance')})" if "tolerance" in c else "")
-                       for c in (report.get("checks") or []) if isinstance(c, dict) and c.get("pass") is False]
+                       for c in _rows(r, report, "checks") if c.get("pass") is False]
     r.visual_verdict = str(report.get("visual_verdict")) if report.get("visual_verdict") is not None else None
     if r.visual_verdict != "PENDING_HUMAN":
         r.problems.append(f"visual_verdict = {r.visual_verdict!r}; so o humano decide (esperado PENDING_HUMAN)")
@@ -246,7 +262,7 @@ def _read_render(r: RunView, m: dict) -> None:
     if isinstance(export.get("elapsed_s"), (int, float)):
         r.steps.append(Step("export", "OK", export["elapsed_s"]))
     hashes: dict[str, str] = {}
-    for o in (x for x in m.get("outputs") or [] if isinstance(x, dict)):
+    for o in _rows(r, m, "outputs"):
         check, target = _check_artifact(r.dir, {"role": "render", "path": o.get("png"), "sha256": o.get("png_sha256")})
         r.artifacts.append(check)
         if check.ok and target is not None:
@@ -273,6 +289,10 @@ def _read_render(r: RunView, m: dict) -> None:
         r.problems.append(f"{RENDER_REPORT} de outra execução (run_id difere do manifest)")
         return
     _read_verdict(r, report, "render_report")
+    if m.get("verdict") not in (None, report.get("verdict")):
+        r.problems.append(f"veredito do manifest ({m.get('verdict')}) difere do relatório ({report.get('verdict')})")
+    if r.verdict == "PASS" and r.status != "OK":
+        r.problems.append(f"relatório PASS numa execução com status {r.status}")
     if report.get("blocked_reason"):
         r.problems.append(f"bloqueado: {str(report['blocked_reason'])[:200]}")
     images = report.get("images") if isinstance(report.get("images"), dict) else {}
@@ -318,12 +338,16 @@ def read_run(run_dir: Path, *, now: float | None = None, procs=None) -> RunView:
         _read_render(r, m)
         return r
     r.plan_override = m.get("plan_override") if isinstance(m.get("plan_override"), bool) else None
-    fixture =m.get("fixture") if isinstance(m.get("fixture"), dict) else {}
+    fixture = m.get("fixture") if isinstance(m.get("fixture"), dict) else {}
     r.fixture_path = str(fixture.get("path") or "")
     r.steps = [Step(str(s.get("name") or "?"), str(s.get("status") or "?"), s.get("elapsed_s") if isinstance(s.get("elapsed_s"), (int, float)) else None)
-               for s in (m.get("steps") or []) if isinstance(s, dict)]
+               for s in _rows(r, m, "steps")]
     found: dict[str, Path] = {}
-    for a in m.get("artifacts") or []:
+    artifacts = m.get("artifacts")
+    if artifacts is not None and not isinstance(artifacts, list):
+        r.problems.append("campo artifacts ilegivel (esperada uma lista)")
+        artifacts = []
+    for a in artifacts or []:
         check, target = _check_artifact(run_dir, a)
         r.artifacts.append(check)
         if check.ok and target is not None:
@@ -384,15 +408,22 @@ def _epoch(text: object) -> float:
     return (t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)).timestamp()
 
 
+def _unreadable(run_dir: Path, exc: Exception) -> RunView:
+    return RunView(run_dir.name, "MANIFEST_ILEGIVEL", run_dir, problems=[f"leitura falhou: {type(exc).__name__}"])
+
+
 def _peek(run_dir: Path, now: float, procs) -> tuple[bool, float, str]:
     """Chave de ordem BARATA, sem conferir sha256: (em andamento, início, pasta). Só quem entra na lista é lido por inteiro.
     Uma execução interrompida não está em andamento: volta para a ordem de data."""
-    mpath = _manifest_path(run_dir)
-    if mpath.exists():
-        return (False, _epoch((_read_json(mpath) or {}).get("started_at")), run_dir.name)
-    r = _unpublished(run_dir, now, procs)
-    touched = r.spans.mtime.timestamp() if r.spans.mtime else 0.0
-    return (r.status == RUNNING, _epoch(r.started_at) or touched, run_dir.name)
+    try:
+        mpath = _manifest_path(run_dir)
+        if mpath.exists():
+            return (False, _epoch((_read_json(mpath) or {}).get("started_at")), run_dir.name)
+        r = _unpublished(run_dir, now, procs)
+        touched = r.spans.mtime.timestamp() if r.spans.mtime else 0.0
+        return (r.status == RUNNING, _epoch(r.started_at) or touched, run_dir.name)
+    except Exception:                                        # a leitura completa dira o motivo
+        return (False, 0.0, run_dir.name)
 
 
 def per_root(runs: Sequence[RunView], n: int) -> list[RunView]:
@@ -434,16 +465,20 @@ def collect_runs(roots: Path | Sequence[Path] | None, limit: int = 10, *, now: f
         for peek, key, d in keyed[:limit]:
             listed.add(key)
             chosen.append((peek, str(root), d))
+    if empty:
+        problems.append(f"nenhuma execucao com manifesto ou spans.jsonl em {'; '.join(empty)}")
     if not chosen:
-        if empty:
-            problems.append(f"nenhuma execucao com run_manifest.json/manifest.json/spans.jsonl em {'; '.join(empty)}")
         return RunsView("sem_dados", "; ".join(problems), source)
     shown = []
     for _peeked, root_name, d in sorted(chosen, key=lambda c: c[0], reverse=True):
-        r = read_run(d, now=now, procs=procs)
+        try:
+            r = read_run(d, now=now, procs=procs)
+        except Exception as exc:                             # um arquivo ruim nunca para a coleta inteira
+            r = _unreadable(d, exc)
         r.root = root_name
         if not r.spans:                                              # spans so das execucoes listadas (no worker, nunca na GUI)
             r.spans = read_engine_spans(r.dir)
         shown.append(r)
-    reason = " · ".join([f"{len(counted)} execucao(oes) lida(s) de {source}", *problems])
+    found_read = f"{len(counted)} execucao(oes) encontrada(s), {len(shown)} lida(s) (até {limit} por pasta) em {source}"
+    reason = " · ".join([found_read, *problems])
     return RunsView("lido", reason, source, shown)

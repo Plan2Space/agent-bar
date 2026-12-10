@@ -9,6 +9,8 @@ import json
 import os
 from pathlib import Path
 
+import pytest
+
 from agent_bar import approvals
 from agent_bar import runs as rn
 from agent_bar import trace_view as tv
@@ -168,3 +170,69 @@ def test_the_card_says_render_finished_and_in_progress_in_words(gui, tmp_path): 
     assert "render concluído" in text and "tempo por imagem: cena.frente 504.9 s" in text
     assert "em andamento" in text and "sem relatório ainda" in text
     assert "evidencia conferida" not in next(line for line in s.diagnostic().splitlines() if "andando" in line)
+
+
+@pytest.mark.parametrize("field, value", [("outputs", 1), ("outputs", True), ("outputs", "x")])
+def test_a_wrong_type_in_the_render_manifest_is_a_problem_not_a_crash(tmp_path, field, value):
+    d = make_render(tmp_path)
+    m = json.loads((d / "render_manifest.json").read_text(encoding="utf-8"))
+    m[field] = value
+    (d / "render_manifest.json").write_text(json.dumps(m), encoding="utf-8")
+    (r,) = rn.collect_runs(tmp_path).runs
+    assert any(f"campo {field} ilegivel" in p for p in r.problems)
+
+
+def test_a_wrong_type_in_the_report_checks_is_a_problem_not_a_crash(tmp_path):
+    d = make_render(tmp_path)
+    rep = json.loads((d / "render_report.json").read_text(encoding="utf-8"))
+    rep["checks"] = 1
+    (d / "render_report.json").write_text(json.dumps(rep), encoding="utf-8")
+    (r,) = rn.collect_runs(tmp_path).runs
+    assert any("campo checks ilegivel" in p for p in r.problems)
+
+
+def test_one_run_that_cannot_be_read_does_not_hide_the_others(tmp_path, monkeypatch):
+    make_render(tmp_path, "boa")
+    make_render(tmp_path, "ruim")
+    real = rn.read_run
+
+    def explode(d, **kw):
+        if d.name == "ruim":
+            raise TypeError("boom")
+        return real(d, **kw)
+    monkeypatch.setattr(rn, "read_run", explode)
+    by_id = {r.run_id: r for r in rn.collect_runs(tmp_path).runs}
+    assert by_id["boa"].verdict == "PASS" and by_id["ruim"].status == "MANIFEST_ILEGIVEL"
+
+
+def test_a_report_that_disagrees_with_the_manifest_is_flagged(tmp_path):
+    d = make_render(tmp_path)
+    m = json.loads((d / "render_manifest.json").read_text(encoding="utf-8"))
+    m["status"], m["verdict"] = "FAILED", "FAIL"
+    (d / "render_manifest.json").write_text(json.dumps(m), encoding="utf-8")
+    (r,) = rn.collect_runs(tmp_path).runs
+    assert any("difere do relatório" in p for p in r.problems) and any("status FAILED" in p for p in r.problems)
+
+
+def test_a_process_with_unreadable_or_relative_command_line_is_not_proof(tmp_path):
+    d = make_open_render(tmp_path, age_s=600)
+    blind = Proc(1, 0, "vray.exe", "")
+    relative = Proc(2, 0, "vray.exe", "vray.exe -sceneFile=runs\\live\\scenes\\cena_frente.vrscene")
+    assert rn.read_run(d, procs=[blind, relative]).status == "SEM_MANIFESTO"
+
+
+def test_sketchup_counts_only_when_the_engine_started_it(tmp_path):
+    d = make_open_render(tmp_path, age_s=600)
+    by_hand = Proc(3, 0, "SketchUp.exe", f'"C:\\x\\SketchUp.exe" "{d.resolve()}\\work\\render_copy.skp"')
+    by_engine = Proc(4, 0, "SketchUp.exe", by_hand.cmdline + " -RubyStartup job.rb")
+    assert rn.read_run(d, procs=[by_hand]).status == "SEM_MANIFESTO"
+    r = rn.read_run(d, procs=[by_engine])
+    assert r.status == "EM_ANDAMENTO" and "processo vivo desta execução" in r.note
+
+
+def test_the_reason_gives_found_and_read_and_always_names_an_empty_folder(tmp_path):
+    for i in range(3):
+        make_render(tmp_path / "a", f"r{i}")
+    (tmp_path / "vazia").mkdir()
+    view = rn.collect_runs([tmp_path / "a", tmp_path / "vazia"], limit=2)
+    assert view.reason.startswith("3 execucao(oes) encontrada(s), 2 lida(s)") and str(tmp_path / "vazia") in view.reason
