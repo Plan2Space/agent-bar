@@ -28,6 +28,7 @@ from agent_bar.cockpit.ui import mission as M
 from agent_bar.p2s_sessions import LockRow, P2SView
 from agent_bar.panel_cards import WRAP_CHUNK, LocksCard, QueuesCard, ResourcesPanel, soft_breaks
 from agent_bar.queues import QueueView
+from tests.real_fonts import FONTS, fonts, real_font  # noqa: F401
 from tests.test_agent_bar import gui  # noqa: F401
 from tests.test_bar_narrow_live import _narrow, fix_clock  # noqa: F401
 
@@ -37,7 +38,6 @@ NOW = dt.datetime(2026, 12, 8, 12, 0, tzinfo=dt.timezone.utc)
 # (value, limit, unit, age_s): a disk, a larger disk, a stale GPU reading, an unread meter, a plain percentage
 VALUES = [(400.4, 976.6, "GB", None), (1234.5, 1907.7, "GB", None), (50.0, 100.0, "°C", 60.0), (None, None, "%", None),
           (100.0, None, "%", None)]
-FONTS = {"Arial": "arial.ttf", "Segoe UI": "segoeui.ttf"}
 # names longer than the demonstration's 24 characters: a session name with separators, and a run with almost none
 LONG_NAMES = ("P2S-S1-A-RENDER-WITH-A-VERY-LONG-SESSION-NAME-2026-12-08", "S" * 60 + "_" + "x" * 30)
 
@@ -47,44 +47,6 @@ def app():
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtWidgets import QApplication
     return QApplication.instance() or QApplication([])
-
-
-@pytest.fixture(scope="module")
-def fonts():
-    """The two fonts, available for the whole module. Without QT_QPA_FONTDIR, Qt offscreen on Windows has no font at
-    all: every glyph is a box and a measured width is fiction. A family the session already has is used as it is; one
-    it lacks is loaded from the Windows font folder, once, and handed back at the end. Once per module, not per test:
-    every removal makes Qt read the font folder again and leaves the files of the previous round open (about 46 per
-    panel here, against the C runtime's limit of 512 open files)."""
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtGui import QFontDatabase
-    from PySide6.QtWidgets import QApplication
-    _ = QApplication.instance() or QApplication([])
-    loaded = []
-    for family, file in FONTS.items():
-        if family in QFontDatabase.families():
-            continue
-        path = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts" / file
-        fid = QFontDatabase.addApplicationFont(str(path))
-        assert fid >= 0 and family in QFontDatabase.applicationFontFamilies(fid), f"cannot load {family} from {path}"
-        loaded.append(fid)
-    yield
-    for fid in loaded:
-        QFontDatabase.removeApplicationFont(fid)
-
-
-@pytest.fixture(params=sorted(FONTS))
-def real_font(app, fonts, request):
-    """The application font for one test: a real one, so that a width measured here is a width on screen."""
-    from PySide6.QtGui import QFont, QFontInfo
-    old = app.font()
-    font = QFont(request.param, 9)
-    assert QFontInfo(font).family() == request.param                                    # really that font, not a stand-in
-    app.setFont(font)
-    try:
-        yield request.param
-    finally:
-        app.setFont(old)
 
 
 @pytest.mark.parametrize("value", VALUES)

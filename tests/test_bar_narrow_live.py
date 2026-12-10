@@ -22,6 +22,7 @@ from agent_bar.bar_widgets import Featured, featured_workflow
 from agent_bar.cockpit.ui import mission as M
 from agent_bar.cockpit.ui.mission import SessionView, progress_model
 from agent_bar.p2s_sessions import LockRow, P2SView, SessionRow
+from tests.real_fonts import fonts, real_font  # noqa: F401
 from tests.test_agent_bar import gui  # noqa: F401
 
 NOW = dt.datetime(2026, 12, 9, 12, 0, tzinfo=dt.timezone.utc)
@@ -104,8 +105,8 @@ def _idle_shown(bar) -> list[str]:
     return _quiet_shown(bar) + [name for name, w in decor.items() if w.isVisibleTo(bar)]
 
 
-def test_idle_things_give_way_before_anything_alive(gui, monkeypatch, tmp_path):  # noqa: F811
-    bar, app, _ = gui
+def test_idle_things_give_way_before_anything_alive(real_font, gui, monkeypatch, tmp_path):  # noqa: F811
+    bar, app, _ = gui                                       # fonte real: a medida estrita é a da tela
     _narrow(bar, app, monkeypatch, 3840, tmp_path)
     seen = set()
     for width in reversed(SWEEP):                                                   # estreitando
@@ -115,7 +116,7 @@ def test_idle_things_give_way_before_anything_alive(gui, monkeypatch, tmp_path):
         idle = bar.brand.name.isVisibleTo(bar) or bar.sublabels["GitHub"].isVisibleTo(bar)
         seen.add((alive, idle))
         assert bar.width() <= width, (width, bar.width())                             # nunca maior que o monitor
-        assert bar.width() <= max(width - W.SCREEN_MARGIN, bar.layout().minimumSize().width()), width
+        assert bar.width() <= max(width - W.SCREEN_MARGIN, geo.MIN_BAR_W), (width, bar.width())
         assert bar.icons["GitHub"].isVisibleTo(bar) and bar.cockpit_btn.isVisibleTo(bar)
     assert (True, False) in seen          # há largura em que o parado já saiu e o vivo continua inteiro
     assert (False, True) not in seen      # e nunca o contrário
