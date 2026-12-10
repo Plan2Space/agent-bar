@@ -1,13 +1,14 @@
 """Barra em monitor estreito com conteúdo vivo (MC-R21): sessão em execução, executor vivo e progresso de render
 aparecem antes de agente ocioso e do texto da marca. Dados do cenário de demonstração (sintéticos).
 
-O relógio é fixo e as larguras são varridas em passos, para as conclusões não dependerem da fonte da máquina."""
+O relógio é fixo, e as conclusões vêm de varreduras de largura: o que se afirma vale em qualquer fonte."""
 from __future__ import annotations
 
 import datetime as dt
 
 import pytest
 from PySide6.QtCore import QEvent
+from PySide6.QtWidgets import QLabel
 
 from agent_bar import bar_widgets, session_views, trace_view
 from agent_bar import demo_scenarios as demo
@@ -28,6 +29,7 @@ def fixed_clock(monkeypatch):
     monkeypatch.setattr(W, "bar_sessions", lambda view, heartbeats=None: session_views.bar_sessions(view, NOW, heartbeats))
     monkeypatch.setattr(W, "featured_workflow", lambda runs, rows, _now: bar_widgets.featured_workflow(runs, rows, NOW))
     monkeypatch.setattr(W, "live_vray_mode", lambda runs, _now: trace_view.live_vray_mode(runs, NOW))
+    monkeypatch.setattr(W.Bar, "wall", staticmethod(NOW.timestamp))           # idade dos agentes e cronômetros
 
 
 def _demo(tmp_path):
@@ -80,22 +82,33 @@ def _live_whole(bar) -> bool:
     return all(c.isVisibleTo(bar) for c in chips) and bar.workflow.isVisibleTo(bar) and step
 
 
-def _idle_shown(bar) -> list[str]:
-    shown = {"logo": bar.brand, "PRs": bar.pr, "GitHub ocioso": bar.sublabels["GitHub"], "recursos": bar.resources,
-             "resumo de sessões": bar.p2s_chip}
+def _quiet_shown(bar) -> list[str]:
+    """Texto parado à vista: o que sai antes de os recursos encolherem."""
+    shown = {"nome da marca": bar.brand.name, "PRs": bar.pr, "resumo de sessões": bar.p2s_chip}
+    shown.update({f"{n} ocioso": bar.sublabels[n] for n in bar.labels if bar._is_idle(n)})
     return [name for name, w in shown.items() if w.isVisibleTo(bar)]
 
 
-def test_on_the_narrow_vertical_monitor_what_is_alive_stays(gui, monkeypatch, tmp_path):  # noqa: F811
+def _idle_shown(bar) -> list[str]:
+    """Tudo o que precisa ter saído antes de sessão, executor ou progresso encolherem."""
+    decor = {"logo": bar.brand, "recursos": bar.resources}
+    return _quiet_shown(bar) + [name for name, w in decor.items() if w.isVisibleTo(bar)]
+
+
+def test_idle_things_give_way_before_anything_alive(gui, monkeypatch, tmp_path):  # noqa: F811
     bar, app, _ = gui
-    _narrow(bar, app, monkeypatch, 864, tmp_path)                                   # 824 px úteis
-    assert bar.width() <= 864 - W.SCREEN_MARGIN, (bar.width(), bar.layout().sizeHint().width())
-    assert any(c.isVisibleTo(bar) for c in bar.session_chips.values())
-    assert bar.engine_chips["vray"].isVisibleTo(bar) and bar.workflow.isVisibleTo(bar)
+    _narrow(bar, app, monkeypatch, 3840, tmp_path)
+    seen = set()
+    for width in reversed(SWEEP):                                                   # estreitando
+        _resize_screen(bar, app, monkeypatch, width)
+        alive = (any(c.isVisibleTo(bar) for c in bar.session_chips.values())
+                 and bar.engine_chips["vray"].isVisibleTo(bar) and bar.workflow.isVisibleTo(bar))
+        idle = bar.brand.name.isVisibleTo(bar) or bar.sublabels["GitHub"].isVisibleTo(bar)
+        seen.add((alive, idle))
+        assert bar.icons["GitHub"].isVisibleTo(bar) and bar.cockpit_btn.isVisibleTo(bar)
+    assert (True, False) in seen          # há largura em que o parado já saiu e o vivo continua inteiro
+    assert (False, True) not in seen      # e nunca o contrário
     assert bar.workflow.text() == "Render 5/8"
-    assert not bar.brand.name.isVisibleTo(bar)                                      # o texto da marca cede antes
-    assert not bar.sublabels["GitHub"].isVisibleTo(bar)                             # e o "ocioso" também
-    assert bar.icons["GitHub"].isVisibleTo(bar) and bar.cockpit_btn.isVisibleTo(bar)
 
 
 def test_on_a_wide_monitor_nothing_is_cut(gui, monkeypatch, tmp_path):  # noqa: F811
@@ -121,6 +134,8 @@ def test_at_any_width_nothing_idle_is_shown_while_something_alive_is_cut(gui, mo
         else:
             cut += 1
             assert _idle_shown(bar) == [], (width, sorted(bar._shed), sorted(bar._compact))
+        if "extra" in bar._compact or "resources" in bar._shed:                     # recursos encolhidos ou fora
+            assert _quiet_shown(bar) == [], (width, sorted(bar._shed), sorted(bar._compact))
     assert cut and whole                                                            # a varredura passou pelos dois casos
 
 
@@ -152,20 +167,22 @@ def test_the_same_content_at_the_same_width_is_not_cut_again(gui, monkeypatch, t
     assert len(calls) == 2                                                          # uma medida por ajuste, sem refazer o corte
     assert (set(bar._shed), set(bar._compact), bar.width()) == cuts
     calls.clear()
-    _resize_screen(bar, app, monkeypatch, 700)
+    _resize_screen(bar, app, monkeypatch, 480)
     assert len(calls) > 2                                                           # outra largura: refaz
 
 
 def test_a_wider_text_of_the_same_length_is_cut_again(gui, monkeypatch, tmp_path):  # noqa: F811
     bar, app, _ = gui
-    _narrow(bar, app, monkeypatch, 900, tmp_path)
+    _narrow(bar, app, monkeypatch, 3840, tmp_path)
 
     def fit():
         bar._fit_width()
         _flush(app)
         return set(bar._shed), set(bar._compact), bar.width()
 
-    bar.workflow.show_model(Featured("x" * 20, "", 0.5, "t"))
+    bar.workflow.show_model(Featured("x" * 12, "", 0.5, "t"))
+    fit()
+    _resize_screen(bar, app, monkeypatch, bar.layout().sizeHint().width() + W.SCREEN_MARGIN + 10)   # cabe justo
     before = fit()
     # o mesmo texto pedindo muito mais largura, como letras largas numa fonte proporcional (a fonte offscreen é fixa)
     bar.workflow.title.setStyleSheet("font-size: 30px;")
@@ -187,16 +204,18 @@ def test_a_running_session_is_not_the_one_left_out_of_the_bar():
 def test_a_taller_content_makes_the_bar_taller_instead_of_clipping(gui, monkeypatch, tmp_path):  # noqa: F811
     bar, app, _ = gui
     _narrow(bar, app, monkeypatch, 3840, tmp_path)
-    assert bar.height() == W.BAR_H
-    bar.resources.setMinimumHeight(W.BAR_H + 30)                                    # fonte ou escala de tela maiores
+    start = bar.height()
+    assert start >= W.BAR_H
+    bar.resources.setMinimumHeight(start + 30)                                      # fonte ou escala de tela maiores
     bar._fit_width()
     _flush(app)
-    assert bar.height() >= W.BAR_H + 30
+    assert bar.height() >= start + 30
 
 
-def test_nothing_overlaps_on_the_narrow_monitor(gui, monkeypatch, tmp_path):  # noqa: F811
+@pytest.mark.parametrize("width", [640, 864, 1300, 3840])
+def test_nothing_overlaps_at_any_width(gui, monkeypatch, tmp_path, width):  # noqa: F811
     bar, app, _ = gui
-    _narrow(bar, app, monkeypatch, 864, tmp_path)
+    _narrow(bar, app, monkeypatch, width, tmp_path)
     lay = bar.layout()
     boxes = [lay.itemAt(i).geometry() for i in range(lay.count())
              if lay.itemAt(i).widget() is None or lay.itemAt(i).widget().isVisibleTo(bar)]
@@ -227,6 +246,24 @@ def test_the_bar_warns_about_the_gpu_lock_like_the_panel_does(gui, monkeypatch, 
     monkeypatch.setattr(bar.resources, "set_model", lambda m: models.append(m) or real(m))
     bar.on_snapshot(snap)
     assert next(r.value for r in models[-1].rows if r.key == "lock") == "1/2 · sem lock"
+
+
+@pytest.mark.parametrize("name", ["Claude", "GitHub"])
+def test_an_agent_that_stops_being_idle_changes_the_cut_key(gui, monkeypatch, tmp_path, name):  # noqa: F811
+    bar, app, _ = gui
+    _narrow(bar, app, monkeypatch, 864, tmp_path)
+    bar._agent_state[name] = Activity.IDLE
+    idle = bar._fit_key(824, 824)
+    bar._agent_state[name] = Activity.FAILED                          # "ocioso" e "falhou" têm o mesmo nº de letras
+    assert bar._fit_key(824, 824) != idle
+
+
+def test_the_panel_is_not_part_of_the_cut_key(gui, monkeypatch, tmp_path):  # noqa: F811
+    bar, app, _ = gui
+    _narrow(bar, app, monkeypatch, 864, tmp_path)
+    key = bar._fit_key(824, 824)
+    QLabel("texto novo no painel", bar.details)
+    assert bar._fit_key(824, 824) == key
 
 
 def test_text_from_a_file_is_not_rendered_as_html_in_the_workflow_tooltip(gui):  # noqa: F811

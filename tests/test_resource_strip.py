@@ -53,6 +53,8 @@ def test_gpu_without_a_name_has_a_clean_label():
 def test_locks_count_and_vram_dash_when_unknown():
     assert "Locks 2/2" in strip_model(_host(), _gpu(), 2.0, 2, lock_total=2).text
     assert "Locks 0/2" in strip_model(_host(), _gpu(), 2.0, 0, lock_total=2).text
+    bare = strip_model(_host(disks=()), _gpu(), 2.0, 2)                          # sem total: só a contagem, no fim
+    assert bare.text.endswith("Locks 2")
     warned = strip_model(_host(), _gpu(), 2.0, 0, lock_total=2, lock_warning="sem lock declarado · SketchUp aberto, PID 7")
     row = next(r for r in warned.rows if r.key == "lock")
     assert row.value == "0/2 · sem lock" and row.tone == "attention" and "PID 7" in warned.tooltip
