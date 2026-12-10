@@ -72,7 +72,7 @@ from agent_bar.cockpit.ui.theme.drawing import (
 from agent_bar.cockpit.ui.theme.qt import palette as theme_palette
 from agent_bar.core import AppCore, Worker  # noqa: F401 - Worker reexportado (compatibilidade)
 from agent_bar.inbox import Inbox, human_inbox, waited
-from agent_bar.models import Level, Snapshot
+from agent_bar.models import Level, Snapshot, still_collecting
 from agent_bar.operations_view import OperationsView
 from agent_bar.p2s_sessions import undeclared_lock, undeclared_sketchup
 from agent_bar.panel_cards import (
@@ -492,6 +492,8 @@ def board_html(b) -> str:
     name = esc(b.title or f"{b.org} Project #{b.number}")
     head = (f"<b>Board</b> <a href=\"{esc(url)}\" style='color:#8fb4ff'>{name}</a> "
             f"<span style='color:#6d6d75'>#{b.number} · {esc(b.node_id or 'id ?')}</span>")
+    if still_collecting(b.error):
+        return head + f"<br><i>{esc(b.error)}</i>"
     if b.error:
         return head + f"<br><b style='color:#ff6b6d'>INDISPONÍVEL</b> <span style='color:#ff9a9b'>{esc(b.error)}</span>"
     cols = " &middot; ".join(f"{esc(k)} <b>{v}</b>" for k, v in b.counts.items())
@@ -506,6 +508,8 @@ def board_html(b) -> str:
 def inbox_html(inbox: Inbox) -> str:
     """Topo do painel: o que espera o Felipe (HIGH aguardando no HEAD atual), do mais antigo para o mais novo."""
     head = "<b style='color:#ffc233'>Precisa de você?</b>"
+    if inbox.state != "lido" and still_collecting(inbox.reason):
+        return f"{head} <i>{esc(inbox.reason)}</i>"
     if inbox.state != "lido":
         return f"{head} <b style='color:#ff6b6d'>INDISPONÍVEL</b> <span style='color:#ff9a9b'>{esc(inbox.reason)}</span>"
     extra = f" <span style='color:#ff9a9b'>({inbox.unreadable} PR(s) não lidos: erro de leitura)</span>" if inbox.unreadable else ""
@@ -1095,6 +1099,7 @@ class Details(QWidget):
         self.queues_card.set_queues(getattr(s, "queues", None))
         read = dt.datetime.fromtimestamp(self.bar._read_wall, dt.timezone.utc)      # hora da leitura, não a do redesenho
         self.summary.setText(summary_html(s.p2s, s.pr_queue, updated=read))
+        self.sessions_panel.error = s.p2s.error or ""                            # lista vazia por falha não é "nenhuma sessão"
         self.sessions_panel.set_views(views_from_p2s(s.p2s, heartbeats=getattr(s, "heartbeats", None)))
         self.resources_panel.set_resources(getattr(s, "host", None), getattr(s, "gpu", None), time.monotonic())
         self.backlog.setText(board_html(s.board))
@@ -1774,7 +1779,9 @@ class Bar(QWidget):
         self.p2s_chip.setText("Sessões ?")
         self.p2s_chip.setToolTip(f"{text}: sessões e locks não estão sendo lidos")
         if self._featured is not None:
-            self.workflow.show_model(dataclasses.replace(self._featured, step=text, fraction=None))
+            old = self._featured
+            self.workflow.show_model(dataclasses.replace(old, title=f"⚠ {old.title}", step=text, fraction=None,
+                                                         tooltip=f"{text.capitalize()}: esta é a última leitura.\n{old.tooltip}"))
         self.details.set_stalled(text)
         self._tick_clocks()                                                      # some o cronômetro de quem não prova que roda
         self._sync_animation()
@@ -2125,7 +2132,8 @@ class Bar(QWidget):
             self._apply_activity(a)
             if self.settings.notifications and self.tray and a.level is Level.RED and self._levels.get(a.name) not in (None, Level.RED):
                 self.tray.showMessage("P2S Studio", a.line(), QSystemTrayIcon.MessageIcon.Warning)
-            self._levels[a.name] = a.level
+            if a.label != "Coletando":                                            # marcador de espera não é um estado anterior
+                self._levels[a.name] = a.level
         self._apply_engines(getattr(s, "engines", None))
         for chip in self.engine_chips.values():
             chip.set_stale(self._stalled)

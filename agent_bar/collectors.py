@@ -32,6 +32,7 @@ from agent_bar.models import (
     PrQueue,
     PrRow,
     Snapshot,
+    still_collecting,
 )
 from agent_bar.targets import DEFAULT_COLUMNS, Targets, load_targets
 
@@ -214,15 +215,15 @@ def local_activity(ollama: AgentStatus, codex: AgentStatus, procs: list[Proc] | 
     Codex vivo sem fonte de atividade = UNKNOWN (nao se sabe o que faz); sem processo = IDLE."""
     from agent_bar.activity import Activity, AgentActivity
 
-    out = {}
+    out, at = {}, time.time()                                                     # sem `at` a leitura nunca venceria
     if ollama.level is Level.GREEN:
         out["Ollama"] = (read_ollama or ollama_activity.read_activity)(procs)
     if codex.label == UNREAD:
-        out["Codex"] = AgentActivity(Activity.UNKNOWN, lines=[codex.detail])
+        out["Codex"] = AgentActivity(Activity.UNKNOWN, lines=[codex.detail], at=at)
     elif codex.label == "Sessao viva":
-        out["Codex"] = AgentActivity(Activity.UNKNOWN, lines=["processo codex vivo; o que ele faz nao e observavel"])
+        out["Codex"] = AgentActivity(Activity.UNKNOWN, lines=["processo codex vivo; o que ele faz nao e observavel"], at=at)
     elif codex.level is not Level.GRAY or codex.label == "Login nao verificado":
-        out["Codex"] = AgentActivity(Activity.IDLE, lines=["nenhum processo codex vivo"])
+        out["Codex"] = AgentActivity(Activity.IDLE, lines=["nenhum processo codex vivo"], at=at)
     return out
 
 
@@ -554,8 +555,11 @@ def collect_snapshot(procs_fn=list_processes, gh=run_gh, cache: GithubCache | No
     c_act = _isolated("atividade do Claude", lambda: act.claude_activity(
         claude_projects_dir(), act.claude_background_dir(), p2s=p2s,
         sessions_alive=None if procs is None else sum(1 for p in procs if is_claude(p) and not DESKTOP_RE.search(p.cmdline))), unread)
-    g_act = _isolated("atividade do GitHub",
-                      lambda: act.github_activity(procs, pr_queue.error, pr_queue.synced, queue=pr_queue), unread)
+    if still_collecting(pr_queue.error):                                          # ainda não respondeu: não é falha
+        g_act = act.AgentActivity(act.Activity.UNKNOWN, lines=[pr_queue.error], at=time.time(), short="coletando")
+    else:
+        g_act = _isolated("atividade do GitHub",
+                          lambda: act.github_activity(procs, pr_queue.error, pr_queue.synced, queue=pr_queue), unread)
     local = _isolated("atividade local", lambda: local_activity(ollama, codex, procs), lambda _why: {})
     engines = _isolated("motores", lambda: act.engine_runs(procs), lambda _why: None)
     heartbeats = _isolated("heartbeats", lambda: read_heartbeats(store), lambda _why: None)

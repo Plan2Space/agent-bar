@@ -2,8 +2,10 @@
 Dados do cenário de demonstração (sintéticos); nenhum teste lê a máquina nem a rede."""
 from __future__ import annotations
 
+import dataclasses
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 from PySide6.QtWidgets import QLabel
@@ -22,9 +24,13 @@ from agent_bar import geometry as geo
 from agent_bar import settings as cfg
 from agent_bar import window as W
 from agent_bar.activity import SPINNING, WAITING, Activity
+from agent_bar.approvals import ApprovalMemo
+from agent_bar.cockpit import health
 from agent_bar.core import Worker
 from agent_bar.inbox import human_inbox
 from agent_bar.models import AgentStatus, Level, PrQueue, PrRow
+from agent_bar.p2s_sessions import LockRow, P2SView
+from agent_bar.resource_strip import expired
 from tests.real_fonts import fonts, real_font  # noqa: F401
 from tests.test_agent_bar import gui  # noqa: F401
 from tests.test_bar_narrow_live import NOW, _crowd, _flush, _resize_screen, _session, fixed_clock  # noqa: F401
@@ -236,6 +242,8 @@ def test_every_other_corner_of_a_stalled_screen_expires_too(gui, monkeypatch, tm
     assert bar.p2s_chip.text() == "Sessões ?" and "coleta parada" in bar.p2s_chip.toolTip()
     seen = []
     monkeypatch.setattr(W, "summary_html", lambda *_a, **kw: seen.append(kw.get("updated")) or "rodapé")
+    later = bar._read_wall + 600
+    monkeypatch.setattr(bar, "wall", lambda: later)                              # o relógio andou desde a leitura
     bar.details.update_snapshot(snap)
     assert seen and seen[-1].timestamp() == bar._read_wall                          # hora da leitura, não a do redesenho
 
@@ -333,8 +341,8 @@ def test_the_stopped_note_is_the_last_thing_the_width_cut_shortens(real_font, gu
     _resize_screen(bar, app, monkeypatch, 3840)
     _stall(bar, monkeypatch, 120)
     widths = range(360, 2401, 20)
-    short_at = set()
-    for width in [*reversed(widths), *widths]:                                      # estreitando e alargando a mesma barra
+    short_at: dict[str, set[int]] = {"estreitando": set(), "alargando": set()}
+    for way, width in [*(("estreitando", w) for w in reversed(widths)), *(("alargando", w) for w in widths)]:
         _resize_screen(bar, app, monkeypatch, width)
         text = bar.stale_note.text()
         assert bar.stale_note.isVisibleTo(bar), width
@@ -342,8 +350,119 @@ def test_the_stopped_note_is_the_last_thing_the_width_cut_shortens(real_font, gu
         assert bar.height() == W.BAR_H, (width, bar.height())
         assert text in ("⚠", "coleta parada há 2 min"), (width, text)
         if text == "⚠":
-            short_at.add(width)
+            short_at[way].add(width)
             idle = {s for s in bar.WIDTH_STEPS[:-1] if s not in (*bar.LIVE_STEPS, "idle_agents")
                     and (s not in bar.SHED_ORDER or bar._hides(s))}
             assert idle <= bar._compact | bar._shed, (width, idle - bar._compact - bar._shed)
-    assert short_at and short_at == {w for w in widths if w <= max(short_at)}        # um limite só, nos dois sentidos
+    short = short_at["estreitando"]
+    assert short and short == short_at["alargando"] == {w for w in widths if w <= max(short)}   # o mesmo limite nos dois sentidos
+
+
+def test_before_the_first_answer_github_is_being_read_not_failed(no_machine):
+    worker = Worker(cfg.Settings())
+    jobs: list = []
+    for cache in (worker._queue, worker._backlog, worker._approvals):
+        cache.spawn = jobs.append                                                  # a fila e o Project ainda não voltaram
+    worker._cache.spawn = lambda fn: fn()
+    _cached_cycle(worker)
+    snap = _cached_cycle(worker)
+    assert snap.github.label == "Coletando"                                        # sem a fila e o Project não há o que julgar
+    act = snap.activity["GitHub"]
+    assert act.state is Activity.UNKNOWN and W.agent_subline(act) == "coletando"
+    assert "leitura falhou" not in str(health.github_row(snap))
+    for text in (W.board_html(snap.board), W.inbox_html(human_inbox(snap.approvals))):
+        assert "coletando" in text and "INDISPONÍVEL" not in text
+
+
+def test_the_waiting_marker_does_not_turn_the_first_red_into_a_tray_warning(gui, monkeypatch, tmp_path):  # noqa: F811
+    bar, app, _ = gui
+    snap = _live_bar(bar, app, monkeypatch, tmp_path)
+    shown: list = []
+    monkeypatch.setattr(bar, "tray", SimpleNamespace(showMessage=lambda *a: shown.append(a), setToolTip=lambda *_a: None),
+                        raising=False)
+    bar.settings.notifications = True
+    bar._levels.clear()
+    red = AgentStatus("GitHub", Level.RED, "Sem acesso", "gh sem login")
+    for github in (AgentStatus("GitHub", Level.GRAY, "Coletando", "coletando (primeira leitura)"), red):
+        bar.on_snapshot(dataclasses.replace(snap, github=github))
+    assert shown == []
+    for github in (AgentStatus("GitHub", Level.GREEN, "ok", ""), red):             # uma queda de verdade ainda avisa
+        bar.on_snapshot(dataclasses.replace(snap, github=github))
+    assert len(shown) == 1
+
+
+def test_a_queue_that_was_not_read_leaves_approvals_unavailable(no_machine, monkeypatch):
+    monkeypatch.setattr(col, "collect_org_pr_queue", lambda *_a, **_k: PrQueue(error="rede fora"))
+
+    def gh(args):
+        return (0, '{"login": "alguem"}') if list(args[:2]) == ["api", "user"] else (1, "offline")
+
+    snap = col.collect_snapshot(procs_fn=lambda: [], gh=gh, now=NOW, approval_memo=ApprovalMemo())
+    assert snap.approvals.error
+    assert human_inbox(snap.approvals).state != "lido"                             # "lido com 0" resolveria os avisos abertos
+
+
+def test_a_session_reading_that_failed_is_not_an_empty_list(gui, monkeypatch, tmp_path):  # noqa: F811
+    bar, app, _ = gui
+    snap = _live_bar(bar, app, monkeypatch, tmp_path)
+    monkeypatch.setattr(W, "views_from_p2s", lambda *_a, **_k: [])
+    bar.details.update_snapshot(dataclasses.replace(snap, p2s=P2SView(root="", error="pasta ilegível")))
+    assert bar.details.sessions_panel.empty.text() == "Sessões sem leitura: pasta ilegível"
+    bar.details.update_snapshot(dataclasses.replace(snap, p2s=P2SView(root="")))
+    assert bar.details.sessions_panel.empty.text().startswith("Nenhuma sessão ativa")
+
+
+def test_codex_expires_with_everything_else(no_machine, monkeypatch):
+    monkeypatch.setattr(col, "collect_codex", lambda _procs: AgentStatus("Codex", Level.GRAY, "Login nao verificado", ""))
+    act = col.collect_snapshot(procs_fn=lambda: [], gh=_offline_gh, now=NOW).activity["Codex"]
+    assert act.state is Activity.IDLE and act.aged(act.at + 3600, 30).state is Activity.STALE
+
+
+def test_the_progress_block_says_it_is_the_last_reading(gui, monkeypatch, tmp_path):  # noqa: F811
+    bar, app, _ = gui
+    _live_bar(bar, app, monkeypatch, tmp_path)
+    _stall(bar, monkeypatch, 120)
+    assert bar.workflow.title.text() == f"⚠ {bar._featured.title}"
+    assert bar.workflow.step.text() == "coleta parada há 2 min"
+    assert "última leitura" in bar.workflow.toolTip()
+
+
+def test_the_panel_session_that_was_running_is_stale(gui, monkeypatch, tmp_path):  # noqa: F811
+    bar, app, _ = gui
+    monkeypatch.setattr(W, "views_from_p2s", lambda *_a, **_k: [_session()])
+    _live_bar(bar, app, monkeypatch, tmp_path)
+    _stall(bar, monkeypatch, 120)
+    assert [v.state for v in bar.details.sessions_panel._last[0]] == [Activity.STALE]
+
+
+def test_a_refresh_says_when_github_is_still_being_read(gui, monkeypatch, tmp_path):  # noqa: F811
+    bar, app, _ = gui
+    snap = _live_bar(bar, app, monkeypatch, tmp_path)
+    said: list = []
+    monkeypatch.setattr(bar, "report", said.append)
+    monkeypatch.setattr(bar.worker, "github_pending", lambda: True)
+    bar._refresh_pending = True
+    bar.on_snapshot(snap)
+    assert said and "GitHub ainda sendo lido" in str(said[-1])
+
+
+def test_every_resource_row_expires_not_only_the_summary(gui, monkeypatch, tmp_path):  # noqa: F811
+    bar, app, _ = gui
+    _live_bar(bar, app, monkeypatch, tmp_path)
+    old = expired(bar._strip)
+    assert old.rows and {r.value for r in old.rows} == {"vencida"}
+
+
+def test_a_lock_that_was_held_is_not_shown_as_held_after_the_stop(gui, monkeypatch, tmp_path):  # noqa: F811
+    bar, app, _ = gui
+    snap = _live_bar(bar, app, monkeypatch, tmp_path)
+    held = P2SView(root="x", locks=[LockRow("sketchup.lock", "alguem", NOW)])
+    bar.on_snapshot(dataclasses.replace(snap, p2s=held))
+
+    def locks() -> str:
+        _flush(app)
+        return " | ".join(lb.text() for lb in bar.details.locks_card.findChildren(QLabel) if not lb.isHidden())
+
+    assert "ocupado" in locks()
+    _stall(bar, monkeypatch, 120)
+    assert "ocupado" not in locks() and "sem leitura" in locks()

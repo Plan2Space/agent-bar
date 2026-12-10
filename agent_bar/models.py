@@ -150,3 +150,8 @@ class Snapshot:
         rows += [f"  {b.backend}: sucesso {b.success}/{b.runs} visiveis {b.visible_pass} ocultos {b.hidden_pass} recomendacao {b.recommendation}"
                  f" result.json lidos {len(b.results)}" + (f" problemas: {'; '.join(b.problems)}" if b.problems else "") for b in self.benchmark.backends]
         return "\n".join(rows)
+
+
+def still_collecting(reason: str | None) -> bool:
+    """O motivo é "ainda não li" (os marcadores da primeira leitura), e não "a leitura falhou"."""
+    return bool(reason) and reason.startswith("coletando")

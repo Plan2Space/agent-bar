@@ -85,6 +85,8 @@ class SessionsPanel(QWidget):
         self.history_open = not self.history_open
         self.set_views(*self._last)
 
+    error = ""                                                                    # por que as sessões não foram lidas
+
     def set_views(self, views: list[SessionView], now: float | None = None) -> None:
         self._last = (views, now)
         t = time.time() if now is None else now
@@ -105,7 +107,9 @@ class SessionsPanel(QWidget):
             self._lay.removeWidget(w)
             w.deleteLater()
         ages = [a for v in everything for a in (v.heartbeat_age_s, v.updated_age_s) if a is not None]
-        if not views:                                                          # coluna vazia: so fatos medidos, nada ficticio
+        if not views and self.error:
+            self.empty.setText(f"Sessões sem leitura: {self.error}")
+        elif not views:                                                        # coluna vazia: so fatos medidos, nada ficticio
             self.empty.setText("Nenhuma sessão ativa agora" + (f" · última atividade registrada há {ago(min(ages))}" if ages else "")
                                + (f" · {len(old)} no histórico" if old else ""))
         self.empty.setVisible(not views)

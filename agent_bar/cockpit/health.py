@@ -9,6 +9,7 @@ from __future__ import annotations
 import platform
 from dataclasses import dataclass, field, replace
 
+from agent_bar.models import still_collecting
 from agent_bar.store_reader import redact_secrets
 
 OK, WARN, BAD, UNKNOWN = "ok", "atenção", "falha", "desconhecido"
@@ -106,7 +107,8 @@ def github_row(snap) -> HealthRow:
     if snap is None:
         return HealthRow("GitHub", UNKNOWN, ["a coleta ainda não chegou"])
     g, q = snap.github, snap.pr_queue
-    queue = (f"fila de PRs: leitura falhou ({q.error})" if q.error and not q.rows
+    queue = ("fila de PRs: coletando (primeira leitura)" if still_collecting(q.error) and not q.rows
+             else f"fila de PRs: leitura falhou ({q.error})" if q.error and not q.rows
              else f"fila de PRs: {len(q.rows)} aberto(s), lida {q.synced or 'sem hora'}"
              + (f" (última leitura com erro: {q.error})" if q.error else ""))
     state = _level_state(g.level)
