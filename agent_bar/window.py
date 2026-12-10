@@ -28,7 +28,6 @@ from PySide6.QtGui import (
     QAction,
     QColor,
     QGuiApplication,
-    QIcon,
     QKeySequence,
     QPainter,
     QPalette,
@@ -43,6 +42,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLayout,
     QMenu,
     QMessageBox,
     QPushButton,
@@ -60,7 +60,8 @@ from agent_bar import settings as cfg
 from agent_bar.activity import LABEL as ACT_LABEL
 from agent_bar.activity import SPINNING, WAITING, Activity, AgentActivity, EngineRun, elapsed_text
 from agent_bar.agent_roles import load_roles
-from agent_bar.cockpit.ui.mission import SessionChip, TitleIcon, glyph_icon, hidpi_pixmap
+from agent_bar.bar_widgets import ResourceStack, WorkflowBlock, brand_cube, featured_workflow
+from agent_bar.cockpit.ui.mission import SessionChip, TitleIcon, glyph_icon
 from agent_bar.cockpit.ui.theme import catalog
 from agent_bar.cockpit.ui.theme.drawing import (
     LOGO_CODEX_INK,
@@ -76,6 +77,7 @@ from agent_bar.operations_view import OperationsView
 from agent_bar.p2s_sessions import undeclared_sketchup
 from agent_bar.panel_cards import (
     CARD_CSS,
+    LOCK_ROWS,
     LocksCard,
     QueuesCard,
     ResourcesPanel,
@@ -87,7 +89,7 @@ from agent_bar.panel_cards import (
 )
 from agent_bar.resource_strip import strip_model
 from agent_bar.session_views import bar_sessions
-from agent_bar.trace_view import live_vray_mode, render_progress
+from agent_bar.trace_view import live_vray_mode
 
 COLORS = {Level.GREEN: "#3ddc84", Level.BLUE: "#4aa8ff", Level.YELLOW: "#ffc233", Level.RED: "#ff4d4f", Level.GRAY: "#8a8f98"}
 LEVEL_NAME = {Level.GREEN: "conectado", Level.BLUE: "trabalhando", Level.YELLOW: "atencao", Level.RED: "erro", Level.GRAY: "desconectado / sem integracao"}
@@ -97,6 +99,7 @@ BTN_CSS = ("QPushButton{background:#2a2a30;color:#ddd;border:0;border-radius:6px
 
 AGENT_COLOR = {"Claude": "#d97757", "GitHub": "#e6e6e6", "Ollama": "steelblue", "Codex": "mediumpurple"}
 BAR_W = 640
+BAR_H = 78                                                                       # cabem 5 linhas de recursos empilhados
 SCREEN_MARGIN = 40                                                               # a barra nunca passa disto da largura do monitor
 ENGINE_MAX = 2                                                                   # chips do motor na faixa; o resto vira +N
 TIMER_CSS = f"color:{COLORS[Level.GRAY]};font-size:9px"
@@ -201,12 +204,15 @@ LOCAL_AGENTS = ("Ollama", "Codex")
 STALE_S = 120.0                                                                  # leitura de atividade mais velha que isso = STALE
 
 
+def agent_title(name: str, act: AgentActivity) -> str:
+    """Nome do agente com a contagem ao lado ("Claude 2"), so quando ha execucao comprovada."""
+    return f"{name} {act.running}" if act.state in SPINNING and act.running else name
+
+
 def agent_subline(act: AgentActivity) -> str:
     """Linha sob o nome (REFERENCE-UI: "ativos"/"ocioso"): só o que a leitura prova. Sem leitura = "sem leitura", nunca "ocioso"."""
-    if act.state in SPINNING and act.running:
-        return f"{act.running} ativo" if act.running == 1 else f"{act.running} ativos"
     if act.state in SPINNING:
-        return "ativo"
+        return "ativos" if act.running > 1 else "ativo"
     if act.state in WAITING:
         return "aguardando"
     if act.state is Activity.IDLE:
@@ -293,8 +299,12 @@ class EngineChip(QWidget):
         self.run = run
         self.show_timer = True
         self.mode: str | None = None                                         # "cpu"/"gpu" só quando um span V-Ray vivo declara
+        self.setObjectName("enginePill")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setFixedHeight(24)
+        self.setStyleSheet("#enginePill{background:rgba(255,255,255,14);border:1px solid rgba(255,255,255,40);border-radius:10px}")
         h = QHBoxLayout(self)
-        h.setContentsMargins(0, 0, 0, 0)
+        h.setContentsMargins(7, 1, 7, 1)
         h.setSpacing(4)
         self.dot = QLabel("●")                                               # ponto vivo: o processo está na tabela agora
         self.dot.setStyleSheet("color: rgb(61,220,132); font-size: 8px;")
@@ -318,7 +328,7 @@ BRAND_ICON = Path(__file__).resolve().parents[1] / "launchers" / "agent_bar.ico"
 
 
 class BrandBlock(QWidget):
-    """"Plan2Space / P2S Studio" com o logo do app (REFERENCE-UI). Sem o asset, só o texto: nunca um logo inventado."""
+    """Cubo da marca e "Plan2Space / P2S Studio" (referencia do dono)."""
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -326,19 +336,17 @@ class BrandBlock(QWidget):
         h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(8)
         self.logo = QLabel()
-        if BRAND_ICON.is_file():
-            pm = hidpi_pixmap(QIcon(str(BRAND_ICON)), 30)
-            if not pm.isNull():
-                self.logo.setPixmap(pm)
-        self.logo.setVisible(self.logo.pixmap() is not None and not self.logo.pixmap().isNull())
+        self.logo.setPixmap(brand_cube(36, 3.0))
         col = QVBoxLayout()
         col.setSpacing(0)
         self.name = QLabel("Plan2Space")
         self.name.setStyleSheet("color: rgb(240,240,240); font-size: 14px; font-weight: 700;")
         self.sub = QLabel("P2S Studio")
         self.sub.setStyleSheet("color: rgb(189,189,196); font-size: 11px;")
+        col.addStretch()
         col.addWidget(self.name)
         col.addWidget(self.sub)
+        col.addStretch()
         h.addWidget(self.logo)
         h.addLayout(col)
 
@@ -665,7 +673,7 @@ class TitleBar(QWidget):
         lay.setContentsMargins(12, 0, 6, 0)
         lay.setSpacing(2)
         self.logo = QLabel()                                                    # logo do app no cabecalho do painel (REFERENCE-UI); sem o asset, so o texto
-        pm = hidpi_pixmap(QIcon(str(BRAND_ICON)), 18) if BRAND_ICON.is_file() else QPixmap()
+        pm = brand_cube(20, 3.0)
         if not pm.isNull():
             self.logo.setPixmap(pm)
             lay.addWidget(self.logo)
@@ -1105,7 +1113,7 @@ class Bar(QWidget):
         self.setWindowOpacity(settings.opacity)
         self.setMouseTracking(True)                                               # cursor de borda sem botao apertado
         self._resize = None
-        self.resize(BAR_W, 65)
+        self.resize(BAR_W, BAR_H)
         self.labels: dict[str, QLabel] = {}
         self.icons: dict[str, StatusIcon] = {}
         self.clocks: dict[str, QLabel] = {}
@@ -1120,6 +1128,7 @@ class Bar(QWidget):
         lay.addWidget(self.brand)
         self.agent_boxes: dict[str, QWidget] = {}
         self.sublabels: dict[str, QLabel] = {}
+        self._agent_state: dict[str, Activity] = {}                              # para o corte de largura: o parado cede primeiro
         self._local_live: dict[str, bool] = {}                                   # Ollama/Codex: conexao real vista no ultimo snapshot
         for name in ("Claude", "GitHub", *LOCAL_AGENTS):
             icon = StatusIcon(name)
@@ -1144,8 +1153,10 @@ class Bar(QWidget):
             self.sublabels[name] = sub
             txt = QVBoxLayout()
             txt.setSpacing(0)
+            txt.addStretch()                                                     # nome e estado juntos, no meio da barra
             txt.addWidget(lb)
             txt.addWidget(sub)
+            txt.addStretch()
             chip.addLayout(txt)
             if name in LOCAL_AGENTS:                                             # so aparecem quando o snapshot tem leitura real
                 box = QWidget()
@@ -1177,9 +1188,7 @@ class Bar(QWidget):
         self.sessions_more.setStyleSheet(self.pr.styleSheet())
         self.sessions_more.setVisible(False)
         row1.addWidget(self.sessions_more)
-        self.resources = QLabel()                                                # CPU/RAM/disco/GPU reais (MC-R16)
-        self.resources.setStyleSheet(self.pr.styleSheet())
-        self.resources.setTextFormat(Qt.TextFormat.PlainText)
+        self.resources = ResourceStack()                                         # CPU/GPU/VRAM/RAM/Locks reais, empilhados (MC-R16)
         self.resources.setVisible(False)
         self.engines_box = QHBoxLayout()                                         # execucoes do motor (SketchUp, V-Ray, ...)
         self.engines_box.setSpacing(8)
@@ -1190,14 +1199,14 @@ class Bar(QWidget):
         row2.addWidget(self.engines_more)
         row1.addStretch()
         row2.addStretch()
+        mid.addStretch()
         mid.addLayout(row1)
         mid.addLayout(row2)
+        mid.addStretch()
         lay.addLayout(mid)
         self.sep_res = _group_sep(self)
         lay.addWidget(self.sep_res)
-        self.workflow = QLabel()                                                 # "Render 5/8" (span real) ou "Render 5 câm. concluídas"
-        self.workflow.setStyleSheet(self.pr.styleSheet())
-        self.workflow.setTextFormat(Qt.TextFormat.PlainText)
+        self.workflow = WorkflowBlock()                                          # workflow em destaque: nome, barra medida e etapa
         self.workflow.setVisible(False)
         lay.addWidget(self.workflow)
         lay.addWidget(self.resources)
@@ -1258,7 +1267,12 @@ class Bar(QWidget):
     def _prefs(self) -> "lp.Prefs":
         return lp.effective(self.settings)
 
-    SHED_ORDER = ("resources", "prs", "executors", "sessions")          # o que vira "+N"/some primeiro quando falta largura
+    # Falta de largura (MC-R21): do que menos importa para o que mais importa. O parado cede antes do vivo: texto da marca e
+    # agente ocioso saem antes de sessao, executor e progresso de render.
+    WIDTH_STEPS = ("badge", "brand", "prs", "strip", "idle", "spacing", "idle_agents", "extra", "resources", "short_flow",
+                   "logo", "one_chip", "sessions", "executors")
+    SHED_ORDER = ("prs", "strip", "resources", "sessions", "executors")  # grupos que viram "+N"; o resto so encurta
+    SHED_NAMES = {"strip": "resumo de sessões"}
 
     def _shown(self) -> dict[str, bool]:
         """O que aparece AGORA: as preferencias menos o que foi omitido por falta de largura (MC-R21), sem mexer nas preferencias."""
@@ -1667,7 +1681,8 @@ class Bar(QWidget):
             self.run_since.setdefault(a.name, time.time() if now is None else now)
         else:
             self.run_since.pop(a.name, None)
-        self.labels[a.name].setText(a.name)
+        self._agent_state[a.name] = act.state
+        self.labels[a.name].setText(agent_title(a.name, act))
         self.sublabels[a.name].setText(agent_subline(act))
         tip = agent_tooltip(a, act)
         self.labels[a.name].setToolTip(tip)
@@ -1700,9 +1715,9 @@ class Bar(QWidget):
             chip.run = r
         if "vray" in self.engine_chips:
             self.engine_chips["vray"].mode = live_vray_mode(getattr(self.snap, "runs", None), dt.datetime.now(dt.timezone.utc))
-        text = render_progress(getattr(self.snap, "runs", None), dt.datetime.now(dt.timezone.utc))
-        self.workflow.setText(text or "")
-        self.workflow.setVisible(bool(text) and not self.settings.minimized and self._shown()["executors"])
+        rows, _ = bar_sessions(getattr(self.snap, "p2s", None), heartbeats=getattr(self.snap, "heartbeats", None))
+        self.workflow.show_model(featured_workflow(getattr(self.snap, "runs", None), rows, dt.datetime.now(dt.timezone.utc)))
+        self.workflow.setVisible(bool(self.workflow.text()) and not self.settings.minimized and self._shown()["executors"])
         self._layout_engines()
         self._tick_clocks()
 
@@ -1732,9 +1747,14 @@ class Bar(QWidget):
 
     def _apply_resources(self, s) -> None:
         p2s = getattr(s, "p2s", None)
-        nlocks = len(p2s.locks) if p2s is not None and not getattr(p2s, "error", None) else None
-        m = strip_model(getattr(s, "host", None), getattr(s, "gpu", None), time.monotonic(), nlocks, getattr(s, "queues", None))
-        self.resources.setText(m.text)
+        read = p2s is not None and not getattr(p2s, "error", None)
+        nlocks = len(p2s.locks) if read else None
+        total = len({name for name, _ in LOCK_ROWS} | {lk.name for lk in p2s.locks}) if read else None
+        engines = getattr(s, "engines", None)
+        warning = (undeclared_sketchup(p2s, engines) or "") if read and engines is not None else ""
+        m = strip_model(getattr(s, "host", None), getattr(s, "gpu", None), time.monotonic(), nlocks, getattr(s, "queues", None),
+                        total, warning)
+        self.resources.set_model(m)
         self.resources.setToolTip(esc(m.tooltip).replace(chr(10), "<br>"))
         self._resources_visible = m.visible
         self.resources.setVisible(m.visible and not self.settings.minimized and self._shown()["resources"])
@@ -1783,83 +1803,118 @@ class Bar(QWidget):
         else:
             self._shed_to(cap)                                                   # largura automatica que passa do monitor: omite em vez de vazar da tela
             w = min(max(BAR_W, self.layout().sizeHint().width()), max(BAR_W, cap))
-        if (w, 65) != (self.width(), self.height()):
+        if (w, BAR_H) != (self.width(), self.height()):
             self.layout().activate()                                             # minimo velho (grupos recem-omitidos) seguraria a janela larga demais
-            self.resize(w, 65)
+            self.resize(w, BAR_H)
             self.move(self._clamped(self.pos()))
             self._sync_details()
 
     def _apply_compact(self) -> None:
         self.brand.set_compact("brand" in self._compact)
+        self.resources.set_short("extra" in self._compact)
+        tight = "spacing" in self._compact
+        self.layout().setSpacing(8 if tight else 14)
+        self.layout().setContentsMargins(12 if tight else 20, 6, 12 if tight else 18, 6)
+        self.workflow.set_short("short_flow" in self._compact)
         self._sync_badge()
 
-    def _shed_to(self, limit: int) -> None:
-        """Ate caber em `limit`, na ordem: selo "para voce" curto, grupos de menor prioridade, texto da marca, agentes locais.
-        Claude e GitHub, o botao Cockpit e a engrenagem nunca saem (o minimo irredutivel cabe em MIN_BAR_W)."""
-        def fits() -> bool:
-            return self.layout().sizeHint().width() <= limit
+    def _is_idle(self, name: str) -> bool:
+        return self._agent_state.get(name, Activity.UNKNOWN) not in (*SPINNING, *WAITING, Activity.FAILED)
 
-        steps = [("compact", "badge"), *(("group", k) for k in self.SHED_ORDER), ("compact", "brand")]
-        for kind, key in steps:
-            if fits():
-                return
-            if kind == "group":
-                self._shed.add(key)
-                self._apply_group_visibility()
-            else:
-                self._compact.add(key)
-                self._apply_compact()
-            self.layout().invalidate()
+    def _set_step(self, step: str, on: bool) -> None:
+        """Liga ou desfaz um passo de economia de largura."""
+        if step in self.SHED_ORDER:
+            (self._shed.add if on else self._shed.discard)(step)
+        elif step == "idle_agents":
+            quiet = {n for n in self.agent_boxes if self._local_live.get(n, False) and self._is_idle(n)}
+            self._shed_agents = self._shed_agents | quiet if on else self._shed_agents - quiet
+        else:
+            (self._compact.add if on else self._compact.discard)(step)
+        self._apply_compact()
+        self._apply_group_visibility()
+
+    def _needed_width(self) -> int:
+        for inner in self.findChildren(QLayout):                                 # layout aninhado guarda o tamanho antigo
+            inner.invalidate()
+        for box in (*self.agent_boxes.values(), self.brand, self.resources, self.workflow):
+            box.layout().activate()                                              # senao a caixa mantem a largura de antes
+            box.updateGeometry()
+        self.layout().invalidate()
+        self.layout().activate()
+        return self.layout().sizeHint().width()
+
+    def _shed_to(self, limit: int) -> None:
+        """Ate caber em `limit`, na ordem de WIDTH_STEPS; depois devolve, do mais importante para o menos, o que voltou a caber.
+        Claude e GitHub (o icone), o botao Cockpit e a engrenagem nunca saem (o minimo irredutivel cabe em MIN_BAR_W)."""
+        applied = []
+        for step in self.WIDTH_STEPS:
+            if self._needed_width() <= limit:
+                break
+            self._set_step(step, True)
+            applied.append(step)
         self._shed_agent_boxes(limit)
+        for step in reversed(applied):
+            if step in ("badge", "brand"):                                        # texto curto continua curto
+                continue
+            if step in ("prs", "strip", "idle", "idle_agents", "logo") and self._shed & {"sessions", "executors"}:
+                continue                                                          # o parado nao volta enquanto algo vivo esta cortado
+            self._set_step(step, False)
+            if self._needed_width() > limit:
+                self._set_step(step, True)
 
     def _shed_agent_boxes(self, limit: int) -> None:
-        """Os grupos ja foram omitidos e ainda nao cabe (monitor estreito): omite os agentes locais, do ultimo para o primeiro, ate
-        caber (Claude e GitHub ficam sempre); o que sumiu vira "+N" com a lista no tooltip."""
+        """Tudo ja foi encurtado e ainda nao cabe (monitor muito estreito): omite os agentes locais, do ultimo para o primeiro,
+        ate caber (Claude e GitHub ficam sempre); o que sumiu vira "+N" com a lista no tooltip."""
         live = [n for n in self.agent_boxes if self._local_live.get(n, False)]
         for name in reversed(live):
-            if self.layout().sizeHint().width() <= limit:
+            if self._needed_width() <= limit:
                 break
             self._shed_agents.add(name)
             self._apply_group_visibility()
-            self.layout().invalidate()
 
     def _apply_group_visibility(self) -> None:
         mini, shown = self.settings.minimized, self._shown()
         self.pr.setVisible(not mini and shown["prs"])
-        self.brand.setVisible(not mini)
+        self.brand.setVisible(not mini and "logo" not in getattr(self, "_compact", ()))
         for name, box in self.agent_boxes.items():                               # segue minimizar e a preferencia "agentes"
             box.setVisible(self._local_live.get(name, False) and not mini and shown["agents"]
                            and name not in getattr(self, "_shed_agents", ()))
+        compact, shed = getattr(self, "_compact", set()), getattr(self, "_shed", set())
+        show_agents = not mini and self._prefs().show["agents"]
+        for name, label in self.labels.items():                                   # agente parado: so o icone
+            quiet = "idle" in compact and self._is_idle(name)
+            label.setVisible(show_agents and not quiet)
+            self.sublabels[name].setVisible(show_agents and not quiet)
         self.resources.setVisible(getattr(self, "_resources_visible", False) and not mini and shown["resources"])
-        self.p2s_chip.setVisible(not mini and shown["sessions"])
-        for c in self.session_chips.values():
-            c.setVisible(not mini and shown["sessions"])
-        self.sessions_more.setVisible(bool(getattr(self, "_more_sessions", 0)) and not mini and shown["sessions"])
+        self.p2s_chip.setVisible(not mini and shown["sessions"] and "strip" not in shed)
+        one = "one_chip" in compact
+        for i, c in enumerate(self.session_chips.values()):
+            c.setVisible(not mini and shown["sessions"] and (i == 0 or not one))
+        more = getattr(self, "_more_sessions", 0) + (max(0, len(self.session_chips) - 1) if one else 0)
+        self.sessions_more.setText(f"+{more}" if more else "")
+        self.sessions_more.setVisible(bool(more) and not mini and shown["sessions"])
         self.sep_agents.setVisible(not mini and (shown["agents"] or shown["prs"]) and (shown["sessions"] or shown["executors"]))
         self.sep_res.setVisible(not mini and (shown["sessions"] or shown["executors"])
                                 and (shown["resources"] and getattr(self, "_resources_visible", False)))
-        for i, c in enumerate(self.engine_chips.values()):
-            c.setVisible(not mini and shown["executors"] and i < ENGINE_MAX)
-        self.engines_more.setVisible(bool(self.engines_more.text()) and not mini and shown["executors"])
+        chips = sorted(self.engine_chips.values(), key=lambda c: c.run.kind != "vray")   # estreito: o render fica
+        limit = 1 if one else ENGINE_MAX
+        for i, c in enumerate(chips):
+            c.setVisible(not mini and shown["executors"] and i < limit)
+        extra = chips[limit:]
+        self.engines_more.setText(f"+{len(extra)}" if extra else "")
+        self.engines_more.setToolTip("\n".join(c.run.label for c in extra))
+        self.engines_more.setVisible(bool(extra) and not mini and shown["executors"])
         self.workflow.setVisible(bool(self.workflow.text()) and not mini and shown["executors"])
         hidden = [k for k in self.SHED_ORDER if k in getattr(self, "_shed", ()) and self._prefs().show.get(k, True)]
         hidden += [n for n in self.agent_boxes if n in getattr(self, "_shed_agents", ())]
         self.shed_more.setText(f"+{len(hidden)}" if hidden else "")
-        self.shed_more.setToolTip("Omitido por falta de largura: " + ", ".join(hidden) if hidden else "")
+        names = [self.SHED_NAMES.get(k, k) for k in hidden]
+        self.shed_more.setToolTip("Omitido por falta de largura: " + ", ".join(names) if hidden else "")
         self.shed_more.setVisible(bool(hidden) and not mini)
 
     def _layout_engines(self) -> None:
         """No maximo ENGINE_MAX chips na faixa (o resto vira "+N" com a lista no tooltip); minimizado, nenhum."""
-        mini = self.settings.minimized
-        chips = list(self.engine_chips.values())
-        show = self._shown()["executors"]
-        for i, c in enumerate(chips):
-            c.setVisible(not mini and show and i < ENGINE_MAX)
-        extra = chips[ENGINE_MAX:]
-        self.engines_more.setText(f"+{len(extra)}" if extra else "")
-        self.engines_more.setToolTip("\n".join(c.run.label for c in extra))
-        self.engines_more.setVisible(bool(extra) and not mini and show)
-        self._fit_width()
+        self._apply_group_visibility()
 
     def _tick_clocks(self, now: float | None = None) -> None:
         t = time.time() if now is None else now

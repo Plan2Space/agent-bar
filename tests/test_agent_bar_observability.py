@@ -240,7 +240,7 @@ def test_logo_spins_only_with_proven_activity_not_with_connection_color(gui):  #
     bar.on_snapshot(s)
     assert bar.icons["Claude"].working is True and bar.icons["Claude"].level is Level.GREEN
     assert bar.icons["GitHub"].working is False and bar.anim_timer.isActive()
-    assert bar.labels["Claude"].text() == "Claude" and bar.sublabels["Claude"].text() == "2 ativos"   # numero de tarefas em execucao
+    assert bar.labels["Claude"].text() == "Claude 2" and bar.sublabels["Claude"].text() == "ativos"   # contagem ao lado do nome
     assert bar.sublabels["GitHub"].text() == "ocioso"
     bar.on_snapshot(replace(s, activity={"Claude": AgentActivity(Activity.IDLE, at=now), "GitHub": AgentActivity(Activity.IDLE, at=now)}))
     assert not any(i.working for i in bar.icons.values()) and not bar.anim_timer.isActive()   # ninguem trabalhando: sem animacao
@@ -409,7 +409,7 @@ def test_session_chip_click_opens_the_panel_and_minimized_hides_chips(gui):  # n
     bar.toggle_minimized()
     assert not chip.isVisible() and (bar.width(), bar.height()) == (44, 44)
     bar.toggle_minimized()
-    assert bar.height() == 65 and bar.width() >= 640
+    assert bar.height() == 78 and bar.width() >= 640
 
 
 def test_resource_strip_shows_measured_values_and_hides_when_minimized(gui):  # noqa: F811
@@ -419,7 +419,7 @@ def test_resource_strip_shows_measured_values_and_hides_when_minimized(gui):  # 
     s.host = H.HostSample(taken_s=1.0, cores=8, cpu_pct=30.0, ram_used_mib=4096.0, ram_total_mib=8192.0)
     s.gpu = None
     bar.on_snapshot(s)
-    assert bar.resources.text() == "CPU 30% · RAM 50% · GPU — · Locks —" and not bar.resources.isHidden()
+    assert bar.resources.text() == "CPU 30% · GPU — · RAM 4,0/8,0 GB · Locks —" and not bar.resources.isHidden()
     bar.toggle_minimized()
     assert bar.resources.isHidden()
     bar.toggle_minimized()
@@ -707,10 +707,11 @@ def test_every_bar_label_is_readable_in_every_theme_and_mode(gui):  # noqa: F811
     from agent_bar.activity import EngineRun
     s.engines = [EngineRun("vray", "V-Ray", 7, time.time() - 187)]                    # chip do motor: texto direto sobre a barra escura
     from agent_bar import window as _W
-    _orig = _W.render_progress
-    _W.render_progress = lambda runs, now: "Render 5/8"                                 # o rótulo de progresso também é medido
+    from agent_bar.bar_widgets import Featured
+    _orig = _W.featured_workflow
+    _W.featured_workflow = lambda *a: Featured("Render 5/8", "câmera frente", 0.625, "")  # o texto do progresso também é medido
     bar.on_snapshot(s)
-    _W.render_progress = _orig
+    _W.featured_workflow = _orig
     bar._tick_clocks(time.time())
     bar.show()
     assert bar.engine_chips, "o teste precisa ter um chip do motor para checar"
@@ -827,14 +828,16 @@ def test_bar_shows_render_progress_from_live_spans_and_hides_it_otherwise(gui, m
     from types import SimpleNamespace
 
     from agent_bar import window as W
+    from agent_bar.bar_widgets import Featured
     bar, app, tmp = gui
     s = snap(tmp)
     bar.on_snapshot(s)
     assert bar.workflow.text() == "" and not bar.workflow.isVisibleTo(bar)
-    monkeypatch.setattr(W, "render_progress", lambda runs, now: "Render 5/8")
+    monkeypatch.setattr(W, "featured_workflow", lambda *a: Featured("Render 5/8", "câmera frente", 0.625, ""))
     bar.on_snapshot(s)
     assert bar.workflow.text() == "Render 5/8" and bar.workflow.isVisibleTo(bar)
-    monkeypatch.setattr(W, "render_progress", lambda runs, now: None)
+    assert bar.workflow.step.text() == "câmera frente" and bar.workflow.meter.fraction == 0.625
+    monkeypatch.setattr(W, "featured_workflow", lambda *a: None)
     bar.on_snapshot(s)
     assert bar.workflow.text() == ""
 
@@ -889,9 +892,11 @@ def test_bar_has_the_brand_block_with_a_local_logo_and_hides_it_when_minimized(g
 
 def test_agent_subline_only_states_what_the_reading_proves():
     from agent_bar.activity import Activity, AgentActivity
-    from agent_bar.window import agent_subline
-    assert agent_subline(AgentActivity(Activity.RUNNING, running=1)) == "1 ativo"
-    assert agent_subline(AgentActivity(Activity.RUNNING, running=3)) == "3 ativos"
+    from agent_bar.window import agent_subline, agent_title
+    assert agent_subline(AgentActivity(Activity.RUNNING, running=1)) == "ativo"
+    assert agent_subline(AgentActivity(Activity.RUNNING, running=3)) == "ativos"
+    assert agent_title("Claude", AgentActivity(Activity.RUNNING, running=3)) == "Claude 3"
+    assert agent_title("GitHub", AgentActivity(Activity.IDLE)) == "GitHub"          # sem execução comprovada, sem número
     assert agent_subline(AgentActivity(Activity.IDLE)) == "ocioso"
     assert agent_subline(AgentActivity(Activity.UNKNOWN)) == "sem leitura"           # sem leitura nunca vira "ocioso"
     assert agent_subline(AgentActivity(Activity.STALE)) == "sem leitura"

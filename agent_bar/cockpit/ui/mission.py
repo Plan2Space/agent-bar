@@ -289,6 +289,10 @@ def _draw_meter_icon(p: QPainter, r: QRectF, kind: str, color) -> None:
         p.drawRect(QRectF(x, y + 2, w, h - 5))
         p.drawEllipse(QRectF(x + 3, y + 4, 5, 5))
         p.drawLine(QPointF(x + 1, y + h - 1), QPointF(x + w - 1, y + h - 1))
+    elif kind == "lock":                                                      # cadeado: arco + corpo
+        x, y, w, h = r.x(), r.y(), r.width(), r.height()
+        p.drawArc(QRectF(x + w * 0.25, y, w * 0.5, h * 0.75), 0, 180 * 16)
+        p.drawRoundedRect(QRectF(x + w * 0.1, y + h * 0.4, w * 0.8, h * 0.6), 1.5, 1.5)
     elif kind == "agents":                                                    # pessoa: cabeca + ombros
         p.drawEllipse(QRectF(x + w * 0.32, y + 1, w * 0.36, h * 0.36))
         p.drawArc(QRectF(x + w * 0.12, y + h * 0.5, w * 0.76, h * 0.9), 0, 180 * 16)
