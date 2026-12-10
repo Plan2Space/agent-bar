@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from agent_bar import gh_exe
+from agent_bar import gh_exe, ollama_activity
 from agent_bar.gpu_telemetry import GpuMeter
 from agent_bar.host_telemetry import HostMeter
 from agent_bar.models import (
@@ -189,7 +189,7 @@ def probe_ollama(url: str = OLLAMA_URL, timeout: float = 1.0) -> bool:
 def collect_ollama(procs: list[Proc] | None, probe: Callable[[], bool] | None = None) -> AgentStatus:
     """Ollama local. COR = conexao (servidor respondeu); "carregando modelo" é atividade, outra fonte (runner na tabela)."""
     if (probe or probe_ollama)():                                              # resolvido na chamada: testes trocam o módulo
-        runners = [p for p in procs or [] if p.name.lower().startswith("ollama") and re.search(r"\brunner", p.cmdline)]
+        runners = ollama_activity.runners(procs or [])
         return AgentStatus("Ollama", Level.GREEN, "Conectado", "servidor local :11434 respondeu"
                            + (f"; {len(runners)} runner(s) de modelo na tabela de processos" if runners else ""))
     return AgentStatus("Ollama", Level.GRAY, "Desligado", "servidor local :11434 nao respondeu")
@@ -207,16 +207,15 @@ def collect_codex(procs: list[Proc] | None, installed: Callable[[], bool] = lamb
     return AgentStatus("Codex", Level.GRAY, "Login nao verificado", "CLI instalada; nenhum processo vivo")
 
 
-def local_activity(ollama: AgentStatus, codex: AgentStatus, procs: list[Proc] | None) -> dict:
-    """Atividade de Ollama/Codex (separada da conexao). Runner = modelo carregado, NAO inferencia: nunca gira o anel.
+def local_activity(ollama: AgentStatus, codex: AgentStatus, procs: list[Proc] | None,
+                   read_ollama: Callable | None = None) -> dict:
+    """Atividade de Ollama/Codex (separada da conexao). Ollama: medida pela CPU do runner (ver `ollama_activity`).
     Codex vivo sem fonte de atividade = UNKNOWN (nao se sabe o que faz); sem processo = IDLE."""
     from agent_bar.activity import Activity, AgentActivity
 
     out = {}
     if ollama.level is Level.GREEN:
-        n = sum(1 for p in procs or [] if p.name.lower().startswith("ollama") and re.search(r"\brunner", p.cmdline))
-        out["Ollama"] = AgentActivity(Activity.IDLE, lines=[f"{n} modelo(s) carregado(s) (runner na tabela de processos)" if n
-                                                           else "nenhum modelo carregado", "inferencia em curso: sem fonte (nao medida)"])
+        out["Ollama"] = (read_ollama or ollama_activity.read_activity)(procs)
     if codex.label == "Sessao viva":
         out["Codex"] = AgentActivity(Activity.UNKNOWN, lines=["processo codex vivo; o que ele faz nao e observavel"])
     elif codex.level is not Level.GRAY or codex.label == "Login nao verificado":

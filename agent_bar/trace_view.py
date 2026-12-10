@@ -163,7 +163,7 @@ def build_waterfall(spans: list[dict[str, Any]], now: dt.datetime, *, runtime: b
             state = {"OK": "ok", "FAILED": "failed", "CANCELLED": "cancelled"}.get(s.get("outcome"), "unknown")
             dur: float | None = b - a
         else:
-            b, dur, state = a, None, "stale" if stale_run else "live"
+            b, dur, state = a, None, "open" if runtime else "stale" if stale_run else "live"
         left = (a - t0) / span_s if span_s else 0.0
         width = (b - a) / span_s if span_s and dur is not None else 0.0
         w.rows.append(Row(s["name"], _depth(s, by_id), max(0.0, min(1.0, left)), max(0.0, min(1.0, width)), dur, state,
@@ -188,7 +188,7 @@ def build_waterfall(spans: list[dict[str, Any]], now: dt.datetime, *, runtime: b
     return w
 
 
-_COLOR = {"ok": "rgb(61,220,132)", "failed": "rgb(255,107,109)", "cancelled": "rgb(255,194,51)", "unknown": "rgb(154,165,181)", "live": "rgb(143,180,255)", "stale": "rgb(154,165,181)"}
+_COLOR = {"ok": "rgb(61,220,132)", "failed": "rgb(255,107,109)", "cancelled": "rgb(255,194,51)", "unknown": "rgb(154,165,181)", "live": "rgb(143,180,255)", "open": "rgb(154,165,181)", "stale": "rgb(154,165,181)"}
 
 
 def _fmt(s: float | None) -> str:
@@ -207,7 +207,7 @@ def waterfall_html(w: Waterfall, bar_px: int = 220, *, render: bool = True) -> s
         edge = "border:1px solid white;" if r.critical else ""
         label = html.escape(r.name + (f" · {r.camera}" if r.camera else "") + (f" · {r.vray_mode}" if r.vray_mode else ""))
         out.append("&nbsp;" * (2 * r.depth) + f"{label} <span style='color:rgb(154,165,181)'>{_fmt(r.duration_s)}"
-                   f"{'' if r.state in ('ok', 'failed') else ' · ' + {'live': 'em curso', 'stale': 'sem confirmação', 'cancelled': 'cancelado', 'unknown': 'sem resultado'}[r.state]}</span><br>"
+                   f"{'' if r.state in ('ok', 'failed') else ' · ' + {'live': 'em curso', 'open': 'em curso ou interrompido', 'stale': 'sem confirmação', 'cancelled': 'cancelado', 'unknown': 'sem resultado'}[r.state]}</span><br>"
                    f"<span style='display:inline-block;margin-left:{pad}px;width:{width}px;height:6px;background:{_COLOR[r.state]};{edge}'></span>")
     if len(w.rows) > MAX_ROWS:
         out.append(f"<span style='color:rgb(154,165,181)'>+{len(w.rows) - MAX_ROWS} linha(s) não mostradas</span>")

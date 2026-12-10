@@ -211,6 +211,8 @@ def agent_title(name: str, act: AgentActivity) -> str:
 
 def agent_subline(act: AgentActivity) -> str:
     """Linha sob o nome (REFERENCE-UI: "ativos"/"ocioso"): só o que a leitura prova. Sem leitura = "sem leitura", nunca "ocioso"."""
+    if act.short and act.state in (Activity.IDLE, Activity.RUNNING):
+        return act.short                                                      # "carregado" não é "ocioso"; "carregando" não é "ativo"
     if act.state in SPINNING:
         return "ativos" if act.running > 1 else "ativo"
     if act.state in WAITING:

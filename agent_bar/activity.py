@@ -53,6 +53,7 @@ class AgentActivity:
     last_heartbeat: float | None = None    # epoch da evidencia mais recente
     lines: list[str] = field(default_factory=list)   # detalhe para o tooltip (de onde veio cada numero)
     at: float = 0.0                        # quando foi medido (para STALE)
+    short: str = ""                        # sublinha na barra quando o estado precisa de outra palavra ("carregado")
 
     def aged(self, now: float, stale_s: float) -> AgentActivity:
         """Mesma leitura, marcada STALE se ficou velha (a coleta parou)."""

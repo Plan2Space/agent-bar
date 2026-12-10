@@ -25,11 +25,11 @@ def test_codex_never_green_without_login_evidence():
     assert C.collect_codex([], installed=lambda: True).label == "Login nao verificado"
 
 
-def test_local_activity_never_spins_and_codex_alive_is_unknown():
-    from agent_bar.activity import Activity
+def test_local_activity_reads_ollama_only_when_connected_and_codex_alive_is_unknown():
+    from agent_bar.activity import Activity, AgentActivity
     green = C.collect_ollama([_p("ollama.exe", "ollama runner --x")], probe=lambda: True)
-    act = C.local_activity(green, C.collect_codex([], installed=lambda: False), [_p("ollama.exe", "ollama runner --x")])
-    assert act["Ollama"].state is Activity.IDLE and "1 modelo" in act["Ollama"].lines[0] and "Codex" not in act
+    act = C.local_activity(green, C.collect_codex([], installed=lambda: False), [], lambda procs: AgentActivity(Activity.RUNNING))
+    assert act["Ollama"].state is Activity.RUNNING and "Codex" not in act
     gray = C.collect_ollama([], probe=lambda: False)
     assert "Ollama" not in C.local_activity(gray, C.collect_codex([_p("codex.exe")], installed=lambda: True), [_p("codex.exe")])
     alive = C.local_activity(gray, C.collect_codex([_p("codex.exe")], installed=lambda: True), [_p("codex.exe")])
