@@ -22,6 +22,7 @@ from agent_bar import settings as cfg
 from agent_bar import window as W
 from agent_bar.activity import SPINNING, WAITING, Activity
 from agent_bar.core import Worker
+from agent_bar.inbox import human_inbox
 from agent_bar.models import AgentStatus, Level
 from tests.test_agent_bar import gui  # noqa: F401
 from tests.test_bar_narrow_live import NOW, _crowd, _flush, _session, fixed_clock  # noqa: F401
@@ -187,3 +188,63 @@ def test_the_threshold_follows_the_collection_interval(gui, monkeypatch, tmp_pat
     assert not bar.stale_note.isVisibleTo(bar)
     _stall(bar, monkeypatch, W.STALL_CYCLES * 30 + 1)
     assert bar.stale_note.isVisibleTo(bar)
+
+
+def test_before_github_answers_nothing_claims_that_nothing_needs_you(no_machine):
+    release = threading.Event()
+
+    def slow_gh(_args):
+        release.wait(30)
+        return 1, "offline"
+
+    worker = Worker(cfg.Settings())
+    try:
+        snap = col.collect_snapshot(procs_fn=lambda: [], gh=slow_gh, now=NOW, cache=worker._cache, backlog_cache=worker._backlog,
+                                    queue_cache=worker._queue, approval_cache=worker._approvals)
+        assert worker.github_pending()
+    finally:
+        release.set()
+    assert snap.approvals.error and human_inbox(snap.approvals).reason                # indisponível, não "0 pendentes"
+    assert snap.github.label == "Coletando"
+
+
+def test_a_refresh_asked_during_a_read_is_not_lost():
+    jobs = []
+    cache = col.BackgroundCache(ttl_s=600, spawn=jobs.append, placeholder="nada")
+    cache.get("k", lambda: "antes")
+    cache.invalidate()                                                           # "Atualizar" com a leitura ainda correndo
+    jobs.pop()()
+    assert cache.pending
+    assert cache.get("k", lambda: "depois") == "antes" and len(jobs) == 1           # relê em seguida
+    jobs.pop()()
+    assert cache.get("k", lambda: "x") == "depois" and not cache.pending and not jobs
+
+
+def test_a_broken_codex_collector_is_unknown_not_idle(no_machine, monkeypatch):
+    monkeypatch.setattr(col, "collect_codex", _boom)
+    snap = col.collect_snapshot(procs_fn=lambda: [], gh=_offline_gh, now=NOW)
+    assert snap.activity["Codex"].state is Activity.UNKNOWN
+
+
+def test_every_other_corner_of_a_stalled_screen_expires_too(gui, monkeypatch, tmp_path):  # noqa: F811
+    bar, app, _ = gui
+    snap = _live_bar(bar, app, monkeypatch, tmp_path)
+    _stall(bar, monkeypatch, 120)
+    assert "Coleta parada" in bar.resources.toolTip()
+    assert bar.p2s_chip.text() == "Sessões ?" and "coleta parada" in bar.p2s_chip.toolTip()
+    seen = []
+    monkeypatch.setattr(W, "summary_html", lambda *_a, **kw: seen.append(kw.get("updated")) or "rodapé")
+    bar.details.update_snapshot(snap)
+    assert seen and seen[-1].timestamp() == bar._read_wall                          # hora da leitura, não a do redesenho
+
+
+def test_changing_a_preference_while_stalled_brings_nothing_back(gui, monkeypatch, tmp_path):  # noqa: F811
+    bar, app, _ = gui
+    _live_bar(bar, app, monkeypatch, tmp_path)
+    _stall(bar, monkeypatch, 120)
+    for apply in (bar.apply_prefs, bar.details.apply_prefs):
+        apply()
+        _flush(app)
+        assert "vencida" in bar.resources._text and "%" not in bar.resources._text
+        assert [c.view.state for c in bar.session_chips.values()] == [Activity.STALE]
+        assert bar.details.resources_panel._last_args[:2] == (None, None)

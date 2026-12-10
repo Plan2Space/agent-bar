@@ -914,6 +914,7 @@ class Details(QWidget):
         snap = getattr(self.bar, "snap", None)
         if snap is not None:
             self.sessions_panel.set_views(views_from_p2s(snap.p2s, heartbeats=getattr(snap, "heartbeats", None)))
+        self.set_stalled(self.bar.stalled_text())
         self._sync_idle_timer()
         self.fit()
 
@@ -1092,7 +1093,8 @@ class Details(QWidget):
         self.queue.setText(queue_html(s.pr_queue))
         self.locks_card.set_locks(s.p2s, engines=s.engines)
         self.queues_card.set_queues(getattr(s, "queues", None))
-        self.summary.setText(summary_html(s.p2s, s.pr_queue))
+        read = dt.datetime.fromtimestamp(self.bar._read_wall, dt.timezone.utc)      # hora da leitura, não a do redesenho
+        self.summary.setText(summary_html(s.p2s, s.pr_queue, updated=read))
         self.sessions_panel.set_views(views_from_p2s(s.p2s, heartbeats=getattr(s, "heartbeats", None)))
         self.resources_panel.set_resources(getattr(s, "host", None), getattr(s, "gpu", None), time.monotonic())
         self.backlog.setText(board_html(s.board))
@@ -1357,6 +1359,8 @@ class Bar(QWidget):
         self._tick_clocks()
         self.details.apply_prefs()
         self._fit_width()
+        if self._stalled:
+            self._show_stalled()
 
     def set_mode(self, mode: str) -> None:
         lp.set_mode(self.settings, mode, seed=True)
@@ -1760,7 +1764,11 @@ class Bar(QWidget):
             chip.view = stalled_view(chip.view)
             chip.tick(self._read_wall)
         if self._strip is not None:
-            self.resources.set_model(expired(self._strip))
+            old = expired(self._strip)
+            self.resources.set_model(old)
+            self.resources.setToolTip(esc(old.tooltip).replace(chr(10), "<br>"))
+        self.p2s_chip.setText("Sessões ?")
+        self.p2s_chip.setToolTip(f"{text}: sessões e locks não estão sendo lidos")
         if self._featured is not None:
             self.workflow.show_model(dataclasses.replace(self._featured, step=text, fraction=None))
         self.details.set_stalled(text)
@@ -2134,4 +2142,5 @@ class Bar(QWidget):
             self._show_stalled()
         if self._refresh_pending:
             self._refresh_pending = None
-            self.report(ctl.Result(True, f"atualizado (coleta {hhmm(s.at)})"))
+            later = " · GitHub ainda sendo lido" if self.worker.github_pending() else ""
+            self.report(ctl.Result(True, f"atualizado (coleta {hhmm(s.at)}){later}"))

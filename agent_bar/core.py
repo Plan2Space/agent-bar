@@ -68,6 +68,10 @@ class Worker(QObject):
     def start(self) -> None:
         self._thread.start()
 
+    def github_pending(self) -> bool:
+        """Alguma leitura do GitHub ainda não voltou."""
+        return any(c.pending for c in (self._cache, self._backlog, self._queue))
+
     def refresh(self, force: bool = False) -> None:
         if force:
             self._cache.invalidate()

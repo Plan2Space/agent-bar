@@ -217,7 +217,9 @@ def local_activity(ollama: AgentStatus, codex: AgentStatus, procs: list[Proc] | 
     out = {}
     if ollama.level is Level.GREEN:
         out["Ollama"] = (read_ollama or ollama_activity.read_activity)(procs)
-    if codex.label == "Sessao viva":
+    if codex.label == UNREAD:
+        out["Codex"] = AgentActivity(Activity.UNKNOWN, lines=[codex.detail])
+    elif codex.label == "Sessao viva":
         out["Codex"] = AgentActivity(Activity.UNKNOWN, lines=["processo codex vivo; o que ele faz nao e observavel"])
     elif codex.level is not Level.GRAY or codex.label == "Login nao verificado":
         out["Codex"] = AgentActivity(Activity.IDLE, lines=["nenhum processo codex vivo"])
@@ -256,10 +258,18 @@ class BackgroundCache:
         self.on_done, self.on_error = on_done, on_error
         self._lock = threading.Lock()
         self._key, self._val, self._at, self._running = None, None, None, False
+        self._asked = 0                                                        # quantas vezes pediram para reler
 
     def invalidate(self) -> None:
         with self._lock:
             self._at = None
+            self._asked += 1
+
+    @property
+    def pending(self) -> bool:
+        """Há leitura em andamento, ou a que está na mão não vale mais."""
+        with self._lock:
+            return self._running or self._at is None
 
     def get(self, key: str, fetch: Callable[[], object]) -> object:
         with self._lock:
@@ -267,6 +277,7 @@ class BackgroundCache:
             start = stale and not self._running
             if start:
                 self._running = True
+            asked = self._asked
             current = self._val
         if start:
             def run() -> None:
@@ -275,7 +286,9 @@ class BackgroundCache:
                 except Exception as exc:                                      # noqa: BLE001 - erro vira valor exibido
                     value = self.on_error(exc) if self.on_error else None
                 with self._lock:
-                    self._key, self._val, self._at, self._running = key, value, self.clock(), False
+                    # pediram para reler enquanto esta corria: o que ela trouxe já nasce vencido
+                    at = self.clock() if asked == self._asked else None
+                    self._key, self._val, self._at, self._running = key, value, at, False
                 if self.on_done:
                     self.on_done()
             self.spawn(run)
@@ -299,6 +312,9 @@ class GithubCache:
         v = fetch()
         self._at, self._val = now, (key, v)
         return v
+
+
+UNREAD = "sem leitura"                                                          # rótulo de quem não foi lido
 
 
 def _isolated(name: str, read: Callable[[], object], fallback: Callable[[str], object]) -> object:
@@ -493,7 +509,12 @@ def collect_snapshot(procs_fn=list_processes, gh=run_gh, cache: GithubCache | No
     gfetch = lambda: _isolated("GitHub", lambda: collect_github_status(gh, pr_queue, board),  # noqa: E731
                                lambda why: AgentStatus("GitHub", Level.GRAY, "sem leitura", why))
     # a chave muda quando a fila ou o Project são relidos: o estado do GitHub não fica preso à leitura anterior
-    github = cache.get(f"gh_auth:{pr_queue.synced}:{board.synced}", gfetch) if cache else gfetch()
+    unanswered = any(c is not None and value is getattr(c, "placeholder", ...)
+                     for c, value in ((queue_cache, pr_queue), (backlog_cache, board)))
+    if unanswered and getattr(cache, "placeholder", None) is not None:
+        github = cache.placeholder                                               # sem a fila e o Project não há o que julgar
+    else:
+        github = cache.get(f"gh_auth:{pr_queue.synced}:{board.synced}", gfetch) if cache else gfetch()
     from agent_bar import observability
     from agent_bar import runs as engine_runs_mod
     from agent_bar.approvals import ApprovalBoard
@@ -513,12 +534,14 @@ def collect_snapshot(procs_fn=list_processes, gh=run_gh, cache: GithubCache | No
     refs = [(r.repo, r.number) for r in pr_queue.rows if r.repo and r.state != "rascunho"]
     store = Path(observation.db_path) if observation.db_path else None
     afetch = lambda: _approvals_for(pr_queue, runs, store, memo=approval_memo, gh=gh)  # noqa: E731
-    if approval_cache:
+    if pr_queue.error and not pr_queue.rows:
+        approvals = ApprovalBoard(error=pr_queue.error)                          # fila não lida: não vira "0 pendentes" nem entra no cache
+    elif approval_cache:
         approvals = approval_cache.get("approvals:" + ",".join(f"{a}#{b}" for a, b in refs), afetch)
     else:
         approvals = _isolated("aprovações", afetch, lambda why: ApprovalBoard(error=why))
-    ollama = _isolated("Ollama", lambda: collect_ollama(procs), lambda why: AgentStatus("Ollama", Level.YELLOW, "sem leitura", why))
-    codex = _isolated("Codex", lambda: collect_codex(procs), lambda why: AgentStatus("Codex", Level.YELLOW, "sem leitura", why))
+    ollama = _isolated("Ollama", lambda: collect_ollama(procs), lambda why: AgentStatus("Ollama", Level.YELLOW, UNREAD, why))
+    codex = _isolated("Codex", lambda: collect_codex(procs), lambda why: AgentStatus("Codex", Level.YELLOW, UNREAD, why))
     from agent_bar import activity as act
 
     unread = lambda why: act.AgentActivity(act.Activity.UNKNOWN, lines=[why])  # noqa: E731
