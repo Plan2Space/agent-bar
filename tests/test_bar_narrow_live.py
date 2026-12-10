@@ -16,7 +16,7 @@ from agent_bar import window as W
 from agent_bar.activity import Activity, EngineRun
 from agent_bar.bar_widgets import Featured, featured_workflow
 from agent_bar.cockpit.ui.mission import SessionView, progress_model
-from agent_bar.p2s_sessions import LockRow, P2SView
+from agent_bar.p2s_sessions import LockRow, P2SView, SessionRow
 from tests.test_agent_bar import gui  # noqa: F401
 
 NOW = dt.datetime(2026, 12, 9, 12, 0, tzinfo=dt.timezone.utc)
@@ -154,6 +154,30 @@ def test_the_same_content_at_the_same_width_is_not_cut_again(gui, monkeypatch, t
     calls.clear()
     _resize_screen(bar, app, monkeypatch, 700)
     assert len(calls) > 2                                                           # outra largura: refaz
+
+
+def test_a_wider_text_of_the_same_length_is_cut_again(gui, monkeypatch, tmp_path):  # noqa: F811
+    bar, app, _ = gui
+    _narrow(bar, app, monkeypatch, 900, tmp_path)
+    for title in ("i" * 28, "W" * 28):                                             # mesmo número de letras, outra largura
+        bar.workflow.show_model(Featured(title, "", 0.5, title))
+        bar._fit_width()
+        _flush(app)
+    reused = (set(bar._shed), set(bar._compact), bar.width())
+    bar._fit_cache = None
+    bar._fit_width()
+    _flush(app)
+    assert reused == (set(bar._shed), set(bar._compact), bar.width())               # igual a um corte feito do zero
+
+
+def test_a_running_session_is_not_the_one_left_out_of_the_bar():
+    waiting = {f"w{i}": SessionRow(f"w{i}", "t", "aguardando", NOW, "algo") for i in range(session_views.CHIP_MAX)}
+    view = P2SView(root="r", sessions=list(waiting.values()))
+    running = _session(id="runs", name="Rodando")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(session_views, "merge_views", lambda views, *_a: [*views, running])    # a viva chega por último
+        shown, extra = session_views.bar_sessions(view, NOW)
+    assert [v.id for v in shown] == ["w0", "w1", "runs"] and extra == 1
 
 
 def test_a_taller_content_makes_the_bar_taller_instead_of_clipping(gui, monkeypatch, tmp_path):  # noqa: F811

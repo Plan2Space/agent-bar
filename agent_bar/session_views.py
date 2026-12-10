@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import datetime as dt
 
-from agent_bar.activity import Activity
-from agent_bar.cockpit.ui.mission import SessionView
+from agent_bar.activity import SPINNING, WAITING, Activity
+from agent_bar.cockpit.ui.mission import SessionView, effective_state
 from agent_bar.p2s_sessions import P2SView, SessionRow
 from agent_bar.session_heartbeats import merge_views
 
@@ -26,6 +26,12 @@ def short_name(name: str) -> str:
     """"P2S-S1-A-FRENTE" -> "FRENTE"; nomes sem hífen ficam como estão."""
     parts = [p for p in name.replace("_", "-").split("-") if p]
     return parts[-1] if len(parts) > 1 else name
+
+
+def state_rank(view: SessionView) -> int:
+    """Quem fica quando falta lugar: executando, falhou, aguardando, o resto."""
+    state = effective_state(view)
+    return 0 if state in SPINNING else 1 if state is Activity.FAILED else 2 if state in WAITING else 3
 
 
 def to_view(row: SessionRow, now: dt.datetime) -> SessionView:
@@ -46,4 +52,5 @@ def bar_sessions(view: P2SView | None, now: dt.datetime | None = None,
                                                    if r.state != "concluída" and (t - r.updated).total_seconds() <= SHOW_WITHIN_S]
     live = merge_views([to_view(r, t) for r in rows], heartbeats, t)
     live = [v for v in live if v.state is not Activity.IDLE]                  # ociosa/concluída não ocupa a faixa (fica no painel)
-    return live[:CHIP_MAX], max(0, len(live) - CHIP_MAX)
+    kept = sorted(sorted(range(len(live)), key=lambda i: state_rank(live[i]))[:CHIP_MAX])   # na ordem em que vieram
+    return [live[i] for i in kept], max(0, len(live) - CHIP_MAX)

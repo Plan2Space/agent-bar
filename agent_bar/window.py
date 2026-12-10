@@ -61,7 +61,7 @@ from agent_bar.activity import LABEL as ACT_LABEL
 from agent_bar.activity import SPINNING, WAITING, Activity, AgentActivity, EngineRun, elapsed_text
 from agent_bar.agent_roles import load_roles
 from agent_bar.bar_widgets import ResourceStack, WorkflowBlock, brand_cube, featured_workflow
-from agent_bar.cockpit.ui.mission import SessionChip, TitleIcon, effective_state, glyph_icon
+from agent_bar.cockpit.ui.mission import SessionChip, TitleIcon, glyph_icon
 from agent_bar.cockpit.ui.theme import catalog
 from agent_bar.cockpit.ui.theme.drawing import (
     LOGO_CODEX_INK,
@@ -88,7 +88,7 @@ from agent_bar.panel_cards import (
     views_from_p2s,
 )
 from agent_bar.resource_strip import strip_model
-from agent_bar.session_views import bar_sessions
+from agent_bar.session_views import bar_sessions, state_rank
 from agent_bar.trace_view import live_vray_mode
 
 COLORS = {Level.GREEN: "#3ddc84", Level.BLUE: "#4aa8ff", Level.YELLOW: "#ffc233", Level.RED: "#ff4d4f", Level.GRAY: "#8a8f98"}
@@ -289,12 +289,6 @@ def _group_sep(parent: QWidget) -> QFrame:
     f.setFixedSize(1, 30)
     f.setStyleSheet("background:rgba(255,255,255,38);border:0")
     return f
-
-
-def _chip_rank(chip) -> int:
-    """Ordem de importância de um chip de sessão: executando, falhou, aguardando, o resto."""
-    state = effective_state(chip.view)
-    return 0 if state in SPINNING else 1 if state is Activity.FAILED else 2 if state in WAITING else 3
 
 
 class EngineChip(QWidget):
@@ -1830,10 +1824,11 @@ class Bar(QWidget):
             self._sync_details()
 
     def _fit_key(self, limit: int, cap: int) -> tuple:
-        """Tudo o que muda o corte, lido com nada cortado. Do texto só conta o tamanho: relógio que anda não refaz."""
-        widgets = tuple((w.isHidden(), w.minimumWidth(), len(w.text()) if isinstance(w, QLabel) else -1)
+        """Tudo o que muda o corte, lido com nada cortado. Do texto conta a largura que ele pede: um relógio que anda
+        sem mudar de largura não refaz o corte."""
+        widgets = tuple((w.isHidden(), w.minimumWidth(), w.sizeHint().width() if isinstance(w, QLabel) else -1)
                         for w in self.findChildren(QWidget))
-        chips = tuple((sid, _chip_rank(c)) for sid, c in self.session_chips.items())
+        chips = tuple((sid, state_rank(c.view)) for sid, c in self.session_chips.items())
         agents = tuple((n, self._is_idle(n), self._local_live.get(n, False)) for n in self.agent_boxes)
         return (limit, cap, self.logicalDpiX(), widgets, chips, tuple(self.engine_chips), agents)
 
@@ -1933,7 +1928,7 @@ class Bar(QWidget):
         self.resources.setVisible(getattr(self, "_resources_visible", False) and not mini and shown["resources"])
         self.p2s_chip.setVisible(not mini and shown["sessions"] and "strip" not in shed)
         one = "one_chip" in compact
-        for i, c in enumerate(sorted(self.session_chips.values(), key=_chip_rank)):   # estreito: o que executa fica
+        for i, c in enumerate(sorted(self.session_chips.values(), key=lambda c: state_rank(c.view))):   # o que executa fica
             c.setVisible(not mini and shown["sessions"] and (i == 0 or not one))
         more = getattr(self, "_more_sessions", 0) + (max(0, len(self.session_chips) - 1) if one else 0)
         self.sessions_more.setText(f"+{more}" if more else "")
