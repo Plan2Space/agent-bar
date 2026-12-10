@@ -1280,7 +1280,8 @@ class Bar(QWidget):
                    "short_flow", "one_chip", "progress", "sessions", "executors")
     LIVE_STEPS = ("short_flow", "one_chip", "progress", "sessions", "executors")     # escondem ou encurtam o vivo
     SHED_ORDER = ("prs", "strip", "resources", "progress", "sessions", "executors")  # grupos que viram "+N"; o resto so encurta
-    SHED_NAMES = {"strip": "resumo de sessões", "progress": "progresso do workflow"}
+    SHED_NAMES = {"prs": "PRs", "strip": "resumo de sessões", "resources": "recursos", "progress": "progresso do workflow",
+                  "sessions": "sessões", "executors": "executores"}
 
     def _shown(self) -> dict[str, bool]:
         """O que aparece AGORA: as preferencias menos o que foi omitido por falta de largura (MC-R21), sem mexer nas preferencias."""
@@ -1747,9 +1748,8 @@ class Bar(QWidget):
                                    parent=self, on_dark=True)                     # a barra tem fundo escuro fixo
                 self.session_chips[r.id] = chip
                 self.sessions_box.addWidget(chip)
-            else:
-                chip.view = r
-                chip.tick(self.wall())
+            chip.view = r
+            chip.tick(self.wall())                                               # o chip novo ja nasce com o tempo real
         self._more_sessions = extra
         self._layout_sessions()
 
@@ -1876,7 +1876,8 @@ class Bar(QWidget):
     def _shed_to(self, limit: int) -> None:
         """Ate caber em `limit`. Uma regra so: corta na ordem de WIDTH_STEPS, e o que e parado ou medida da maquina nao
         volta, mesmo que sobre espaco; por isso estreitar nunca faz nada disso reaparecer. So o vivo aproveita a sobra,
-        do mais importante para o menos: executor, sessao, progresso (que so volta com as duas pilulas), "+N" e etapa.
+        tentando nesta ordem: executor, sessao, progresso (que so volta com as duas pilulas), "+N" e etapa. As duas
+        pilulas dividem uma coluna, da largura da mais larga: quem sai primeiro e a pilula mais larga, seja qual for.
         Claude e GitHub (o icone), o botao Cockpit e a engrenagem nunca saem (o minimo irredutivel cabe em MIN_BAR_W)."""
         applied = []
         for step in self.WIDTH_STEPS:

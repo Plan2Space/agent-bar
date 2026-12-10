@@ -605,7 +605,7 @@ def test_locked_or_minimized_bar_has_no_resize_edge_and_narrow_width_sheds_low_p
     bar._fit_width()
     assert "resources" in bar._shed and bar.resources.isHidden()
     assert bar.width() == max(420, bar.layout().sizeHint().width())                # nada cortado: omite grupos e, esgotados, cresce
-    assert bar.shed_more.text().startswith("+") and "resources" in bar.shed_more.toolTip()   # o que sumiu e avisado
+    assert bar.shed_more.text().startswith("+") and "recursos" in bar.shed_more.toolTip()    # o que sumiu e avisado
     bar.settings.bar_w = 0
     bar._fit_width()
     assert bar._shed == set() and not bar.resources.isHidden()

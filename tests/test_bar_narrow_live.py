@@ -6,6 +6,7 @@ fica em test_panel_text_fit.py."""
 from __future__ import annotations
 
 import datetime as dt
+import re
 
 import pytest
 from PySide6.QtCore import QEvent
@@ -17,6 +18,7 @@ from agent_bar import geometry as geo
 from agent_bar import window as W
 from agent_bar.activity import Activity, EngineRun
 from agent_bar.bar_widgets import Featured, featured_workflow
+from agent_bar.cockpit.ui import mission as M
 from agent_bar.cockpit.ui.mission import SessionView, progress_model
 from agent_bar.p2s_sessions import LockRow, P2SView, SessionRow
 from tests.test_agent_bar import gui  # noqa: F401
@@ -329,10 +331,20 @@ def test_narrowing_never_brings_back_anything_idle_or_any_resource(gui, monkeypa
         previous = now
 
 
-@pytest.mark.parametrize("label", ["V-Ray", "V-Ray renderizando a suíte principal"])   # pílula menor e maior que a da sessão
-def test_the_progress_block_gives_way_before_either_pill(gui, monkeypatch, tmp_path, label):  # noqa: F811
+def _omitted(bar) -> list[str]:
+    """Os itens que a dica do "+N" lista (a lista entre parênteses dos recursos é um item só)."""
+    listed = re.sub(r" \([^)]*\)", "", bar.shed_more.toolTip().partition(": ")[2])
+    return listed.split(", ") if listed else []
+
+
+@pytest.mark.parametrize("name, label", [
+    ("Layout", "V-Ray"),                                           # pílulas de larguras parecidas
+    ("Layout", "V-Ray renderizando a suíte principal"),            # o executor é a pílula larga
+    ("Sessão de layout da suíte com nome bem comprido", "V-Ray"),  # a sessão é a pílula larga: tirá-la libera a coluna
+])
+def test_the_progress_block_gives_way_before_either_pill(gui, monkeypatch, tmp_path, name, label):  # noqa: F811
     bar, app, _ = gui
-    snap = _crowd(monkeypatch, tmp_path, [_session()])
+    snap = _crowd(monkeypatch, tmp_path, [_session(name=name)])
     snap.engines = [EngineRun("vray", label, 7007, NOW.timestamp() - 330)]
     _narrow(bar, app, monkeypatch, 3840, tmp_path, snap)
     pills_only = 0
@@ -359,9 +371,46 @@ def test_the_shrunk_resource_column_leaves_a_mark_on_the_bar(gui, monkeypatch, t
         if not (rows and bar.resources.isVisibleTo(bar)):
             continue
         shrunk += 1
-        assert bar.shed_more.isVisibleTo(bar) and bar.shed_more.text().startswith("+")
+        assert bar.shed_more.isVisibleTo(bar)
+        assert bar.shed_more.text() == f"+{len(_omitted(bar))}", (width, bar.shed_more.toolTip())
         assert f"parte dos recursos ({', '.join(rows)})" in bar.shed_more.toolTip()
     assert shrunk
+
+
+def test_without_a_workflow_the_mark_does_not_claim_one_was_left_out(gui, monkeypatch, tmp_path):  # noqa: F811
+    bar, app, _ = gui
+    monkeypatch.setattr(W, "featured_workflow", lambda *_a: None)
+    _narrow(bar, app, monkeypatch, 3840, tmp_path, _crowd(monkeypatch, tmp_path, [_session()]))
+    assert not bar.workflow.text()
+    cut = 0
+    for width in range(2400, 350, -10):
+        _resize_screen(bar, app, monkeypatch, width)
+        cut += "progress" in bar._shed                          # o passo de corte rodou mesmo sem haver o que cortar
+        assert "progresso do workflow" not in bar.shed_more.toolTip(), width
+        if bar.shed_more.text():
+            assert bar.shed_more.text() == f"+{len(_omitted(bar))}", (width, bar.shed_more.toolTip())
+    assert cut
+
+
+def test_the_mark_names_what_was_left_out_in_portuguese(gui, monkeypatch, tmp_path):  # noqa: F811
+    bar, app, _ = gui
+    sessions = [_session(id=f"s{i}", name=f"Sessão {i}") for i in range(3)]
+    _narrow(bar, app, monkeypatch, 3840, tmp_path, _crowd(monkeypatch, tmp_path, sessions))
+    seen: set[str] = set()
+    for width in range(2400, 350, -10):
+        _resize_screen(bar, app, monkeypatch, width)
+        seen.update(_omitted(bar))
+    assert set(W.Bar.SHED_ORDER) <= set(W.Bar.SHED_NAMES)       # todo grupo que pode sair tem nome
+    assert not seen & {"prs", "strip", "resources", "progress", "sessions", "executors"}, seen
+    assert {"PRs", "recursos"} <= seen
+
+
+def test_a_new_session_chip_never_reads_zero_seconds(gui, monkeypatch, tmp_path):  # noqa: F811
+    bar, app, _ = gui
+    session = _session(started=NOW.timestamp() - 330)
+    assert M.SessionChip(session).model.text == "Layout —"     # sem relógio lido ainda: sem número
+    _narrow(bar, app, monkeypatch, 3840, tmp_path, _crowd(monkeypatch, tmp_path, [session]))
+    assert bar.session_chips["s1"].model.text == "Layout 5:30"  # na barra já nasce com o tempo real
 
 
 def test_widening_the_screen_at_once_clears_the_mark(gui, monkeypatch, tmp_path):  # noqa: F811
