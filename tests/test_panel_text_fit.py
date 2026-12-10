@@ -23,10 +23,13 @@ import pytest
 
 from agent_bar import demo_scenarios as D
 from agent_bar import host_telemetry as H
+from agent_bar import window as W
 from agent_bar.cockpit.ui import mission as M
 from agent_bar.p2s_sessions import LockRow, P2SView
 from agent_bar.panel_cards import WRAP_CHUNK, LocksCard, QueuesCard, ResourcesPanel, soft_breaks
 from agent_bar.queues import QueueView
+from tests.test_agent_bar import gui  # noqa: F401
+from tests.test_bar_narrow_live import _narrow
 
 ELLIPSIS = "…"
 ZWSP = "\u200b"
@@ -305,3 +308,12 @@ def test_the_queue_detail_wraps_and_a_long_owner_never_widens_the_card(app, real
         card.close()
         card.deleteLater()
     one_piece.deleteLater()
+
+
+def test_with_the_resources_on_screen_the_bar_is_bar_h_tall(real_font, gui, monkeypatch, tmp_path):  # noqa: F811
+    """The bar, in the same real fonts: BAR_H holds the five resource rows (in Segoe UI they used to ask for 82 px)."""
+    bar, qapp, _ = gui
+    _narrow(bar, qapp, monkeypatch, 3840, tmp_path)
+    assert bar.resources.isVisibleTo(bar) and not bar.resources.hidden_names()
+    assert bar.layout().minimumSize().height() <= W.BAR_H, (real_font, bar.layout().minimumSize().height())
+    assert bar.height() == W.BAR_H

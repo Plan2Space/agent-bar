@@ -1,14 +1,15 @@
 """Barra em monitor estreito com conteúdo vivo (MC-R21): sessão em execução, executor vivo e progresso de render
 aparecem antes de agente ocioso e do texto da marca. Dados do cenário de demonstração (sintéticos).
 
-O relógio é fixo, e as conclusões vêm de varreduras de largura: o que se afirma vale em qualquer fonte."""
+O relógio é fixo, e as conclusões vêm de varreduras de largura, na fonte padrão dos testes. A altura em fonte real
+fica em test_panel_text_fit.py."""
 from __future__ import annotations
 
 import datetime as dt
 
 import pytest
 from PySide6.QtCore import QEvent
-from PySide6.QtWidgets import QLabel
+from PySide6.QtWidgets import QDialog, QLabel
 
 from agent_bar import bar_widgets, session_views, trace_view
 from agent_bar import demo_scenarios as demo
@@ -105,6 +106,7 @@ def test_idle_things_give_way_before_anything_alive(gui, monkeypatch, tmp_path):
                  and bar.engine_chips["vray"].isVisibleTo(bar) and bar.workflow.isVisibleTo(bar))
         idle = bar.brand.name.isVisibleTo(bar) or bar.sublabels["GitHub"].isVisibleTo(bar)
         seen.add((alive, idle))
+        assert bar.width() <= max(W.BAR_W, width - W.SCREEN_MARGIN), width           # nunca passa do monitor
         assert bar.icons["GitHub"].isVisibleTo(bar) and bar.cockpit_btn.isVisibleTo(bar)
     assert (True, False) in seen          # há largura em que o parado já saiu e o vivo continua inteiro
     assert (False, True) not in seen      # e nunca o contrário
@@ -258,12 +260,13 @@ def test_an_agent_that_stops_being_idle_changes_the_cut_key(gui, monkeypatch, tm
     assert bar._fit_key(824, 824) != idle
 
 
-def test_the_panel_is_not_part_of_the_cut_key(gui, monkeypatch, tmp_path):  # noqa: F811
+def test_a_child_window_of_the_bar_is_not_part_of_the_cut_key(gui, monkeypatch, tmp_path):  # noqa: F811
     bar, app, _ = gui
-    _narrow(bar, app, monkeypatch, 864, tmp_path)
-    key = bar._fit_key(824, 824)
-    QLabel("texto novo no painel", bar.details)
-    assert bar._fit_key(824, 824) == key
+    _narrow(bar, app, monkeypatch, 3840, tmp_path)
+    before = bar._fit_key(800, 800)
+    child = QDialog(bar)                                    # filha da barra, mas janela própria (como o menu dela)
+    QLabel("conteúdo que não está na barra", child)
+    assert bar._fit_key(800, 800) == before
 
 
 def test_text_from_a_file_is_not_rendered_as_html_in_the_workflow_tooltip(gui):  # noqa: F811
@@ -290,3 +293,72 @@ def test_a_long_step_is_shortened_on_the_bar_and_whole_in_the_tooltip():
     long = "otimizando o layout da suíte com guarda-roupa variando faces, posição e profundidade"
     f = featured_workflow(None, [_session(stage=long)], NOW)
     assert len(f.step) <= 30 and f.step.endswith("…") and long in f.tooltip
+
+
+@pytest.mark.parametrize("running, stopped", [("Ollama", "Codex"), ("Codex", "Ollama")])
+def test_the_stopped_local_agent_leaves_before_the_running_one(gui, monkeypatch, tmp_path, running, stopped):  # noqa: F811
+    bar, app, _ = gui
+    _narrow(bar, app, monkeypatch, 3840, tmp_path)
+    bar._local_live.update({running: True, stopped: True})
+    bar._agent_state.update({running: Activity.RUNNING, stopped: Activity.IDLE})
+    bar._apply_group_visibility()
+    bar._shed_agent_boxes(bar._needed_width() - 1)                                    # falta 1 px: sai exatamente um
+    assert bar._shed_agents == {stopped}
+
+
+def _steady(bar) -> set[str]:
+    """O que é parado ou medida da máquina e está à vista."""
+    shown = set(_idle_shown(bar))
+    shown |= {f"caixa {n}" for n, box in bar.agent_boxes.items() if box.isVisibleTo(bar)}
+    if bar.resources.isVisibleTo(bar) and not bar.resources.hidden_names():
+        shown.add("segunda coluna de recursos")
+    return shown
+
+
+@pytest.mark.parametrize("count", [1, 2, 3])
+def test_narrowing_never_brings_back_anything_idle_or_any_resource(gui, monkeypatch, tmp_path, count):  # noqa: F811
+    bar, app, _ = gui
+    sessions = [_session(id=f"s{i}", name=f"Sessão {i}") for i in range(count)]
+    _narrow(bar, app, monkeypatch, 3840, tmp_path, _crowd(monkeypatch, tmp_path, sessions))
+    previous = _steady(bar)
+    assert previous
+    for width in range(2400, 470, -10):
+        _resize_screen(bar, app, monkeypatch, width)
+        now = _steady(bar)
+        assert now <= previous, (width, sorted(now - previous))
+        previous = now
+
+
+@pytest.mark.parametrize("label", ["V-Ray", "V-Ray renderizando a suíte principal"])   # pílula menor e maior que a da sessão
+def test_the_progress_block_gives_way_before_either_pill(gui, monkeypatch, tmp_path, label):  # noqa: F811
+    bar, app, _ = gui
+    snap = _crowd(monkeypatch, tmp_path, [_session()])
+    snap.engines = [EngineRun("vray", label, 7007, NOW.timestamp() - 330)]
+    _narrow(bar, app, monkeypatch, 3840, tmp_path, snap)
+    pills_only = 0
+    for width in range(2400, 350, -10):
+        _resize_screen(bar, app, monkeypatch, width)
+        session = next(iter(bar.session_chips.values())).isVisibleTo(bar)
+        engine = bar.engine_chips["vray"].isVisibleTo(bar)
+        if bar.workflow.isVisibleTo(bar):
+            assert session and engine, (width, sorted(bar._shed))
+        elif session and engine:
+            pills_only += 1
+            assert "progresso do workflow" in bar.shed_more.toolTip()
+    assert pills_only                       # há largura em que as duas pílulas ficam e só o bloco saiu
+
+
+def test_the_shrunk_resource_column_leaves_a_mark_on_the_bar(gui, monkeypatch, tmp_path):  # noqa: F811
+    bar, app, _ = gui
+    _narrow(bar, app, monkeypatch, 3840, tmp_path)
+    assert "parte dos recursos" not in bar.shed_more.toolTip()
+    shrunk = 0
+    for width in reversed(SWEEP):
+        _resize_screen(bar, app, monkeypatch, width)
+        rows = bar.resources.hidden_names()
+        if not (rows and bar.resources.isVisibleTo(bar)):
+            continue
+        shrunk += 1
+        assert bar.shed_more.isVisibleTo(bar) and bar.shed_more.text().startswith("+")
+        assert f"parte dos recursos ({', '.join(rows)})" in bar.shed_more.toolTip()
+    assert shrunk

@@ -410,7 +410,7 @@ def test_session_chip_click_opens_the_panel_and_minimized_hides_chips(gui):  # n
     assert not chip.isVisible() and (bar.width(), bar.height()) == (44, 44)
     bar.toggle_minimized()
     from agent_bar.window import BAR_H
-    assert bar.height() == BAR_H and bar.width() >= 640
+    assert bar.height() == max(BAR_H, bar.layout().minimumSize().height()) and bar.width() >= 640
 
 
 def test_resource_strip_shows_measured_values_and_hides_when_minimized(gui):  # noqa: F811
