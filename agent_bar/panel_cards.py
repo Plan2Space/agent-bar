@@ -23,7 +23,7 @@ from agent_bar.cockpit.ui.mission import (
 )
 from agent_bar.gpu_telemetry import STALE_S, GpuView
 from agent_bar.host_telemetry import HostSample
-from agent_bar.p2s_sessions import SKETCHUP_LOCK, P2SView, undeclared_sketchup
+from agent_bar.p2s_sessions import P2SView, undeclared_lock
 from agent_bar.session_heartbeats import merge_views
 from agent_bar.session_views import to_view
 
@@ -302,7 +302,7 @@ def card_title(text: str, parent: QWidget | None = None, icon: str | None = None
     return t
 
 
-def lock_states(view: P2SView | None, now: dt.datetime | None = None, engines=()) -> list[tuple[str, str, str, str]]:
+def lock_states(view: P2SView | None, now: dt.datetime | None = None, engines=None) -> list[tuple[str, str, str, str]]:
     """(rótulo, estado, detalhe, estilo). Sem leitura do P2S = 'sem leitura' (nunca 'livre' por omissão).
     SketchUp/V-Ray vivo sem lock = 'sem lock' em atenção; `engines=None` (processos não lidos) também não é 'livre'."""
     t = now or dt.datetime.now(dt.timezone.utc)
@@ -315,7 +315,7 @@ def lock_states(view: P2SView | None, now: dt.datetime | None = None, engines=()
             lk = held[fname]
             mins = max(0, int((t - lk.since).total_seconds() // 60))
             out.append((label, "ocupado", f"{lk.holder} · há {mins} min", BADGE_BUSY))
-        elif fname == SKETCHUP_LOCK and (conflict := undeclared_sketchup(view, engines)):
+        elif conflict := undeclared_lock(view, engines, fname):
             unread = engines is None
             out.append((label, "sem leitura" if unread else "sem lock", conflict, BADGE_UNKNOWN if unread else BADGE_BUSY))
         else:
@@ -346,7 +346,7 @@ class LocksCard(QWidget):
         self._lay.addWidget(card_title("Recursos e locks", self, "cpu"))
         self._rows: list[QWidget] = []
 
-    def set_locks(self, view: P2SView | None, now: dt.datetime | None = None, engines=()) -> None:
+    def set_locks(self, view: P2SView | None, now: dt.datetime | None = None, engines=None) -> None:
         for w in self._rows:
             self._lay.removeWidget(w)
             w.deleteLater()
