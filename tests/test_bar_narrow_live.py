@@ -159,15 +159,19 @@ def test_the_same_content_at_the_same_width_is_not_cut_again(gui, monkeypatch, t
 def test_a_wider_text_of_the_same_length_is_cut_again(gui, monkeypatch, tmp_path):  # noqa: F811
     bar, app, _ = gui
     _narrow(bar, app, monkeypatch, 900, tmp_path)
-    for title in ("i" * 28, "W" * 28):                                             # mesmo número de letras, outra largura
-        bar.workflow.show_model(Featured(title, "", 0.5, title))
+
+    def fit():
         bar._fit_width()
         _flush(app)
-    reused = (set(bar._shed), set(bar._compact), bar.width())
+        return set(bar._shed), set(bar._compact), bar.width()
+
+    bar.workflow.show_model(Featured("x" * 20, "", 0.5, "t"))
+    before = fit()
+    # o mesmo texto pedindo muito mais largura, como letras largas numa fonte proporcional (a fonte offscreen é fixa)
+    bar.workflow.title.setStyleSheet("font-size: 30px;")
+    after = fit()
     bar._fit_cache = None
-    bar._fit_width()
-    _flush(app)
-    assert reused == (set(bar._shed), set(bar._compact), bar.width())               # igual a um corte feito do zero
+    assert after == fit() and after != before                                       # igual a um corte feito do zero
 
 
 def test_a_running_session_is_not_the_one_left_out_of_the_bar():
