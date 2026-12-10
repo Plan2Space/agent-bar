@@ -5,7 +5,7 @@ Texto curto e honesto a partir de `Snapshot.host` / `Snapshot.gpu`: medida ausen
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from agent_bar.gpu_telemetry import STALE_S, GpuView
 from agent_bar.host_telemetry import HostSample
@@ -28,6 +28,13 @@ class StripModel:
     tooltip: str
     visible: bool      # False quando nada foi lido (nem host nem GPU)
     rows: tuple[ResourceRow, ...] = ()
+
+
+def expired(m: StripModel) -> StripModel:
+    """A mesma faixa quando a coleta parou: nenhum número velho fica na tela como se fosse de agora."""
+    rows = tuple(replace(r, value="vencida", tone="attention") for r in m.rows)
+    return replace(m, rows=rows, text=" · ".join(f"{r.name} vencida" for r in rows),
+                   tooltip="Coleta parada. Última leitura, já vencida:\n" + m.tooltip)
 
 
 def _pct(v: float | None) -> str:

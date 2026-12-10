@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import threading
 import time
+import traceback
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -300,6 +301,19 @@ class GithubCache:
         return v
 
 
+def _isolated(name: str, read: Callable[[], object], fallback: Callable[[str], object]) -> object:
+    """Um coletor que levanta não leva os outros junto: o bloco dele fica sem leitura, com o motivo."""
+    try:
+        return read()
+    except Exception as exc:                                                    # noqa: BLE001 - a falha aparece no bloco dela
+        traceback.print_exc()
+        return fallback(f"coletor {name} falhou: {type(exc).__name__}: {exc}")
+
+
+def unread_board(t: Targets, why: str) -> Board:
+    return Board(org=t.org, number=t.project, board=t.board, counts={k: None for k in t.columns}, error=why)
+
+
 BACKLOG_COLUMNS = DEFAULT_COLUMNS                                                # colunas do Plan2Space Project #2 (configuravel: targets.py)
 
 
@@ -462,49 +476,64 @@ def collect_snapshot(procs_fn=list_processes, gh=run_gh, cache: GithubCache | No
     """Uma coleta completa. Chamar FORA da thread de UI."""
     n = _now(now)
     t = targets or load_targets()
-    procs = procs_fn()
-    claude = collect_claude(procs, login=claude_login() if claude_login else None)
-    bfetch = lambda: collect_board(gh, t, now=n)  # noqa: E731
+    procs = _isolated("processos", procs_fn, lambda _why: None)
+    claude = _isolated("Claude", lambda: collect_claude(procs, login=claude_login() if claude_login else None),
+                       lambda why: AgentStatus("Claude", Level.GRAY, "sem leitura", why))
+    bfetch = lambda: _isolated("Project", lambda: collect_board(gh, t, now=n), lambda why: unread_board(t, why))  # noqa: E731
     board = backlog_cache.get(f"board:{t.org}/{t.project}", bfetch) if backlog_cache else bfetch()     # falha = erro na tela, sem numero antigo
     counts = {k: v for k, v in board.counts.items() if k != "(sem status)"}
-    qfetch = lambda: collect_org_pr_queue(gh, owner=t.org, now=n)  # noqa: E731
+    qfetch = lambda: _isolated("fila de PRs", lambda: collect_org_pr_queue(gh, owner=t.org, now=n),  # noqa: E731
+                               lambda why: PrQueue(error=why))
     pr_queue = queue_cache.get("pr_queue", qfetch) if queue_cache else qfetch()
     if queue_cache is not None:
         if pr_queue.error is None:
             queue_cache.last_good = pr_queue
         elif getattr(queue_cache, "last_good", None):                            # erro agora, mas ha leitura anterior: mostra a antiga E sinaliza
             pr_queue = PrQueue(rows=queue_cache.last_good.rows, error=pr_queue.error, synced=queue_cache.last_good.synced)
-    gfetch = lambda: collect_github_status(gh, pr_queue, board)  # noqa: E731
-    github = cache.get("gh_auth", gfetch) if cache else gfetch()
-    from agent_bar.observability import collect_observation
-
-    observation = collect_observation(now=n.timestamp())
-    from agent_bar.runs import collect_runs, runs_dirs_from_env
-
-    runs = collect_runs(runs_dirs_from_env(), procs=procs)
-    from agent_bar.benchmark import benchmark_from_env
-
-    benchmark = benchmark_from_env()
-    from agent_bar.p2s_sessions import collect_p2s
+    gfetch = lambda: _isolated("GitHub", lambda: collect_github_status(gh, pr_queue, board),  # noqa: E731
+                               lambda why: AgentStatus("GitHub", Level.GRAY, "sem leitura", why))
+    # a chave muda quando a fila ou o Project são relidos: o estado do GitHub não fica preso à leitura anterior
+    github = cache.get(f"gh_auth:{pr_queue.synced}:{board.synced}", gfetch) if cache else gfetch()
+    from agent_bar import observability
+    from agent_bar import runs as engine_runs_mod
+    from agent_bar.approvals import ApprovalBoard
+    from agent_bar.benchmark import BenchmarkView, benchmark_from_env
+    from agent_bar.p2s_sessions import P2SView, collect_p2s
     from agent_bar.queues import queue_view, read_gpu_queue
     from agent_bar.session_heartbeats import read_heartbeats
 
-    p2s = collect_p2s()
-    host = _HOST.read()
-    gpu = _GPU.read()
+    observation = _isolated("Event Store", lambda: observability.collect_observation(now=n.timestamp()),
+                            lambda why: observability.Observation(reason=why))
+    runs = _isolated("execuções", lambda: engine_runs_mod.collect_runs(engine_runs_mod.runs_dirs_from_env(), procs=procs),
+                     lambda why: engine_runs_mod.RunsView("sem_fonte", why))
+    benchmark = _isolated("benchmark", benchmark_from_env, lambda why: BenchmarkView("sem_fonte", why))
+    p2s = _isolated("sessões", collect_p2s, lambda why: P2SView(root="", error=why))
+    host = _isolated("máquina", _HOST.read, lambda _why: None)
+    gpu = _isolated("GPU", _GPU.read, lambda _why: None)
     refs = [(r.repo, r.number) for r in pr_queue.rows if r.repo and r.state != "rascunho"]
     store = Path(observation.db_path) if observation.db_path else None
     afetch = lambda: _approvals_for(pr_queue, runs, store, memo=approval_memo, gh=gh)  # noqa: E731
-    approvals = approval_cache.get("approvals:" + ",".join(f"{a}#{b}" for a, b in refs), afetch) if approval_cache else afetch()
-    ollama, codex = collect_ollama(procs), collect_codex(procs)
+    if approval_cache:
+        approvals = approval_cache.get("approvals:" + ",".join(f"{a}#{b}" for a, b in refs), afetch)
+    else:
+        approvals = _isolated("aprovações", afetch, lambda why: ApprovalBoard(error=why))
+    ollama = _isolated("Ollama", lambda: collect_ollama(procs), lambda why: AgentStatus("Ollama", Level.YELLOW, "sem leitura", why))
+    codex = _isolated("Codex", lambda: collect_codex(procs), lambda why: AgentStatus("Codex", Level.YELLOW, "sem leitura", why))
     from agent_bar import activity as act
 
-    c_act = act.claude_activity(claude_projects_dir(), act.claude_background_dir(), p2s=p2s,
-                                sessions_alive=None if procs is None else sum(1 for p in procs if is_claude(p) and not DESKTOP_RE.search(p.cmdline)))
-    g_act = act.github_activity(procs, pr_queue.error, pr_queue.synced, queue=pr_queue)
+    unread = lambda why: act.AgentActivity(act.Activity.UNKNOWN, lines=[why])  # noqa: E731
+    c_act = _isolated("atividade do Claude", lambda: act.claude_activity(
+        claude_projects_dir(), act.claude_background_dir(), p2s=p2s,
+        sessions_alive=None if procs is None else sum(1 for p in procs if is_claude(p) and not DESKTOP_RE.search(p.cmdline))), unread)
+    g_act = _isolated("atividade do GitHub",
+                      lambda: act.github_activity(procs, pr_queue.error, pr_queue.synced, queue=pr_queue), unread)
+    local = _isolated("atividade local", lambda: local_activity(ollama, codex, procs), lambda _why: {})
+    engines = _isolated("motores", lambda: act.engine_runs(procs), lambda _why: None)
+    heartbeats = _isolated("heartbeats", lambda: read_heartbeats(store), lambda _why: None)
+    queues = _isolated("filas", lambda: queue_view(observation, read_gpu_queue()), lambda _why: None)
     return Snapshot(at=n.isoformat(), claude=claude, github=github, backlog=counts, backlog_error=board.error,
                     backlog_synced=board.synced, observation=observation, pr_queue=pr_queue, runs=runs, board=board,
                     approvals=approvals, benchmark=benchmark, p2s=p2s,
-                    activity={"Claude": c_act, "GitHub": g_act, **local_activity(ollama, codex, procs)},
-                    engines=act.engine_runs(procs), host=host, ollama=ollama, codex=codex, gpu=gpu, heartbeats=read_heartbeats(store),
-                    queues=queue_view(observation, read_gpu_queue()))
+                    activity={"Claude": c_act, "GitHub": g_act, **local},
+                    engines=engines, host=host, ollama=ollama, codex=codex, gpu=gpu, heartbeats=heartbeats,
+                    queues=queues)

@@ -1,0 +1,189 @@
+"""Coleta parada, lenta ou com um coletor quebrado: a tela diz a idade do que mostra e nada velho passa por atual.
+Dados do cenário de demonstração (sintéticos); nenhum teste lê a máquina nem a rede."""
+from __future__ import annotations
+
+import threading
+import time
+
+import pytest
+from PySide6.QtWidgets import QLabel
+
+from agent_bar import (
+    activity,
+    benchmark,
+    observability,
+    p2s_sessions,
+    queues,
+    runs,
+    session_heartbeats,
+)
+from agent_bar import collectors as col
+from agent_bar import settings as cfg
+from agent_bar import window as W
+from agent_bar.activity import SPINNING, WAITING, Activity
+from agent_bar.core import Worker
+from agent_bar.models import AgentStatus, Level
+from tests.test_agent_bar import gui  # noqa: F401
+from tests.test_bar_narrow_live import NOW, _crowd, _flush, _session, fixed_clock  # noqa: F401
+
+OLLAMA = AgentStatus("Ollama", Level.GRAY, "desligado", "sonda falsa do teste")
+
+
+@pytest.fixture()
+def no_machine(monkeypatch):
+    """Nenhuma leitura da máquina real: sem nvidia-smi, sem CPU/discos e sem GET no Ollama."""
+    monkeypatch.setattr(col._HOST, "read", lambda: None)
+    monkeypatch.setattr(col._GPU, "read", lambda: None)
+    monkeypatch.setattr(col, "collect_ollama", lambda _procs: OLLAMA)
+
+
+def _offline_gh(_args):
+    return 1, "offline"
+
+
+def _boom(*_a, **_k):
+    raise RuntimeError("coletor quebrado de propósito")
+
+
+@pytest.mark.parametrize(("module", "name"), [
+    (col, "collect_claude"), (col, "collect_board"), (col, "collect_org_pr_queue"), (col, "collect_github_status"),
+    (observability, "collect_observation"), (runs, "collect_runs"), (benchmark, "benchmark_from_env"),
+    (p2s_sessions, "collect_p2s"), (col, "collect_ollama"), (col, "collect_codex"), (activity, "claude_activity"),
+    (activity, "github_activity"), (activity, "engine_runs"), (col, "local_activity"), (session_heartbeats, "read_heartbeats"),
+    (queues, "queue_view"), (col, "_approvals_for"),
+])
+def test_one_broken_collector_does_not_take_the_snapshot_down(no_machine, monkeypatch, module, name):
+    assert hasattr(module, name), name                                           # o teste quebra se o coletor mudar de nome
+    monkeypatch.setattr(module, name, _boom)
+    snap = col.collect_snapshot(procs_fn=lambda: [], gh=_offline_gh, now=NOW)
+    assert snap.claude.name == "Claude" and snap.github.name == "GitHub"
+
+
+def test_a_broken_collector_says_why_in_its_own_block(no_machine, monkeypatch):
+    monkeypatch.setattr(p2s_sessions, "collect_p2s", _boom)
+    monkeypatch.setattr(observability, "collect_observation", _boom)
+    snap = col.collect_snapshot(procs_fn=lambda: [], gh=_offline_gh, now=NOW)
+    assert "coletor sessões falhou: RuntimeError" in snap.p2s.error
+    assert snap.observation.source == "indisponível" and "coletor Event Store falhou" in snap.observation.reason
+    assert snap.ollama is OLLAMA                                                 # os outros seguiram
+
+
+def test_a_process_table_that_raises_is_unread_not_empty(no_machine):
+    snap = col.collect_snapshot(procs_fn=_boom, gh=_offline_gh, now=NOW)
+    assert snap.engines is None
+
+
+def test_a_github_that_takes_a_minute_does_not_hold_the_local_reading(no_machine):
+    release = threading.Event()
+
+    def slow_gh(_args):
+        release.wait(30)
+        return 1, "offline"
+
+    worker = Worker(cfg.Settings())
+    try:
+        t0 = time.monotonic()
+        snap = col.collect_snapshot(procs_fn=lambda: [], gh=slow_gh, now=NOW, cache=worker._cache, backlog_cache=worker._backlog,
+                                    queue_cache=worker._queue, approval_cache=worker._approvals)
+        took = time.monotonic() - t0
+    finally:
+        release.set()
+    assert took < 10, took
+    assert snap.github.label == "Coletando" and "coletando" in snap.pr_queue.error and "coletando" in snap.board.error
+
+
+def _stall(bar, monkeypatch, seconds: float) -> None:
+    at = bar._read_at
+    monkeypatch.setattr(bar, "monotonic", lambda: at + seconds)
+    bar._check_stale()
+
+
+def _live_bar(bar, app, monkeypatch, tmp_path):
+    snap = _crowd(monkeypatch, tmp_path, [_session()])
+    bar.on_snapshot(snap)
+    bar.show()
+    _flush(app)
+    return snap
+
+
+def test_a_collection_that_stopped_is_said_on_the_bar_with_its_age(gui, monkeypatch, tmp_path):  # noqa: F811
+    bar, app, _ = gui
+    _live_bar(bar, app, monkeypatch, tmp_path)
+    _stall(bar, monkeypatch, 10)
+    assert not bar.stale_note.isVisibleTo(bar)                                   # alguns ciclos de atraso não são parada
+    _stall(bar, monkeypatch, 120)
+    assert bar.stale_note.isVisibleTo(bar) and bar.stale_note.text() == "coleta parada há 2 min"
+    _stall(bar, monkeypatch, 600)
+    assert bar.stale_note.text() == "coleta parada há 10 min"
+
+
+def test_nothing_on_a_stalled_bar_still_looks_alive(gui, monkeypatch, tmp_path):  # noqa: F811
+    bar, app, _ = gui
+    _live_bar(bar, app, monkeypatch, tmp_path)
+    chips = list(bar.engine_chips.values())
+    assert chips and all(c.dot.text() == "●" for c in chips)
+    assert [c.view.state for c in bar.session_chips.values()] == [Activity.RUNNING]
+    _stall(bar, monkeypatch, 120)
+    frozen = [c.clock.text() for c in chips]
+    bar._tick_clocks(NOW.timestamp() + 3600)
+    assert [c.clock.text() for c in chips] == frozen                             # cronômetro parado na última leitura
+    assert all(c.dot.text() == "○" and "na última leitura" in c.toolTip() for c in chips)
+    assert [c.view.state for c in bar.session_chips.values()] == [Activity.STALE]
+    assert not bar.run_since
+    assert not any(c.isVisibleTo(bar) for c in bar.clocks.values())               # nenhum cronômetro de agente na tela
+    assert not set(bar._agent_state.values()) & {*SPINNING, *WAITING}
+    assert "vencida" in bar.resources._text and "%" not in bar.resources._text
+
+
+def test_the_panel_says_the_same_even_when_opened_after_the_stop(gui, monkeypatch, tmp_path):  # noqa: F811
+    bar, app, _ = gui
+    snap = _live_bar(bar, app, monkeypatch, tmp_path)
+    _stall(bar, monkeypatch, 120)
+    assert bar.details.stalled_note.text() == "Coleta parada há 2 min: tudo abaixo é a última leitura."
+    bar.details.update_snapshot(snap)                                            # reabrir o painel redesenha a mesma leitura
+    _flush(app)
+    assert bar.details.stalled_note.isVisibleTo(bar.details)
+    assert bar.details.resources_panel._last_args[:2] == (None, None)
+    shown = " | ".join(lb.text() for card in (bar.details.locks_card, bar.details.queues_card) for lb in card.findChildren(QLabel)
+                       if not lb.isHidden())
+    assert "ocupad" not in shown and "pendente" not in shown, shown             # lock e fila antigos não ficam como estado de agora
+
+
+def test_showing_the_same_reading_again_does_not_make_it_new(gui, monkeypatch, tmp_path):  # noqa: F811
+    bar, app, _ = gui
+    snap = _live_bar(bar, app, monkeypatch, tmp_path)
+    _stall(bar, monkeypatch, 120)
+    bar.on_snapshot(snap)                                                        # mudar uma preferência reaplica o snapshot
+    assert bar.stale_note.isVisibleTo(bar)
+    assert all(c.dot.text() == "○" for c in bar.engine_chips.values())
+    assert "vencida" in bar.resources._text
+
+
+def test_a_new_reading_clears_the_warning(gui, monkeypatch, tmp_path):  # noqa: F811
+    bar, app, _ = gui
+    _live_bar(bar, app, monkeypatch, tmp_path)
+    _stall(bar, monkeypatch, 120)
+    bar.on_snapshot(_crowd(monkeypatch, tmp_path, [_session()]))
+    _flush(app)
+    assert not bar.stale_note.isVisibleTo(bar) and not bar.details.stalled_note.isVisibleTo(bar.details)
+    assert all(c.dot.text() == "●" for c in bar.engine_chips.values())
+    assert [c.view.state for c in bar.session_chips.values()] == [Activity.RUNNING]
+    assert "vencida" not in bar.resources._text
+
+
+def test_a_collection_that_never_answered_is_said_too(gui, monkeypatch):  # noqa: F811
+    bar, app, _ = gui
+    bar.show()
+    _flush(app)
+    _stall(bar, monkeypatch, 90)
+    assert bar.stale_note.isVisibleTo(bar) and bar.stale_note.text().startswith("coleta parada há")
+
+
+def test_the_threshold_follows_the_collection_interval(gui, monkeypatch, tmp_path):  # noqa: F811
+    bar, app, _ = gui
+    _live_bar(bar, app, monkeypatch, tmp_path)
+    bar.settings.local_interval_s = 30
+    _stall(bar, monkeypatch, W.STALL_CYCLES * 30 - 1)
+    assert not bar.stale_note.isVisibleTo(bar)
+    _stall(bar, monkeypatch, W.STALL_CYCLES * 30 + 1)
+    assert bar.stale_note.isVisibleTo(bar)

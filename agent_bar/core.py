@@ -26,6 +26,8 @@ from agent_bar import collectors as col
 from agent_bar import controls as ctl
 from agent_bar import settings as cfg
 from agent_bar.inbox import Inbox, InboxNotifier, human_inbox
+from agent_bar.models import AgentStatus, Level, PrQueue
+from agent_bar.targets import load_targets
 
 ICON = Path(__file__).resolve().parents[1] / "launchers" / "agent_bar.ico"
 HUMAN_SOURCE = "agent-bar:precisa-de-voce"
@@ -44,9 +46,16 @@ class Worker(QObject):
         super().__init__()
         self.settings = settings
         self._stop, self._now = threading.Event(), threading.Event()
-        self._cache = col.GithubCache(ttl_s=settings.github_interval_s)
-        self._backlog = col.GithubCache(ttl_s=settings.backlog_interval_s)
-        self._queue = col.GithubCache(ttl_s=settings.github_interval_s)
+        # tudo o que fala com o GitHub roda em fundo: uma chamada lenta (até 60 s) não segura a leitura da máquina
+        wake, waiting = self._now.set, "coletando (primeira leitura)"
+        self._cache = col.BackgroundCache(ttl_s=settings.github_interval_s, on_done=wake,
+                                          placeholder=AgentStatus("GitHub", Level.GRAY, "Coletando", waiting),
+                                          on_error=lambda exc: AgentStatus("GitHub", Level.GRAY, "sem leitura", f"{type(exc).__name__}: {exc}"))
+        self._backlog = col.BackgroundCache(ttl_s=settings.backlog_interval_s, on_done=wake,
+                                            placeholder=col.unread_board(load_targets(), waiting),
+                                            on_error=lambda exc: col.unread_board(load_targets(), f"{type(exc).__name__}: {exc}"))
+        self._queue = col.BackgroundCache(ttl_s=settings.github_interval_s, on_done=wake, placeholder=PrQueue(error=waiting),
+                                          on_error=lambda exc: PrQueue(error=f"{type(exc).__name__}: {exc}"))
         from agent_bar.approvals import ApprovalBoard
         self._approvals = col.BackgroundCache(ttl_s=settings.github_interval_s,                      # varias chamadas por PR: nunca atrasa a barra
                                               placeholder=ApprovalBoard(error="coletando aprovações (primeira leitura)"),

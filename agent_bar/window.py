@@ -87,7 +87,7 @@ from agent_bar.panel_cards import (
     card_title,
     views_from_p2s,
 )
-from agent_bar.resource_strip import strip_model
+from agent_bar.resource_strip import expired, strip_model
 from agent_bar.session_views import bar_sessions, state_rank
 from agent_bar.trace_view import live_vray_mode
 
@@ -203,6 +203,7 @@ LOCAL_AGENTS = ("Ollama", "Codex")
 
 
 STALE_S = 120.0                                                                  # leitura de atividade mais velha que isso = STALE
+STALL_MIN_S, STALL_CYCLES = 30.0, 5                                              # sem coleta nova por tanto tempo = coleta parada
 
 
 def agent_title(name: str, act: AgentActivity) -> str:
@@ -295,6 +296,11 @@ def _group_sep(parent: QWidget) -> QFrame:
     return f
 
 
+def stalled_view(view):
+    """Sessão que "executava" ou "esperava" na última leitura não está provando nada agora."""
+    return dataclasses.replace(view, state=Activity.STALE) if view.state in (*SPINNING, *WAITING) else view
+
+
 class EngineChip(QWidget):
     """Execucao do motor viva: icone reconhecivel + rotulo curto com o tempo ("Testes 3:12"); tooltip com o nome completo."""
 
@@ -303,6 +309,7 @@ class EngineChip(QWidget):
         self.run = run
         self.show_timer = True
         self.mode: str | None = None                                         # "cpu"/"gpu" só quando um span V-Ray vivo declara
+        self.stale = False
         self.setObjectName("enginePill")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setFixedHeight(24)
@@ -324,8 +331,15 @@ class EngineChip(QWidget):
         elapsed = elapsed_text(None if self.run.started is None else now - self.run.started)
         text = chip_text(self.run, elapsed, self.mode) if self.show_timer else chip_text(self.run, "", self.mode).strip()
         self.clock.setText(text)
-        self.setToolTip(f"{self.run.label} — rodando há {elapsed} — pid {self.run.pid}"
+        verb = "na última leitura, rodando há" if self.stale else "rodando há"
+        self.setToolTip(f"{self.run.label} — {verb} {elapsed} — pid {self.run.pid}"
                         + (f"\n{self.run.exe}" if self.run.exe else ""))
+
+    def set_stale(self, on: bool) -> None:
+        """Coleta parada: o ponto deixa de ser verde, porque não há mais prova de que o processo vive."""
+        self.stale = on
+        self.dot.setText("○" if on else "●")
+        self.dot.setStyleSheet(f"color: rgb{(150, 150, 158) if on else (61, 220, 132)}; font-size: 8px;")
 
 
 BRAND_ICON = Path(__file__).resolve().parents[1] / "launchers" / "agent_bar.ico"          # asset do próprio repositório (sem download)
@@ -746,6 +760,11 @@ class Details(QWidget):
         self.pin_warning.setStyleSheet("color:#ffd0d0;font-size:11px;background:#3a1717;border:1px solid #7a2a2a;border-radius:8px;padding:6px")
         self.pin_warning.setVisible(False)
         lay.addWidget(self.pin_warning)
+        self.stalled_note = QLabel()                                             # coleta parada: antes de tudo, porque muda tudo abaixo
+        self.stalled_note.setWordWrap(True)
+        self.stalled_note.setStyleSheet("color: rgb(255,194,51); font-size: 12px; font-weight: 600; padding: 6px;")
+        self.stalled_note.setVisible(False)
+        lay.addWidget(self.stalled_note)
         self.human = QLabel()                                                    # "Precisa de você": primeira coisa do painel
         self.human.setTextFormat(Qt.TextFormat.RichText)
         self.human.setWordWrap(True)
@@ -1096,12 +1115,28 @@ class Details(QWidget):
         self.operations.update_runs(s.runs)
         self.operations.update_benchmark(s.benchmark)
         self.operations.update_approvals(s.approvals, observe_only=os.environ.get("AGENT_BAR_OBSERVE_ONLY") == "1")
+        self.set_stalled(self.bar.stalled_text())                                # abrir o painel não faz o dado velho parecer novo
+        self.fit()
+
+    def set_stalled(self, text: str) -> None:
+        """Com a coleta parada: aviso no topo, sessões ativas como telemetria vencida, recursos sem número de agora."""
+        self.stalled_note.setText(f"{text.capitalize()}: tudo abaixo é a última leitura." if text else "")
+        self.stalled_note.setVisible(bool(text))
+        s = self.bar.snap
+        if not text or s is None:
+            return
+        views = views_from_p2s(s.p2s, heartbeats=getattr(s, "heartbeats", None))
+        self.sessions_panel.set_views([stalled_view(v) for v in views])
+        self.resources_panel.set_resources(None, None, time.monotonic())
+        self.locks_card.set_locks(None)                                          # lock e fila de antes não valem como estado de agora
+        self.queues_card.set_queues(None)
         self.fit()
 
 
 class Bar(QWidget):
     result = Signal(bool, str)
 
+    monotonic = staticmethod(time.monotonic)                                     # idade da última coleta (injetável)
     wall = staticmethod(time.time)                                              # relógio (os testes trocam)
 
     def __init__(self, settings: cfg.Settings, core: AppCore | None = None):
@@ -1132,6 +1167,11 @@ class Bar(QWidget):
         lay.setSpacing(14)
         self.brand = BrandBlock()                                                # marca do produto (asset local), antes dos agentes
         lay.addWidget(self.brand)
+        self.stale_note = QLabel()                                               # "coleta parada há X": nunca é cortado por largura
+        self.stale_note.setStyleSheet("color: rgb(255,194,51); font-size: 12px; font-weight: 600;")
+        self.stale_note.setToolTip("A coleta parou de responder. O que está na barra é a última leitura.")
+        self.stale_note.setVisible(False)
+        lay.addWidget(self.stale_note)
         self.agent_boxes: dict[str, QWidget] = {}
         self.sublabels: dict[str, QLabel] = {}
         self._agent_state: dict[str, Activity] = {}                              # para o corte de largura: o parado cede primeiro
@@ -1237,6 +1277,9 @@ class Bar(QWidget):
         self.gear.setStyleSheet("color:#bdbdc4;font-size:17px")
         lay.addWidget(self.gear)
         self.snap: Snapshot | None = None
+        self._read_at, self._read_wall = self.monotonic(), self.wall()           # quando a última leitura chegou
+        self._stalled = False
+        self._strip = self._featured = None                                      # última faixa de recursos e último destaque
         self._drag: QPoint | None = None
         self._moved = False
         for w in self.findChildren(QLabel):                                      # cursor de borda tambem sobre os filhos
@@ -1680,7 +1723,7 @@ class Bar(QWidget):
         """Conexao (selo) e atividade (anel + numero) separadas. Leitura velha vira STALE sem nova coleta."""
         acts = getattr(self.snap, "activity", None) or {}
         act = acts.get(a.name) or AgentActivity(Activity.UNKNOWN, lines=["atividade não coletada"])
-        act = act.aged(self.wall() if now is None else now, STALE_S)
+        act = act.aged(self.wall() if now is None else now, -math.inf if self._stalled else STALE_S)   # parada: toda leitura é velha
         self.icons[a.name].set_state(a.level, act.state)
         t_now = self.wall() if now is None else now
         self._executed[a.name] = ((act.word() or ACT_LABEL[act.state]) + (f" · {act.running} em execução" if act.running else "")
@@ -1697,8 +1740,38 @@ class Bar(QWidget):
         self.labels[a.name].setToolTip(tip)
         self.icons[a.name].setToolTip(tip)
 
-    def _check_stale(self) -> None:
+    def stalled_text(self) -> str:
+        """"coleta parada há X" enquanto estiver parada; vazio com a coleta em dia."""
+        return f"coleta parada há {ago(self.monotonic() - self._read_at)}" if self._stalled else ""
+
+    def _show_stalled(self) -> None:
+        """A coleta parou: a tela diz isso, em vez de seguir com ponto verde, cronômetro correndo e número velho."""
+        self._stalled = True
+        text = self.stalled_text()
+        self.stale_note.setText(text)
+        self.stale_note.setVisible(not self.settings.minimized)
         if self.snap is not None:
+            for a in [*self.snap.agents(), *self.snap.local_agents()]:
+                self._apply_activity(a)
+        for chip in self.engine_chips.values():
+            chip.set_stale(True)
+            chip.tick(self._read_wall)                                           # o cronômetro para na última leitura
+        for chip in self.session_chips.values():
+            chip.view = stalled_view(chip.view)
+            chip.tick(self._read_wall)
+        if self._strip is not None:
+            self.resources.set_model(expired(self._strip))
+        if self._featured is not None:
+            self.workflow.show_model(dataclasses.replace(self._featured, step=text, fraction=None))
+        self.details.set_stalled(text)
+        self._tick_clocks()                                                      # some o cronômetro de quem não prova que roda
+        self._sync_animation()
+        self._fit_width()
+
+    def _check_stale(self) -> None:
+        if self.monotonic() - self._read_at > max(STALL_MIN_S, STALL_CYCLES * self.settings.local_interval_s):
+            self._show_stalled()
+        elif self.snap is not None:
             for a in [*self.snap.agents(), *self.snap.local_agents()]:
                 self._apply_activity(a)
             self._sync_animation()
@@ -1725,7 +1798,8 @@ class Bar(QWidget):
         if "vray" in self.engine_chips:
             self.engine_chips["vray"].mode = live_vray_mode(getattr(self.snap, "runs", None), dt.datetime.now(dt.timezone.utc))
         rows, _ = bar_sessions(getattr(self.snap, "p2s", None), heartbeats=getattr(self.snap, "heartbeats", None))
-        self.workflow.show_model(featured_workflow(getattr(self.snap, "runs", None), rows, dt.datetime.now(dt.timezone.utc)))
+        self._featured = featured_workflow(getattr(self.snap, "runs", None), rows, dt.datetime.now(dt.timezone.utc))
+        self.workflow.show_model(self._featured)
         self.workflow.setVisible(bool(self.workflow.text()) and not self.settings.minimized and self._shown()["executors"])
         self._layout_engines()
         self._tick_clocks()
@@ -1765,6 +1839,7 @@ class Bar(QWidget):
         unread = read and engines is None and nlocks < total                    # sem processos: "sem lock" não é "livre"
         m = strip_model(getattr(s, "host", None), getattr(s, "gpu", None), time.monotonic(), nlocks, getattr(s, "queues", None),
                         total, warning, unread)
+        self._strip = m
         self.resources.set_model(m)
         self.resources.setToolTip(esc(m.tooltip).replace(chr(10), "<br>"))
         self._resources_visible = m.visible
@@ -1786,6 +1861,7 @@ class Bar(QWidget):
         if self.settings.minimized:
             self.setMinimumSize(0, 0)                                            # o minimo imposto pela largura normal nao segura o icone
             self.sep_agents.setVisible(False)                                    # icone so: sem regua de grupo (senao 54 px)
+            self.stale_note.setVisible(False)
             self.sep_res.setVisible(False)
             self.resize(44, 44)
             return
@@ -1927,6 +2003,7 @@ class Bar(QWidget):
     def _apply_group_visibility(self) -> None:
         mini, shown = self.settings.minimized, self._shown()
         self.pr.setVisible(not mini and shown["prs"])
+        self.stale_note.setVisible(getattr(self, "_stalled", False) and not mini)
         self.brand.setVisible(not mini and "logo" not in getattr(self, "_compact", ()))
         for name, box in self.agent_boxes.items():                               # segue minimizar e a preferencia "agentes"
             box.setVisible(self._local_live.get(name, False) and not mini and shown["agents"]
@@ -1981,7 +2058,7 @@ class Bar(QWidget):
                 clock.setText(elapsed_text(t - since))
         for chip in self.engine_chips.values():
             chip.show_timer = show["timers"]
-            chip.tick(t)
+            chip.tick(self._read_wall if self._stalled else t)
         active = bool(self.run_since or self.engine_chips)
         if active and not self.clock_timer.isActive():
             self.clock_timer.start()
@@ -2019,6 +2096,10 @@ class Bar(QWidget):
 
     # ------------------------------------------------------------------------------------------------------ snapshot
     def on_snapshot(self, s: Snapshot) -> None:
+        if s is not self.snap:                                                    # reaplicar a mesma leitura não a rejuvenesce
+            self._read_at, self._read_wall = self.monotonic(), self.wall()
+            self._stalled = False
+            self.stale_note.setVisible(False)
         self.snap = s
         self.gear.setText("DEMO" if s.observation.source == "demonstração" else "&#9881;")
         for a in s.local_agents():
@@ -2032,6 +2113,8 @@ class Bar(QWidget):
                 self.tray.showMessage("P2S Studio", a.line(), QSystemTrayIcon.MessageIcon.Warning)
             self._levels[a.name] = a.level
         self._apply_engines(getattr(s, "engines", None))
+        for chip in self.engine_chips.values():
+            chip.set_stale(self._stalled)
         self._sync_animation()
         self.inbox = self.core.inbox if self.core.snap is s else human_inbox(s.approvals)   # o aviso é do núcleo
         self._sync_badge()
@@ -2047,6 +2130,8 @@ class Bar(QWidget):
         self._fit_width()                                                          # texto novo dos rotulos muda a largura
         self.gear.setToolTip(f"runtime: {self.runtime_pin.message}" if getattr(self, "runtime_pin", None) else "P2S Studio")
         self.details.update_snapshot(s)
+        if self._stalled:
+            self._show_stalled()
         if self._refresh_pending:
             self._refresh_pending = None
             self.report(ctl.Result(True, f"atualizado (coleta {hhmm(s.at)})"))
