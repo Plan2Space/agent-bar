@@ -1805,8 +1805,8 @@ class Bar(QWidget):
         self._shed = set()
         self._shed_agents = set()
         self._compact = set()
+        self._apply_compact()                                                    # antes: o "+N" lê as linhas já de volta
         self._apply_group_visibility()
-        self._apply_compact()
         key = self._fit_key(limit, cap)
         cached = getattr(self, "_fit_cache", None)
         if cached is not None and cached[0] == key:                              # mesma largura e conteúdo: mesmo corte
@@ -1941,7 +1941,7 @@ class Bar(QWidget):
         wanted = self._prefs().show
         hidden = [k for k in self.SHED_ORDER if k in shed and wanted.get(k, True)
                   and (k != "progress" or (self.workflow.text() and wanted.get("executors", True)))]
-        hidden += [n for n in self.agent_boxes if n in getattr(self, "_shed_agents", ())]
+        hidden += [n for n in self.agent_boxes if n in getattr(self, "_shed_agents", ()) and wanted.get("agents", True)]
         names = [self.SHED_NAMES.get(k, k) for k in hidden]
         rows = self.resources.hidden_names() if getattr(self, "_resources_visible", False) and shown["resources"] else []
         if rows:                                                                  # a 2a coluna saiu: a barra avisa

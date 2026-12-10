@@ -362,3 +362,32 @@ def test_the_shrunk_resource_column_leaves_a_mark_on_the_bar(gui, monkeypatch, t
         assert bar.shed_more.isVisibleTo(bar) and bar.shed_more.text().startswith("+")
         assert f"parte dos recursos ({', '.join(rows)})" in bar.shed_more.toolTip()
     assert shrunk
+
+
+def test_widening_the_screen_at_once_clears_the_mark(gui, monkeypatch, tmp_path):  # noqa: F811
+    bar, app, _ = gui
+    _narrow(bar, app, monkeypatch, 3840, tmp_path)
+    whole = bar.width()
+    narrowed = 0
+    for width in SWEEP:
+        _resize_screen(bar, app, monkeypatch, width)
+        narrowed += bool(bar.resources.hidden_names())
+        _resize_screen(bar, app, monkeypatch, 3840)                                  # um salto, sem passar pelas larguras do meio
+        assert not bar.resources.hidden_names()
+        assert bar.shed_more.text() == "" and not bar.shed_more.isVisibleTo(bar), (width, bar.shed_more.toolTip())
+        assert bar.width() == whole, width
+    assert narrowed
+
+
+def test_a_hidden_agents_group_is_not_counted_as_omitted_for_lack_of_room(gui, monkeypatch, tmp_path):  # noqa: F811
+    bar, app, _ = gui
+    _narrow(bar, app, monkeypatch, 3840, tmp_path)
+    bar._local_live.update({"Ollama": True, "Codex": True})
+    bar._shed_agents = {"Ollama", "Codex"}
+    bar._apply_group_visibility()
+    assert "Ollama" in bar.shed_more.toolTip()
+    prefs = bar._prefs()
+    prefs.show["agents"] = False
+    monkeypatch.setattr(bar, "_prefs", lambda: prefs)
+    bar._apply_group_visibility()
+    assert "Ollama" not in bar.shed_more.toolTip() and "Codex" not in bar.shed_more.toolTip()
