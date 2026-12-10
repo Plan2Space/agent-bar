@@ -18,7 +18,7 @@ import html
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 SPANS_FILE = "spans.jsonl"
 SCHEMA = "p2s_span/1.0"
@@ -264,20 +264,38 @@ def live_vray_mode(runs, now: dt.datetime) -> str | None:
     return modes.pop() if len(modes) == 1 else None
 
 
+class LiveRender(NamedTuple):
+    title: str                 # "Render 5/8" ou "Render: 2 câmeras concluídas"
+    done: int
+    total: int | None          # None = o motor não declarou o total
+    camera: str | None         # câmera com span vivo agora
+    run_id: str | None
+
+
 def render_progress(runs, now: dt.datetime) -> str | None:
     """Texto do progresso de render na barra, SÓ de span real e vivo. "Render 5/8" exige o total declarado pelo motor
     (unit_total); sem total = "Render 5 câm. concluídas" (indeterminado). Sem render em curso: None."""
+    live = live_render(runs, now)
+    return None if live is None else live.title
+
+
+def live_render(runs, now: dt.datetime) -> LiveRender | None:
+    """A execução com um span de câmera vivo agora, com o progresso medido pelos spans. Sem span vivo: None."""
     for r in getattr(runs, "runs", runs) or []:
         spans = getattr(r, "spans", None)
         if not spans:
             continue
         rows = [x for x in build_waterfall(spans, now).rows if x.camera]
-        if not any(x.state == "live" for x in rows):
+        current = next((x for x in rows if x.state == "live"), None)
+        if current is None:
             continue
         render = [x for x in spans if x.get("stage") == "render" and x.get("camera")]
         done = len({x["camera"] for x in render if x.get("end") and x.get("outcome") == "OK"})   # só render concluído com sucesso
         totals = {x.get("unit_total") for x in render if x.get("unit_total")}
+        run_id = getattr(r, "run_id", None)
         if len(totals) == 1 and done <= next(iter(totals)):
-            return f"Render {done}/{next(iter(totals))}"
-        return "Render: 1 câmera concluída" if done == 1 else f"Render: {done} câmeras concluídas"   # indeterminado
+            total = next(iter(totals))
+            return LiveRender(f"Render {done}/{total}", done, total, current.camera, run_id)
+        title = "Render: 1 câmera concluída" if done == 1 else f"Render: {done} câmeras concluídas"   # indeterminado
+        return LiveRender(title, done, None, current.camera, run_id)
     return None

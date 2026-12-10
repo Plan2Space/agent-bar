@@ -1,0 +1,292 @@
+"""Barra em monitor estreito com conteúdo vivo (MC-R21): sessão em execução, executor vivo e progresso de render
+aparecem antes de agente ocioso e do texto da marca. Dados do cenário de demonstração (sintéticos).
+
+O relógio é fixo, e as conclusões vêm de varreduras de largura: o que se afirma vale em qualquer fonte."""
+from __future__ import annotations
+
+import datetime as dt
+
+import pytest
+from PySide6.QtCore import QEvent
+from PySide6.QtWidgets import QLabel
+
+from agent_bar import bar_widgets, session_views, trace_view
+from agent_bar import demo_scenarios as demo
+from agent_bar import geometry as geo
+from agent_bar import window as W
+from agent_bar.activity import Activity, EngineRun
+from agent_bar.bar_widgets import Featured, featured_workflow
+from agent_bar.cockpit.ui.mission import SessionView, progress_model
+from agent_bar.p2s_sessions import LockRow, P2SView, SessionRow
+from tests.test_agent_bar import gui  # noqa: F401
+
+NOW = dt.datetime(2026, 12, 9, 12, 0, tzinfo=dt.timezone.utc)
+SWEEP = range(480, 2400, 20)
+
+
+@pytest.fixture(autouse=True)
+def fixed_clock(monkeypatch):
+    monkeypatch.setattr(W, "bar_sessions", lambda view, heartbeats=None: session_views.bar_sessions(view, NOW, heartbeats))
+    monkeypatch.setattr(W, "featured_workflow", lambda runs, rows, _now: bar_widgets.featured_workflow(runs, rows, NOW))
+    monkeypatch.setattr(W, "live_vray_mode", lambda runs, _now: trace_view.live_vray_mode(runs, NOW))
+    monkeypatch.setattr(W.Bar, "wall", staticmethod(NOW.timestamp))           # idade dos agentes e cronômetros
+
+
+def _demo(tmp_path):
+    """Cenário E no relógio do teste, inclusive o carimbo do arquivo de spans (que seria o da máquina)."""
+    snap = demo.build("E", tmp_path, now=NOW)
+    for run in snap.runs.runs:
+        run.spans.mtime = NOW
+    return snap
+
+
+def _flush(app) -> None:
+    app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    app.processEvents()
+
+
+def _resize_screen(bar, app, monkeypatch, width: int) -> None:
+    monkeypatch.setattr(W, "screen_bounds", lambda: [geo.Rect(0, 0, width, 1536)])
+    bar.settings.bar_w = 0
+    bar._reclamp()
+    _flush(app)
+
+
+def _narrow(bar, app, monkeypatch, width: int, tmp_path, snap=None) -> None:
+    bar.on_snapshot(snap or _demo(tmp_path))
+    bar.show()
+    _flush(app)
+    _resize_screen(bar, app, monkeypatch, width)
+
+
+def _session(**kw) -> SessionView:
+    base = dict(id="s1", name="Layout", state=Activity.RUNNING, stage="testando variações", heartbeat_age_s=1.0,
+                progress=progress_model(current=4, total=6, unit="variações"))
+    base.update(kw)
+    return SessionView(**base)
+
+
+def _crowd(monkeypatch, tmp_path, sessions: list[SessionView]):
+    """Cenário E com as sessões dadas e dois executores vivos."""
+    monkeypatch.setattr(W, "bar_sessions", lambda *_a, **_k: (list(sessions), 0))
+    snap = _demo(tmp_path)
+    snap.engines = [EngineRun("vray", "V-Ray", 7007, NOW.timestamp() - 330),
+                    EngineRun("sketchup", "SketchUp", 7008, NOW.timestamp() - 400)]
+    return snap
+
+
+def _live_whole(bar) -> bool:
+    """TODA sessão e TODO executor aparecem, e o progresso com a etapa."""
+    chips = [*bar.session_chips.values(), *bar.engine_chips.values()]
+    step = not bar.workflow.step.text() or bar.workflow.step.isVisibleTo(bar)
+    return all(c.isVisibleTo(bar) for c in chips) and bar.workflow.isVisibleTo(bar) and step
+
+
+def _quiet_shown(bar) -> list[str]:
+    """Texto parado à vista: o que sai antes de os recursos encolherem."""
+    shown = {"nome da marca": bar.brand.name, "PRs": bar.pr, "resumo de sessões": bar.p2s_chip}
+    shown.update({f"{n} ocioso": bar.sublabels[n] for n in bar.labels if bar._is_idle(n)})
+    return [name for name, w in shown.items() if w.isVisibleTo(bar)]
+
+
+def _idle_shown(bar) -> list[str]:
+    """Tudo o que precisa ter saído antes de sessão, executor ou progresso encolherem."""
+    decor = {"logo": bar.brand, "recursos": bar.resources}
+    return _quiet_shown(bar) + [name for name, w in decor.items() if w.isVisibleTo(bar)]
+
+
+def test_idle_things_give_way_before_anything_alive(gui, monkeypatch, tmp_path):  # noqa: F811
+    bar, app, _ = gui
+    _narrow(bar, app, monkeypatch, 3840, tmp_path)
+    seen = set()
+    for width in reversed(SWEEP):                                                   # estreitando
+        _resize_screen(bar, app, monkeypatch, width)
+        alive = (any(c.isVisibleTo(bar) for c in bar.session_chips.values())
+                 and bar.engine_chips["vray"].isVisibleTo(bar) and bar.workflow.isVisibleTo(bar))
+        idle = bar.brand.name.isVisibleTo(bar) or bar.sublabels["GitHub"].isVisibleTo(bar)
+        seen.add((alive, idle))
+        assert bar.icons["GitHub"].isVisibleTo(bar) and bar.cockpit_btn.isVisibleTo(bar)
+    assert (True, False) in seen          # há largura em que o parado já saiu e o vivo continua inteiro
+    assert (False, True) not in seen      # e nunca o contrário
+    assert bar.workflow.text() == "Render 5/8"
+
+
+def test_on_a_wide_monitor_nothing_is_cut(gui, monkeypatch, tmp_path):  # noqa: F811
+    bar, app, _ = gui
+    _narrow(bar, app, monkeypatch, 3840, tmp_path)
+    assert bar._shed == set() and bar._compact == set()
+    assert _live_whole(bar)
+    assert bar.brand.name.isVisibleTo(bar) and bar.sublabels["GitHub"].isVisibleTo(bar)
+    assert bar.resources.isVisibleTo(bar)
+
+
+@pytest.mark.parametrize("count", [2, 3])
+def test_at_any_width_nothing_idle_is_shown_while_something_alive_is_cut(gui, monkeypatch, tmp_path, count):  # noqa: F811
+    bar, app, _ = gui
+    sessions = [_session(id=f"s{i}", name=f"Sessão {i}") for i in range(count)]
+    _narrow(bar, app, monkeypatch, 3840, tmp_path, _crowd(monkeypatch, tmp_path, sessions))
+    assert len(bar.session_chips) == count and len(bar.engine_chips) == 2
+    cut = whole = 0
+    for width in [*SWEEP, *reversed(SWEEP)]:                                        # estreitando e alargando a mesma barra
+        _resize_screen(bar, app, monkeypatch, width)
+        if _live_whole(bar):
+            whole += 1
+        else:
+            cut += 1
+            assert _idle_shown(bar) == [], (width, sorted(bar._shed), sorted(bar._compact))
+        if "extra" in bar._compact or "resources" in bar._shed:                     # recursos encolhidos ou fora
+            assert _quiet_shown(bar) == [], (width, sorted(bar._shed), sorted(bar._compact))
+    assert cut and whole                                                            # a varredura passou pelos dois casos
+
+
+def test_the_single_remaining_chip_is_the_running_session(gui, monkeypatch, tmp_path):  # noqa: F811
+    bar, app, _ = gui
+    sessions = [_session(id="waits", name="Esperando", state=Activity.WAITING_RESOURCE),
+                _session(id="runs", name="Rodando")]
+    _narrow(bar, app, monkeypatch, 3840, tmp_path, _crowd(monkeypatch, tmp_path, sessions))
+    seen = 0
+    for width in SWEEP:
+        _resize_screen(bar, app, monkeypatch, width)
+        if "one_chip" in bar._compact and "sessions" not in bar._shed:
+            seen += 1
+            assert [sid for sid, c in bar.session_chips.items() if c.isVisibleTo(bar)] == ["runs"], width
+    assert seen
+
+
+def test_the_same_content_at_the_same_width_is_not_cut_again(gui, monkeypatch, tmp_path):  # noqa: F811
+    bar, app, _ = gui
+    _narrow(bar, app, monkeypatch, 864, tmp_path)
+    bar._fit_width()
+    _flush(app)
+    cuts = (set(bar._shed), set(bar._compact), bar.width())
+    calls: list[int] = []
+    real = bar._needed_width
+    monkeypatch.setattr(bar, "_needed_width", lambda: calls.append(1) or real())
+    bar._fit_width()
+    bar._fit_width()
+    assert len(calls) == 2                                                          # uma medida por ajuste, sem refazer o corte
+    assert (set(bar._shed), set(bar._compact), bar.width()) == cuts
+    calls.clear()
+    _resize_screen(bar, app, monkeypatch, 480)
+    assert len(calls) > 2                                                           # outra largura: refaz
+
+
+def test_a_wider_text_of_the_same_length_is_cut_again(gui, monkeypatch, tmp_path):  # noqa: F811
+    bar, app, _ = gui
+    _narrow(bar, app, monkeypatch, 3840, tmp_path)
+
+    def fit():
+        bar._fit_width()
+        _flush(app)
+        return set(bar._shed), set(bar._compact), bar.width()
+
+    bar.workflow.show_model(Featured("x" * 12, "", 0.5, "t"))
+    fit()
+    _resize_screen(bar, app, monkeypatch, bar.layout().sizeHint().width() + W.SCREEN_MARGIN + 10)   # cabe justo
+    before = fit()
+    # o mesmo texto pedindo muito mais largura, como letras largas numa fonte proporcional (a fonte offscreen é fixa)
+    bar.workflow.title.setStyleSheet("font-size: 30px;")
+    after = fit()
+    bar._fit_cache = None
+    assert after == fit() and after != before                                       # igual a um corte feito do zero
+
+
+def test_a_running_session_is_not_the_one_left_out_of_the_bar():
+    waiting = {f"w{i}": SessionRow(f"w{i}", "t", "aguardando", NOW, "algo") for i in range(session_views.CHIP_MAX)}
+    view = P2SView(root="r", sessions=list(waiting.values()))
+    running = _session(id="runs", name="Rodando")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(session_views, "merge_views", lambda views, *_a: [*views, running])    # a viva chega por último
+        shown, extra = session_views.bar_sessions(view, NOW)
+    assert [v.id for v in shown] == ["w0", "w1", "runs"] and extra == 1
+
+
+def test_a_taller_content_makes_the_bar_taller_instead_of_clipping(gui, monkeypatch, tmp_path):  # noqa: F811
+    bar, app, _ = gui
+    _narrow(bar, app, monkeypatch, 3840, tmp_path)
+    start = bar.height()
+    assert start >= W.BAR_H
+    bar.resources.setMinimumHeight(start + 30)                                      # fonte ou escala de tela maiores
+    bar._fit_width()
+    _flush(app)
+    assert bar.height() >= start + 30
+
+
+@pytest.mark.parametrize("width", [640, 864, 1300, 3840])
+def test_nothing_overlaps_at_any_width(gui, monkeypatch, tmp_path, width):  # noqa: F811
+    bar, app, _ = gui
+    _narrow(bar, app, monkeypatch, width, tmp_path)
+    lay = bar.layout()
+    boxes = [lay.itemAt(i).geometry() for i in range(lay.count())
+             if lay.itemAt(i).widget() is None or lay.itemAt(i).widget().isVisibleTo(bar)]
+    boxes = sorted((b for b in boxes if b.width() > 0), key=lambda b: b.x())
+    assert all(a.x() + a.width() <= b.x() for a, b in zip(boxes, boxes[1:]))
+    assert boxes[-1].x() + boxes[-1].width() <= bar.width()
+
+
+@pytest.mark.parametrize("engines, expected", [(None, "sem leitura"), ([], "0/2")], ids=["unread", "read"])
+def test_the_bar_does_not_call_a_lock_free_without_the_process_table(gui, monkeypatch, tmp_path, engines, expected):  # noqa: F811
+    bar, _, _ = gui
+    snap = _demo(tmp_path)
+    snap.p2s, snap.engines = P2SView(root=str(tmp_path)), engines
+    models = []
+    real = bar.resources.set_model
+    monkeypatch.setattr(bar.resources, "set_model", lambda m: models.append(m) or real(m))
+    bar.on_snapshot(snap)
+    assert next(r.value for r in models[-1].rows if r.key == "lock") == expected
+
+
+def test_the_bar_warns_about_the_gpu_lock_like_the_panel_does(gui, monkeypatch, tmp_path):  # noqa: F811
+    bar, _, _ = gui
+    snap = _demo(tmp_path)
+    snap.p2s = P2SView(root=str(tmp_path), locks=[LockRow("sketchup.lock", "S1", NOW)])
+    snap.engines = [EngineRun("vray", "V-Ray", 7007, None)]                          # V-Ray vivo, gpu.lock ausente
+    models = []
+    real = bar.resources.set_model
+    monkeypatch.setattr(bar.resources, "set_model", lambda m: models.append(m) or real(m))
+    bar.on_snapshot(snap)
+    assert next(r.value for r in models[-1].rows if r.key == "lock") == "1/2 · sem lock"
+
+
+@pytest.mark.parametrize("name", ["Claude", "GitHub"])
+def test_an_agent_that_stops_being_idle_changes_the_cut_key(gui, monkeypatch, tmp_path, name):  # noqa: F811
+    bar, app, _ = gui
+    _narrow(bar, app, monkeypatch, 864, tmp_path)
+    bar._agent_state[name] = Activity.IDLE
+    idle = bar._fit_key(824, 824)
+    bar._agent_state[name] = Activity.FAILED                          # "ocioso" e "falhou" têm o mesmo nº de letras
+    assert bar._fit_key(824, 824) != idle
+
+
+def test_the_panel_is_not_part_of_the_cut_key(gui, monkeypatch, tmp_path):  # noqa: F811
+    bar, app, _ = gui
+    _narrow(bar, app, monkeypatch, 864, tmp_path)
+    key = bar._fit_key(824, 824)
+    QLabel("texto novo no painel", bar.details)
+    assert bar._fit_key(824, 824) == key
+
+
+def test_text_from_a_file_is_not_rendered_as_html_in_the_workflow_tooltip(gui):  # noqa: F811
+    bar, _, _ = gui
+    bar.workflow.show_model(Featured("t", "s", None, "<img src=x>\n<b>nome</b>"))
+    tip = bar.workflow.toolTip()
+    assert "&lt;img src=x&gt;<br>&lt;b&gt;nome&lt;/b&gt;" in tip and "<img" not in tip
+
+
+def test_without_a_live_render_the_running_session_with_measured_progress_is_featured():
+    f = featured_workflow(None, [_session()], NOW)
+    assert (f.title, f.step) == ("Layout 67%", "testando variações")
+    assert f.fraction == pytest.approx(4 / 6) and "4/6 variações" in f.tooltip
+
+
+@pytest.mark.parametrize("change", [{"progress": None}, {"progress": progress_model()}, {"heartbeat_age_s": 900.0},
+                                    {"state": Activity.WAITING_RESOURCE}],
+                         ids=["no-progress", "indeterminate", "stale-heartbeat", "waiting"])
+def test_nothing_is_featured_without_a_running_session_with_measured_progress(change):
+    assert featured_workflow(None, [_session(**change)], NOW) is None
+
+
+def test_a_long_step_is_shortened_on_the_bar_and_whole_in_the_tooltip():
+    long = "otimizando o layout da suíte com guarda-roupa variando faces, posição e profundidade"
+    f = featured_workflow(None, [_session(stage=long)], NOW)
+    assert len(f.step) <= 30 and f.step.endswith("…") and long in f.tooltip

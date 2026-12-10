@@ -23,13 +23,15 @@ def test_nothing_read_hides_the_strip():
 
 def test_full_reading_text_and_source_tooltip():
     m = strip_model(_host(), _gpu(), 2.0)
-    assert m.text == "CPU 28% · RAM 59% · E: 71% · GPU 54 °C · VRAM 2,0/16,0 GB · Locks —"
+    assert m.text == "CPU 28% · GPU 12% · VRAM 2,0/16,0 GB · RAM 9,4/16,0 GB · Locks — · E: 71%"
+    assert [r.key for r in m.rows] == ["cpu", "gpu", "vram", "ram", "lock", "disk"]   # a ordem da pilha; a GPU é uso, não °C
+    assert "54 °C" in m.tooltip
     assert "não é o árbitro" in m.tooltip and "9,4 / 16,0 GB" in m.tooltip
 
 
 def test_unknown_values_are_dashes_never_zero():
     m = strip_model(_host(cpu_pct=None, ram_used_mib=None, disks=()), None, 2.0)
-    assert m.text == "CPU — · RAM — · GPU — · Locks —" and "0%" not in m.text
+    assert m.text == "CPU — · GPU — · RAM — · Locks —" and "0%" not in m.text
 
 
 def test_stale_gpu_is_not_shown_as_a_number():
@@ -49,7 +51,12 @@ def test_gpu_without_a_name_has_a_clean_label():
 
 
 def test_locks_count_and_vram_dash_when_unknown():
-    assert strip_model(_host(), _gpu(), 2.0, 2).text.endswith("Locks 2")
-    assert strip_model(_host(), _gpu(), 2.0, 0).text.endswith("Locks 0")
+    assert "Locks 2/2" in strip_model(_host(), _gpu(), 2.0, 2, lock_total=2).text
+    assert "Locks 0/2" in strip_model(_host(), _gpu(), 2.0, 0, lock_total=2).text
+    bare = strip_model(_host(disks=()), _gpu(), 2.0, 2)                          # sem total: só a contagem, no fim
+    assert bare.text.endswith("Locks 2")
+    warned = strip_model(_host(), _gpu(), 2.0, 0, lock_total=2, lock_warning="sem lock declarado · SketchUp aberto, PID 7")
+    row = next(r for r in warned.rows if r.key == "lock")
+    assert row.value == "0/2 · sem lock" and row.tone == "attention" and "PID 7" in warned.tooltip
     g = G.GpuView(G.SMI_LABEL, 1.0, name="RTX", temp_c=50.0)
     assert "VRAM —" in strip_model(_host(), g, 2.0).text
