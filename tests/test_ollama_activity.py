@@ -1,6 +1,7 @@
 """Atividade do Ollama: medida pela CPU do runner; carregado não é ocioso; sem prova o estado é desconhecido."""
 from __future__ import annotations
 
+import datetime as dt
 import os
 
 import pytest
@@ -103,10 +104,30 @@ def test_the_tooltip_uses_the_same_word_as_the_bar():
     assert "— carregado" in tip and "ocioso" not in tip
 
 
-def test_an_old_reading_loses_its_own_word():
-    a = _read({20: _cpu(0)}, ["m"])
+@pytest.mark.parametrize("samples, models", [
+    (_cpu(0), ["m"]), (_cpu(100), ["m"]), (_cpu(25), ["m"]), (_cpu(100), []), ([None, None], ["m"]),
+], ids=["loaded", "active", "undetermined", "unlisted", "unreadable"])
+def test_an_old_reading_loses_its_own_word(samples, models):
+    a = _read({20: samples}, models)
     old = a.aged(a.at + 3600, 60)
     assert old.state is Activity.STALE and old.word() is None and agent_subline(old) == "sem leitura"
+
+
+@pytest.mark.parametrize("samples, models", [
+    (_cpu(0), ["m"]), (_cpu(100), ["m"]), (_cpu(25), ["m"]), ([None, None], ["m"]),
+], ids=["loaded", "active", "undetermined", "unreadable"])
+def test_every_reading_says_the_same_word_on_the_bar_and_in_the_tooltip(samples, models):
+    a = _read({20: samples}, models)
+    tip = agent_tooltip(AgentStatus("Ollama", Level.GREEN, "Conectado", "x"), a)
+    assert f"— {agent_subline(a)}" in tip
+
+
+def test_a_pid_reused_between_the_table_and_the_sample_is_no_reading():
+    listed = Proc(20, 10, "llama-server.exe", "llama-server.exe", "2026-12-01T10:00:00+00:00")
+    born = int((dt.datetime(2026, 12, 1, 10, 0, tzinfo=dt.timezone.utc).timestamp() + oa.FILETIME_EPOCH_S) * 1e7)
+    same = _read({20: _cpu(100, born)}, ["m"], (SERVER, listed))
+    other = _read({20: _cpu(100, born + 600 * 10**7)}, ["m"], (SERVER, listed))       # nasceu 10 min depois da tabela
+    assert same.state is Activity.RUNNING and other.state is Activity.UNKNOWN
 
 
 @pytest.mark.parametrize("proc, counts", [

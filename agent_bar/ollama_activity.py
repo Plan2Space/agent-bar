@@ -8,6 +8,7 @@ Sem leitura, ou com um sinal que não decide, o estado é desconhecido, nunca "o
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
 import re
@@ -23,6 +24,7 @@ BUSY_MIN_PCT = 50.0                 # em inferência mede 90–104; entre os doi
 LIMITATION = "limitação: inferência quase toda na GPU, com a CPU parada, não aparece aqui"
 PS_URL = "http://127.0.0.1:11434/api/ps"
 PS_TIMEOUT_S = 1.0
+FILETIME_EPOCH_S = 11_644_473_600     # de 1601 (relógio de criação do Windows) até 1970
 _RUNNER = re.compile(r"^(llama-server|ollama_llama_server)(\.exe)?$", re.I)
 
 
@@ -67,6 +69,17 @@ def process_cpu_sample(pid: int) -> tuple[int, float] | None:
         k32.CloseHandle(handle)
 
 
+def _sample_of(proc, sample):
+    """A amostra, se for do processo que a tabela mostrou: entre a tabela e a amostra o PID pode ter ido para outro."""
+    if sample is None or not proc.created:
+        return sample
+    try:
+        listed = dt.datetime.fromisoformat(proc.created.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return sample
+    return sample if abs(sample[0] / 1e7 - FILETIME_EPOCH_S - listed) < 1.0 else None
+
+
 def loaded_models(url: str = PS_URL, timeout: float = PS_TIMEOUT_S) -> list[str] | None:
     """Modelos carregados segundo o servidor. None = o servidor não respondeu (não é "nenhum")."""
     try:
@@ -86,17 +99,18 @@ def read_activity(procs, *, cpu_sample: Callable[[int], tuple[int, float] | None
         return AgentActivity(state, lines=list(lines), at=wall(), short=short)
 
     if procs is None:
-        return result(Activity.UNKNOWN, "", "sem leitura de atividade: tabela de processos não lida")
+        return result(Activity.UNKNOWN, "sem leitura", "sem leitura de atividade: tabela de processos não lida")
     found = runners(procs)
     if not found:                                          # pode rodar fora desta tabela (WSL, contêiner)
         names = models()
         if names == []:
-            return result(Activity.IDLE, "", "nenhum modelo carregado (o servidor não lista nenhum e não há runner)")
+            return result(Activity.IDLE, "ocioso", "nenhum modelo carregado (o servidor não lista nenhum e não há runner)")
         if names:
             return result(Activity.UNKNOWN, "carregado", f"modelo carregado segundo o servidor: {', '.join(names)}",
                           "atividade não medida: nenhum runner na tabela de processos")
-        return result(Activity.UNKNOWN, "", "sem leitura de atividade: nenhum runner na tabela e o servidor não respondeu")
-    start, before = clock(), {p.pid: cpu_sample(p.pid) for p in found}
+        return result(Activity.UNKNOWN, "sem leitura",
+                      "sem leitura de atividade: nenhum runner na tabela e o servidor não respondeu")
+    start, before = clock(), {p.pid: _sample_of(p, cpu_sample(p.pid)) for p in found}
     sleep(SAMPLE_S)
     elapsed = clock() - start
     used = []
@@ -114,9 +128,9 @@ def read_activity(procs, *, cpu_sample: Callable[[int], tuple[int, float] | None
                       *([cpu] if cpu else []))
     label = ", ".join(names) if names else "nome não lido"
     if pct is not None and pct >= BUSY_MIN_PCT:
-        return result(Activity.RUNNING, "", f"inferência em curso · {cpu}", f"modelo: {label}")
+        return result(Activity.RUNNING, "ativo", f"inferência em curso · {cpu}", f"modelo: {label}")
     if len(used) < len(before):                             # um runner sem leitura pode ser o que está trabalhando
-        return result(Activity.UNKNOWN, "", f"modelo carregado: {label}",
+        return result(Activity.UNKNOWN, "sem leitura", f"modelo carregado: {label}",
                       "sem leitura de atividade: CPU do runner não lida")
     if pct <= IDLE_MAX_PCT:
         return result(Activity.IDLE, "carregado", f"modelo carregado, CPU parada: {label}", cpu, LIMITATION)
