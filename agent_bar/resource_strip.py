@@ -39,7 +39,8 @@ def _gib(mib: float | None) -> str:
 
 
 def strip_model(host: HostSample | None, gpu: GpuView | None, now_s: float, locks: int | None = None,
-                queues: QueueView | None = None, lock_total: int | None = None, lock_warning: str = "") -> StripModel:
+                queues: QueueView | None = None, lock_total: int | None = None, lock_warning: str = "",
+                lock_unread: bool = False) -> StripModel:
     if host is None and gpu is None and not strip_parts(queues)[0]:              # nada medido: faixa oculta
         return StripModel("", "", False)
     tips: list[str] = []
@@ -82,10 +83,14 @@ def strip_model(host: HostSample | None, gpu: GpuView | None, now_s: float, lock
     tone = "ok" if locks else "normal"
     if lock_warning:
         held, tone = f"{held} · sem lock", "attention"
+    elif lock_unread:                                  # sem a tabela de processos o que não tem arquivo não é "livre"
+        held, tone = (f"{locks} · resto ?" if locks else "sem leitura"), "normal"
     lock = ResourceRow("lock", "Locks", held, tone)
     tips.append("Locks: arquivos de lock P2S presentes" if locks is not None else "Locks: sem leitura (pasta P2S ausente)")
     if lock_warning:
         tips.append(f"Atenção: {lock_warning}")
+    if lock_unread:
+        tips.append("Processos não lidos: não dá para afirmar que o resto está livre")
     qparts, qtips = strip_parts(queues)                                      # filas (MC-15), so leitura
     tips += qtips
     rows = [*cpu, *video, *ram, lock, *disk]

@@ -3,6 +3,7 @@ workflow em destaque (nome, barra de progresso medida e etapa). Só desenho: os 
 from __future__ import annotations
 
 import datetime as dt
+import html
 from dataclasses import dataclass
 
 from PySide6.QtCore import QPointF, QRectF, Qt
@@ -183,7 +184,8 @@ class WorkflowBlock(QWidget):
         self.meter.setVisible(bool(f) and f.fraction is not None)
         self.meter.fraction = 0.0 if f is None or f.fraction is None else min(max(f.fraction, 0.0), 1.0)
         self.meter.update()
-        self.setToolTip("" if f is None else f.tooltip)
+        # nome, etapa e execução vêm de arquivo: sem escapar, o Qt os leria como HTML
+        self.setToolTip("" if f is None else "<qt>" + html.escape(f.tooltip).replace("\n", "<br>") + "</qt>")
         self.updateGeometry()
 
     def set_short(self, on: bool) -> None:
