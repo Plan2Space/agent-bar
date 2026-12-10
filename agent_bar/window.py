@@ -73,6 +73,7 @@ from agent_bar.core import AppCore, Worker  # noqa: F401 - Worker reexportado (c
 from agent_bar.inbox import Inbox, human_inbox, waited
 from agent_bar.models import Level, Snapshot
 from agent_bar.operations_view import OperationsView
+from agent_bar.p2s_sessions import undeclared_sketchup
 from agent_bar.panel_cards import (
     CARD_CSS,
     LocksCard,
@@ -500,7 +501,7 @@ def inbox_html(inbox: Inbox) -> str:
     return f"{head} ({len(inbox.items)}){extra}{when}<br>" + "<br>".join(rows)
 
 
-def p2s_strip_text(view, locks: bool = True) -> tuple[str, str]:
+def p2s_strip_text(view, locks: bool = True, engines=()) -> tuple[str, str]:
     """Resumo das sessoes P2S NA PROPRIA barra (sem abrir o painel): (texto curto, tooltip com o detalhe)."""
     if view is None:
         return "Sessões ?", "sessões P2S: não coletado"
@@ -508,13 +509,21 @@ def p2s_strip_text(view, locks: bool = True) -> tuple[str, str]:
         return "Sessões ?", f"sessões P2S indisponíveis: {view.error}"
     waiting = [r for r in view.sessions if r.waiting and r.state != "concluída"]
     text = f"Sessões {len(view.sessions)}" + (f" · {len(waiting)} esperando" if waiting else "")
+    conflict = undeclared_sketchup(view, engines)                        # processo vivo sem lock: nunca "livres"
     held = list(view.locks) if locks else []
     if len(held) == 1:                                                   # locks livres: so no tooltip (a faixa e curta)
         text += f" · {held[0].name.removesuffix('.lock')[:10]}: {held[0].holder.split(' ')[0][:12]}"
     elif held:
         text += f" · {len(held)} locks"
-    tip = "\n".join([f"{r.name} — {r.state}" + (f" — esperando: {r.waiting}" if r.waiting else "") for r in view.sessions]
-                    + ([] if held else ["locks: livres"]) + [f"{lk.name}: {lk.holder} desde {lk.since.astimezone():%H:%M}" for lk in held] + ["clique na barra para ver o painel"])
+    if locks and conflict and engines is not None:
+        text += " · SketchUp sem lock"
+    lines = [f"{r.name} — {r.state}" + (f" — esperando: {r.waiting}" if r.waiting else "") for r in view.sessions]
+    if conflict:
+        lines.append(f"SketchUp: {conflict}")
+    elif not view.locks:
+        lines.append("locks: livres")
+    lines += [f"{lk.name}: {lk.holder} desde {lk.since.astimezone():%H:%M}" for lk in view.locks]    # o tooltip diz tudo
+    tip = "\n".join([*lines, "clique na barra para ver o painel"])
     return text, tip
 
 
@@ -868,7 +877,7 @@ class Details(QWidget):
         self.sessions_panel.show_done = p.show["done"]
         snap0 = getattr(self.bar, "snap", None)
         if snap0 is not None:
-            self.locks_card.set_locks(snap0.p2s)
+            self.locks_card.set_locks(snap0.p2s, engines=snap0.engines)
         self.sessions_panel.show_timers = p.show["timers"]
         snap = getattr(self.bar, "snap", None)
         if snap is not None:
@@ -1049,7 +1058,7 @@ class Details(QWidget):
             rows.append(f"{dot(a.level, a.name)} <b>{a.name}</b> {esc(a.label)}{pid}<br><span style='color:#8f8f98'>&nbsp;&nbsp;&nbsp;{esc(a.detail)}</span>")
         self.agents.setText("<br>".join(rows))
         self.queue.setText(queue_html(s.pr_queue))
-        self.locks_card.set_locks(s.p2s)
+        self.locks_card.set_locks(s.p2s, engines=s.engines)
         self.queues_card.set_queues(getattr(s, "queues", None))
         self.summary.setText(summary_html(s.p2s, s.pr_queue))
         self.sessions_panel.set_views(views_from_p2s(s.p2s, heartbeats=getattr(s, "heartbeats", None)))
@@ -1921,7 +1930,7 @@ class Bar(QWidget):
                            + (f" (erro: {q.error})" if q.error else ""))
         self._apply_sessions(s.p2s, getattr(s, "heartbeats", None))
         self._apply_resources(s)
-        chip, tip = p2s_strip_text(s.p2s, self._prefs().show["locks"])
+        chip, tip = p2s_strip_text(s.p2s, self._prefs().show["locks"], s.engines)
         self.p2s_chip.setText(chip)
         self.p2s_chip.setToolTip(tip)
         self._fit_width()                                                          # texto novo dos rotulos muda a largura

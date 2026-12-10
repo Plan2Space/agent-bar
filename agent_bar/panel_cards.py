@@ -23,7 +23,7 @@ from agent_bar.cockpit.ui.mission import (
 )
 from agent_bar.gpu_telemetry import STALE_S, GpuView
 from agent_bar.host_telemetry import HostSample
-from agent_bar.p2s_sessions import P2SView
+from agent_bar.p2s_sessions import SKETCHUP_LOCK, P2SView, undeclared_sketchup
 from agent_bar.session_heartbeats import merge_views
 from agent_bar.session_views import to_view
 
@@ -302,8 +302,9 @@ def card_title(text: str, parent: QWidget | None = None, icon: str | None = None
     return t
 
 
-def lock_states(view: P2SView | None, now: dt.datetime | None = None) -> list[tuple[str, str, str, str]]:
-    """(rótulo, estado, detalhe, estilo). Sem leitura do P2S = 'sem leitura' (nunca 'livre' por omissão)."""
+def lock_states(view: P2SView | None, now: dt.datetime | None = None, engines=()) -> list[tuple[str, str, str, str]]:
+    """(rótulo, estado, detalhe, estilo). Sem leitura do P2S = 'sem leitura' (nunca 'livre' por omissão).
+    SketchUp/V-Ray vivo sem lock = 'sem lock' em atenção; `engines=None` (processos não lidos) também não é 'livre'."""
     t = now or dt.datetime.now(dt.timezone.utc)
     held = {} if view is None or view.error else {lk.name: lk for lk in view.locks}
     out = []
@@ -314,6 +315,9 @@ def lock_states(view: P2SView | None, now: dt.datetime | None = None) -> list[tu
             lk = held[fname]
             mins = max(0, int((t - lk.since).total_seconds() // 60))
             out.append((label, "ocupado", f"{lk.holder} · há {mins} min", BADGE_BUSY))
+        elif fname == SKETCHUP_LOCK and (conflict := undeclared_sketchup(view, engines)):
+            unread = engines is None
+            out.append((label, "sem leitura" if unread else "sem lock", conflict, BADGE_UNKNOWN if unread else BADGE_BUSY))
         else:
             out.append((label, "livre", "", BADGE_FREE))
     for fname, lk in ({} if view is None or view.error else {lk.name: lk for lk in view.locks}).items():
@@ -342,12 +346,12 @@ class LocksCard(QWidget):
         self._lay.addWidget(card_title("Recursos e locks", self, "cpu"))
         self._rows: list[QWidget] = []
 
-    def set_locks(self, view: P2SView | None, now: dt.datetime | None = None) -> None:
+    def set_locks(self, view: P2SView | None, now: dt.datetime | None = None, engines=()) -> None:
         for w in self._rows:
             self._lay.removeWidget(w)
             w.deleteLater()
         self._rows = []
-        for label, state, detail, style in lock_states(view, now):
+        for label, state, detail, style in lock_states(view, now, engines):
             row = QWidget(self)                                              # rótulo + selo; o detalhe vai na linha de baixo,
             v = QVBoxLayout(row)                                             # com quebra: na mesma linha ele alargava a coluna
             v.setContentsMargins(0, 0, 0, 0)                                 # além do painel e a borda cortava o texto
