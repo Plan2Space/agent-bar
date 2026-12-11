@@ -273,3 +273,72 @@ def test_a_deleted_conversation_does_not_break_the_others(tmp_path):
         assert [v.chat.id for v in again.views] == [keep]
     finally:
         _close(again)
+
+
+def test_opening_a_conversation_already_in_a_tab_brings_that_tab_forward(tmp_path):
+    os.environ["AGENT_BAR_COCKPIT_DATA"] = str(tmp_path / "data")
+    (tmp_path / "ws").mkdir()
+    s = _make(tmp_path, lambda *a, **k: (_ for _ in ()).throw(AssertionError("nenhum agente")))
+    try:
+        a = s.current()
+        a.input.setPlainText("rascunho")
+        a._stash_draft()
+        b = s.add_session()
+        b.open_chat(a.chat.id, connect=False)
+        assert s.current() is a and b.chat.id != a.chat.id
+    finally:
+        _close(s)
+
+
+def test_the_front_tab_is_the_one_that_was_in_front(tmp_path):
+    os.environ["AGENT_BAR_COCKPIT_DATA"] = str(tmp_path / "data")
+    (tmp_path / "ws").mkdir()
+    first = _make(tmp_path)
+    first.current().input.setPlainText("A")
+    b = first.add_session()
+    b.input.setPlainText("B")
+    first.tabs.setCurrentWidget(b)
+    front = b.chat.id
+    _close(first)
+    again = _make(tmp_path)
+    try:
+        assert again.current().chat.id == front
+    finally:
+        _close(again)
+
+
+def test_a_conversation_whose_agent_is_gone_says_so_and_never_reuses_its_session(tmp_path):
+    os.environ["AGENT_BAR_COCKPIT_DATA"] = str(tmp_path / "data")
+    (tmp_path / "ws").mkdir()
+    store = ChatStore(tmp_path / "data")
+    old = store.new(str(tmp_path / "ws"), "aposentado")
+    old.session_id = "sessao-antiga"
+    old.add("user", "oi")
+    store.save(old)
+    resumed = []
+
+    class Client:
+        def __init__(self, *a, **k):
+            pass
+
+        def connect(self, resume_session=None):
+            import concurrent.futures as cf
+            resumed.append(resume_session)
+            return cf.Future()
+
+        def close(self):
+            import concurrent.futures as cf
+            f = cf.Future()
+            f.set_result(None)
+            return f
+
+    s = _make(tmp_path, Client)
+    try:
+        v = s.current()
+        v.open_chat(old.id)
+        assert not v.banner.isHidden() and "aposentado" in v.banner_label.text()
+        assert resumed == []                                                 # não conectou calado em outro agente
+        v.ensure_client()                                                    # o usuário envia com o agente atual
+        assert resumed == [None]                                             # sessão do outro agente não é retomada
+    finally:
+        _close(s)

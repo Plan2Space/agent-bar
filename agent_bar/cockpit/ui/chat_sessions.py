@@ -102,6 +102,7 @@ class ChatSessions(QWidget):
     def add_session(self) -> ChatView:
         view = self.make_view(inbox=self.inbox, broker=self.broker, session_gate=self._gate, **self.view_kwargs)
         view.notify_fn = self._notify
+        view.open_elsewhere = self._focus_open_chat
         view.visible_fn = lambda v=view: self.visible_fn() and self.current() is v
         self.views.append(view)
         idx = self.tabs.addTab(view, self._title(view))
@@ -109,41 +110,52 @@ class ChatSessions(QWidget):
         return view
 
     # ---------------------------------------------------------------------------------------- abas persistentes (B-04)
-    def _saved_tabs(self) -> list[str]:
+    def _focus_open_chat(self, chat_id: str, asking: ChatView) -> bool:
+        other = next((v for v in self.views if v is not asking and v.chat.id == chat_id), None)
+        if other is not None:
+            self.tabs.setCurrentWidget(other)
+        return other is not None
+
+    def _saved_tabs(self) -> tuple[list[str], int]:
         try:
             data = json.loads(self.tabs_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return []
+            return [], 0
         ids = data.get("chats") if isinstance(data, dict) else None
-        return [str(i) for i in ids if isinstance(i, str)] if isinstance(ids, list) else []
+        ids = [i for i in ids if isinstance(i, str)] if isinstance(ids, list) else []
+        current = data.get("current") if isinstance(data, dict) else None
+        return list(dict.fromkeys(ids)), current if isinstance(current, int) else 0   # sem duplicata
 
     def restore_sessions(self) -> int:
         """Reabre as conversas que estavam em abas, na mesma ordem. Nenhum agente sobe aqui: a conexão acontece no 1º envio
         (ou em "Nova conversa"). Conversa apagada ou ilegível é pulada, não derruba as outras."""
         restored = 0
-        for chat_id in self._saved_tabs():
+        ids, current = self._saved_tabs()
+        for chat_id in ids:
             view = None
             try:
                 view = self.add_session()
                 view.open_chat(chat_id, connect=False)
                 restored += 1
-            except (OSError, ValueError, TypeError):
+            except (OSError, ValueError, TypeError, AttributeError, KeyError):
                 log.warning("aba %s nao foi reaberta", chat_id)
                 if view is not None:
                     self.close_session(self.tabs.indexOf(view), keep_one=False)
         if restored:
-            self.tabs.setCurrentIndex(0)
+            self.tabs.setCurrentIndex(current if 0 <= current < self.tabs.count() else 0)
         return restored
 
     def save_tabs(self) -> None:
         """Só conversas que existem em disco (com mensagem ou rascunho): aba vazia não vira aba fantasma."""
-        ids = []
+        ids, current = [], 0
         for i in range(self.tabs.count()):
             view = self.tabs.widget(i)
-            if isinstance(view, ChatView) and view.store.path(view.chat.id).exists():
+            if isinstance(view, ChatView) and view.store.path(view.chat.id).exists() and view.chat.id not in ids:
+                if view is self.tabs.currentWidget():
+                    current = len(ids)
                 ids.append(view.chat.id)
         try:
-            atomic_write_json(self.tabs_path, {"chats": ids})
+            atomic_write_json(self.tabs_path, {"chats": ids, "current": current})
         except OSError:
             log.warning("abas abertas nao foram salvas")
 

@@ -205,6 +205,7 @@ class ChatView(QWidget):
                  mcp_config_fn: Callable[[], acp_mcp.McpConfig] | None = None,
                  choose_folder: Callable[[QWidget], str] | None = None) -> None:
         super().__init__()
+        self.open_elsewhere: Callable[[str, ChatView], bool] | None = None    # B-04: a aba que já mostra a conversa
         self.choose_folder = choose_folder or _choose_folder_dialog           # FR-02: o seletor de pasta (falso no teste)
         self.permission_mode_fn = permission_mode_fn or PM.current           # Felipe: bypass sempre (reversível)
         self.mcp_config_fn = mcp_config_fn or (lambda: acp_mcp.load(data_dir() / acp_mcp.CONFIG_NAME))
@@ -606,7 +607,8 @@ class ChatView(QWidget):
             stderr_path=data_dir() / "logs" / f"agent-{p.key}.stderr.log")
         # Bypass NÃO usa o bypassPermissions do agente: nele o Claude não manda session/request_permission e nada seria
         # registrado. A sessão fica sempre no modo que pede; quem aprova sozinho, e registra, é o nosso broker.
-        fut = self.client.connect(self.chat.session_id or None)
+        same_agent = not self.chat.agent or self.chat.agent == p.key             # sessão de outro agente nunca é
+        fut = self.client.connect((self.chat.session_id or None) if same_agent else None)   # retomada por este
         fut.add_done_callback(lambda f, g=gen: self._emit_done(g, "connect", f))
 
     def _emit_done(self, gen: int, tag: str, fut) -> None:
@@ -1408,7 +1410,11 @@ class ChatView(QWidget):
             self.open_chat(str(cid))
 
     def open_chat(self, chat_id: str, connect: bool = True) -> None:
-        """`connect=False` (abas reabertas, B-04): mostra a conversa e o agente dela sem subir processo; conecta no envio."""
+        """`connect=False` (abas reabertas, B-04): mostra a conversa e o agente dela sem subir processo; conecta no envio.
+        Conversa já aberta em outra aba: aquela aba vem para a frente (duas abas da mesma conversa se sobrescreveriam)."""
+        if chat_id != self.chat.id and self.open_elsewhere is not None and self.open_elsewhere(chat_id, self):
+            self._refresh_history()
+            return
         self._stash_draft()
         self._drop_client()
         self._set_busy(False)
@@ -1419,6 +1425,7 @@ class ChatView(QWidget):
             self.agent_box.blockSignals(True)
             self.agent_box.setCurrentIndex(j)
             self.agent_box.blockSignals(False)
+        missing = self.chat.agent if self.chat.agent and j < 0 else ""
         self._clear_transcript()
         self.empty.setVisible(False)
         self.render_messages(self.chat.messages)
@@ -1429,7 +1436,11 @@ class ChatView(QWidget):
         if i >= 0:
             self.workspace_box.setCurrentIndex(i)
         self._refresh_history()
-        if connect:
+        if missing:                                                          # nunca trocar de agente calado
+            self._show_error(None, f"o agente desta conversa ({missing}) não está disponível. Escolha outro agente "
+                                   "para continuar; a sessão antiga dele não é reaproveitada.")
+            self.status.setText(f"agente da conversa indisponível: {missing}")
+        elif connect:
             self.ensure_client()
         else:
             self.status.setText("conversa reaberta · o agente conecta quando você enviar")
