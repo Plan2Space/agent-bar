@@ -231,7 +231,6 @@ class ChatView(QWidget):
         self.no_safe_mode = False                                            # agente sem modo que pede permissao: envio bloqueado
         self._modes: dict = {}
         self._draft = ""
-        self._proposed_from = ""                                             # B-06: origem do texto proposto na caixa
         self._last_turn_text: list[str] = []
         self.notify_fn: Callable[..., None] | None = None                    # F3: a janela liga ao Notification Center
         self.visible_fn: Callable[[], bool] = lambda: False
@@ -686,7 +685,6 @@ class ChatView(QWidget):
         self._draft = text                                                   # volta para a caixa se o envio falhar
         self.input.clear()
         self.chat.draft = ""                                                 # B-01: enviado deixa de ser rascunho
-        self._proposed_from = ""
         self.empty.setVisible(False)
         self._add(UserBubble(text))
         raw = self.context_provider() if self.context_provider else ""
@@ -1207,7 +1205,6 @@ class ChatView(QWidget):
         cursor.movePosition(cursor.MoveOperation.End)
         self.input.setTextCursor(cursor)
         self.input.setFocus()
-        self._proposed_from = source
         self.status.setText(f"texto proposto por {source}: revise e envie você mesmo")
 
     def _stash_draft(self) -> None:

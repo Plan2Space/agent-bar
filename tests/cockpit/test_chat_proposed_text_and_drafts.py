@@ -163,3 +163,13 @@ def test_sending_clears_the_saved_draft(view, tmp_path):
 def test_empty_new_conversation_is_not_written_to_disk(view, tmp_path):
     view.new_chat()
     assert not any((tmp_path / "data" / "chats").glob("*.json")) if (tmp_path / "data" / "chats").exists() else True
+
+
+def test_a_conversation_file_with_wrong_types_still_loads(tmp_path):
+    import json
+    store = ChatStore(tmp_path / "data")
+    store.root.mkdir(parents=True)
+    (store.root / "abc.json").write_text(json.dumps({"id": "abc", "title": 7, "draft": None, "messages": "x"}),
+                                         encoding="utf-8")
+    c = store.load("abc")
+    assert (c.title, c.draft, c.messages) == ("7", "", [])
