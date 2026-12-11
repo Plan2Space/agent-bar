@@ -396,7 +396,7 @@ class ChatView(QWidget):
         self._draft_origin_queue = False
         self.queue_box = QFrame()
         self.queue_box.setAccessibleName("Mensagens na fila")
-        self.queue_box.setStyleSheet("QFrame{background:#1e1e23;border:1px solid #3a3a44;border-radius:6px}")
+        style(self.queue_box, "QFrame{background:@surface_alt;border:1px solid @border;border-radius:6px}")
         self.queue_lay = QVBoxLayout(self.queue_box)
         self.queue_lay.setContentsMargins(8, 4, 8, 4)
         self.queue_lay.setSpacing(2)
@@ -1029,7 +1029,7 @@ class ChatView(QWidget):
         head = QHBoxLayout()
         title = QLabel(f"Na fila ({len(self.queue)})" + (" — pausada: o último turno não terminou bem" if self.queue_paused
                                                           else ""))
-        title.setStyleSheet("color:#8f8f98;font-size:11px;border:0")
+        style(title, "color:@text_muted;font-size:11px;border:0")
         head.addWidget(title, 1)
         if not self.busy:
             go = QPushButton("Enviar próximo")
@@ -1044,7 +1044,7 @@ class ChatView(QWidget):
             row.setContentsMargins(0, 0, 0, 0)
             line = QLabel(" ".join(text.split())[:120])
             line.setToolTip(text)
-            line.setStyleSheet("color:#e6e6e6;font-size:12px;border:0")
+            style(line, "color:@text;font-size:12px;border:0")
             rm = QPushButton("✕")
             rm.setToolTip("Tirar da fila")
             rm.setAccessibleName(f"Tirar da fila a mensagem {i + 1}")
