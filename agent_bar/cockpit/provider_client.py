@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import concurrent.futures as cf
 import logging
+import threading
+from collections import Counter
 from collections.abc import Callable
 from typing import Any
 
@@ -36,6 +38,11 @@ DEFAULT_EFFORT = "default"                                                   # "
 
 class ProviderClient:
     config_opens_new_session = True
+    # Fase 1 (pedido da f1-a, árbitro de GPU): ao fechar a última conversa com um modelo local, o Chat o descarrega
+    # (`keep_alive: 0`); sem isso o Ollama o mantém 5 min na VRAM e segura a lease seguinte. Contagem por modelo para
+    # não descarregar o que outra aba ainda usa.
+    _models_in_use: Counter = Counter()
+    _models_lock = threading.Lock()
 
     def __init__(self, adapter: ProviderAdapter, *, on_update: Callable[[Update], None] | None = None,
                  on_exit: Callable[[int | None], None] | None = None, on_permission: Callable | None = None,
@@ -56,6 +63,7 @@ class ProviderClient:
         self._pool = cf.ThreadPoolExecutor(max_workers=2, thread_name_prefix=f"provider-{adapter.adapter_id}")
         self._prompt: cf.Future | None = None
         self._closed = False
+        self._counted_model: str | None = None
 
     @property
     def alive(self) -> bool:
@@ -84,6 +92,10 @@ class ProviderClient:
     def _open(self, request: SessionRequest) -> None:
         rec = self.adapter.create_session(request)
         self.session, self.session_id = rec, rec["session_id"]
+        dropped = self._count(rec.get("model_accepted"))                   # trocou de modelo: o antigo sai da VRAM
+        unload = getattr(self.adapter, "unload", None)                       # (roda na thread do pool, nunca na UI)
+        if dropped and callable(unload):
+            unload(dropped)
         self.config_options = self._build_config()
 
     def _build_config(self) -> list[dict]:
@@ -184,9 +196,33 @@ class ProviderClient:
             f.set_result(None)
             return f
         self._closed = True
-        try:
-            self.adapter.disconnect()
-        finally:
-            self._pool.shutdown(wait=False, cancel_futures=True)
-            f.set_result(None)
+        last = self._count(None)                                             # modelo que ninguém mais usa
+        self._pool.shutdown(wait=False, cancel_futures=True)
+
+        def finish() -> None:                                                # HTTP fora da thread da UI
+            try:
+                unload = getattr(self.adapter, "unload", None)
+                if last and callable(unload):
+                    unload(last)
+                self.adapter.disconnect()
+            except Exception:                                                # noqa: BLE001 - fechar nunca falha
+                log.exception("falha ao fechar o provedor")
+            finally:
+                f.set_result(None)
+        threading.Thread(target=finish, name="provider-close", daemon=True).start()
         return f
+
+    def _count(self, model: object) -> str | None:
+        """Troca o modelo contado por esta conversa; devolve o anterior se ele ficou sem nenhuma conversa."""
+        new = str(model) if model else None
+        with self._models_lock:
+            old, self._counted_model = self._counted_model, new
+            if new:
+                self._models_in_use[new] += 1
+            if not old:
+                return None
+            self._models_in_use[old] -= 1
+            if self._models_in_use[old] > 0 or old == new:
+                return None
+            del self._models_in_use[old]
+            return old
