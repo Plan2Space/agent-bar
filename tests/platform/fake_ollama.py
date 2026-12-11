@@ -78,6 +78,10 @@ class FakeOllama:
                     return self._json(m) if m else self._json({"error": "model not found"}, 404)
                 if self.path == "/api/chat":
                     return self._chat(body)
+                if self.path == "/api/generate" and body.get("keep_alive") == 0:     # descarregar o modelo
+                    if body.get("model") not in outer.models:
+                        return self._json({"error": "model not found"}, 404)
+                    return self._json({"model": body["model"], "done": True, "done_reason": "unload"})
                 return self._json({"error": "not found"}, 404)
 
             def _chat(self, body):

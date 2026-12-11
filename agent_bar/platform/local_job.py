@@ -50,6 +50,10 @@ _SHA40 = re.compile(r"^[0-9a-f]{40}$")
 _RUN_ID = re.compile(r"^lx-[0-9A-Za-z_-]+$")
 _CLOUD_MODEL = re.compile(r"(?:^|[:-])cloud$")                             # gpt-oss:120b-cloud, qwen3-coder:cloud
 PROTOCOL_CODES = frozenset({"UNKNOWN_TOOL", "MALFORMED", "DUPLICATE", "TURN_LIMIT"})
+# Contexto pedido ao Ollama em todo job local. Sem `num_ctx` o Ollama usa 4096 e corta o comeco do prompt EM SILENCIO
+# (sistema + ferramentas primeiro): o modelo deixa de ver as ferramentas sem erro nenhum. 8192 cabe com folga o prompt
+# do executor e o resultado de uma rodada; o modelo que anuncia menos usa o que anuncia.
+NUM_CTX = 8192
 
 
 # ------------------------------------------------------------------------------------------------ job
@@ -251,11 +255,18 @@ def run_local(job: dict, adapter: Any, perms: list[dict], timeout_s: float,
     adapter.tool_host = host
     adapter.on_permission = _auto_allow(perms, "local_job (autorizado pelo job)")
     n = len(host.calls)
-    sid = adapter.create_session(SessionRequest(model_id=job["executor"]["model_id"]))["session_id"]
+    model = job["executor"]["model_id"]
+    try:
+        limit = adapter.model_identity(model)["announced"]["context_tokens"]
+    except Exception:                                                         # noqa: BLE001 - modelo ausente: o turno diz
+        limit = None
+    ctx = min(NUM_CTX, limit) if limit else NUM_CTX
+    sid = adapter.create_session(SessionRequest(model_id=model, context_tokens=ctx))["session_id"]
     try:
         turn = run_turn(adapter, sid, prompt_for(job), timeout_s, clock)
     finally:
         adapter.close_session(sid)
+    turn["num_ctx"] = ctx
     return host.calls[n:], _refusals([turn]), turn["error"], turn
 
 
@@ -315,6 +326,7 @@ def run_job(job: dict, *, build_host: Callable[[], Any], local_adapter: Callable
                 digest = None
             calls, refusals, terr, turn = run_local(job, adapter, perms, timeout_s, clock)
         finally:
+            unloaded = adapter.unload(job["executor"]["model_id"]) if hasattr(adapter, "unload") else False
             adapter.disconnect()
         tokens = _tokens(turn)
         if job.get("feedback"):
@@ -339,7 +351,9 @@ def run_job(job: dict, *, build_host: Callable[[], Any], local_adapter: Callable
                            "argument_coercion": (c["result"] or {}).get("argument_coercion")} for c in calls],
            "refusals": refusals, "failure": failure, "finished_at": wall()}
     if turn is not None:
-        out["turn"] = {k: turn[k] for k in ("prompt", "stop_reason", "model_confirmed", "latency_s", "model_text")}
+        out["turn"] = {k: turn[k] for k in ("prompt", "stop_reason", "model_confirmed", "latency_s", "model_text",
+                                            "num_ctx")}
+        out["turn"]["model_unloaded"] = unloaded
     return out
 
 

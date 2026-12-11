@@ -126,10 +126,46 @@ def test_a_local_model_builds_through_the_same_tools(server, engine_root, tmp_pa
     assert out["status"] == "SUCCEEDED"
     assert out["executor_id"] == f"ollama:tool-a@{fake_digest('tool-a')[:8]}"
     assert out["tokens_measured"] == 15                                      # 13 de entrada + 2 de saida (Ollama)
-    assert rig.chats()[0]["options"] == cb.INFERENCE                         # mesmas opcoes do benchmark
+    assert rig.chats()[0]["options"] == {**cb.INFERENCE, "num_ctx": 8192}   # benchmark + contexto explicito
     assert {t["function"]["name"] for t in rig.chats()[0]["tools"]} == {"build_room_sample", "render_room_sample"}
     assert out["failure"] is None and out["assistance"] == []
     check(out, contract("p2s.local_outcome.v1"))
+
+
+def test_a_local_job_asks_an_explicit_context_and_never_the_silent_4096(server, engine_root, tmp_path):
+    """Sem num_ctx o Ollama usa 4096 e corta o prompt em silencio: todo pedido do job leva o contexto, e o desfecho
+    registra o que foi pedido. Modelo que anuncia menos que NUM_CTX recebe o que anuncia."""
+    server.tool_script = {"calls": [raw()]}
+    rig = Rig(server, engine_root, tmp_path)
+    out = rig.run(job(executor=local()))
+    assert all(c["options"]["num_ctx"] == lj.NUM_CTX for c in rig.chats()) and len(rig.chats()) >= 1
+    assert out["turn"]["num_ctx"] == lj.NUM_CTX
+    server.models["tool-a"]["model_info"]["llama.context_length"] = 2048
+    again = rig.run(job(executor=local(), job_id="j-small"))
+    assert again["turn"]["num_ctx"] == 2048 and rig.chats()[-1]["options"]["num_ctx"] == 2048
+
+
+def test_a_local_job_unloads_the_model_at_the_end_so_the_gpu_lease_can_move_on(server, engine_root, tmp_path):
+    server.tool_script = {"calls": [raw()]}
+    rig = Rig(server, engine_root, tmp_path)
+    out = rig.run(job(executor=local()))
+    unloads = [b for p, b in server.requests if p == "/api/generate"]
+    assert unloads == [{"model": "tool-a", "keep_alive": 0}] and out["turn"]["model_unloaded"] is True
+    last_chat = max(i for i, (p, _) in enumerate(server.requests) if p == "/api/chat")
+    assert next(i for i, (p, _) in enumerate(server.requests) if p == "/api/generate") > last_chat
+
+
+def test_a_failed_unload_does_not_change_the_outcome(server, engine_root, tmp_path):
+    server.tool_script = {"calls": [raw()]}
+    rig = Rig(server, engine_root, tmp_path)
+
+    def adapter():
+        a = OllamaAdapter(server.endpoint, tool_host=rig.box)
+        a.unload = lambda model: False                                        # servidor recusou descarregar
+        return a
+    rig.adapter = adapter
+    out = rig.run(job(executor=local()))
+    assert out["status"] == "SUCCEEDED" and out["turn"]["model_unloaded"] is False
 
 
 @pytest.mark.parametrize("script, status, klass", [

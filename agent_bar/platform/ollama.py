@@ -346,6 +346,16 @@ class OllamaAdapter(ProviderAdapter):
             raise CapabilityUnsupported("model_digest", f"{model_id}: /api/tags sem digest")
         return d
 
+    def unload(self, model_id: str) -> bool:
+        """Descarrega o modelo da VRAM agora (`keep_alive: 0`). Sem isto o Ollama o mantem residente por 5 min depois
+        do ultimo pedido, e o arbitro de GPU (GPU-RESOURCE-SAFETY) segura a lease seguinte ate a VRAM voltar.
+        True = o servidor aceitou; nunca levanta (descarregar e higiene, nao muda o desfecho do job)."""
+        try:
+            self._post("/api/generate", {"model": model_id, "keep_alive": 0})
+            return True
+        except Exception:                                                     # noqa: BLE001 - higiene, nunca quebra o job
+            return False
+
     # ------------------------------------------------------------------------------------------------ sessoes
     def create_session(self, request: SessionRequest) -> dict:
         self._need()
