@@ -344,3 +344,28 @@ def test_typing_in_the_search_filters_the_history(view, tmp_path):
     assert titles == ["cama da suíte"]
     view.history_search.setText("")
     assert view.history_box.count() == 3
+
+
+# ------------------------------------------------------------------------------------ B-06: ajudante de prompts real
+def test_every_helper_template_only_fills_the_box(view):
+    view.input.set_enter_sends(True)
+    actions = view.helper_menu.actions()
+    assert actions, "o ajudante precisa oferecer ao menos um modelo"
+    ids = [a.data() for a in actions]
+    assert len(ids) == len(set(ids))                                         # ids estáveis e únicos
+    for act in actions:
+        view.input.clear()
+        act.trigger()
+        _spin()
+        assert view.input.toPlainText().strip()
+        assert "ajudante" in view.status.text()
+    assert _all_prompts() == []
+    assert not view.busy
+
+
+def test_helper_templates_cite_only_published_fixtures():
+    from agent_bar.cockpit import prompt_helper as PH
+    from agent_bar.platform.sketchup_sample import ALLOWED_FIXTURES
+    build = next(t for t in PH.templates() if t.id == "build-sample")
+    for ref in ALLOWED_FIXTURES:
+        assert ref in build.text

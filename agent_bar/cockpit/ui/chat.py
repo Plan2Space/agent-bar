@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMenu,
     QMessageBox,
     QPushButton,
     QScrollArea,
@@ -32,6 +33,7 @@ from agent_bar.cockpit import acp_mcp
 from agent_bar.cockpit import permission_mode as PM
 from agent_bar.cockpit import profiles as prof
 from agent_bar.cockpit import project_folders as PF
+from agent_bar.cockpit import prompt_helper as PH
 from agent_bar.cockpit import roles as R
 from agent_bar.cockpit.acp import (
     AcpClient,
@@ -397,6 +399,17 @@ class ChatView(QWidget):
         side = QVBoxLayout()
         side.addWidget(self.send_btn)
         side.addWidget(self.enter_box)
+        self.helper_btn = QPushButton("Ajudante")                           # B-06: só propõe texto, nunca envia
+        self.helper_btn.setToolTip("Modelos de pedido. O texto vai para a caixa; você revisa e envia.")
+        self.helper_btn.setAccessibleName("Ajudante de prompts")
+        self.helper_btn.setStyleSheet(BTN_CSS)
+        self.helper_menu = QMenu(self.helper_btn)
+        for t in PH.templates():
+            act = self.helper_menu.addAction(t.label)
+            act.setData(t.id)
+            act.triggered.connect(lambda _c=False, text=t.text: self.propose_text(text, "ajudante de prompts"))
+        self.helper_btn.setMenu(self.helper_menu)
+        side.addWidget(self.helper_btn)
         bottom.addWidget(self.input, 1)
         bottom.addLayout(side)
         self.queue: list[str] = []                                           # B-02: enviados pelo usuário durante um turno
