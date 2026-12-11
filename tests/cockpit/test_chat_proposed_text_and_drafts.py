@@ -239,3 +239,39 @@ def test_switching_conversation_puts_the_queue_back_in_the_box(view):
     view.open_chat(first)
     assert view.input.toPlainText() == "na fila"
     assert not any(p.endswith("na fila") for p in _all_prompts())
+
+
+def test_any_turn_end_other_than_a_clean_one_pauses_the_queue_for_good(view):
+    view.send("primeiro")
+    _spin()
+    view.input.setPlainText("segundo")
+    _enter(view)
+    view._set_busy(False)                                                    # ex.: Parar durante "conectando…"
+    assert view.queue_paused
+    view.send("manual")                                                      # o usuário manda outra coisa à mão
+    _spin()
+    view._finish_turn("end_turn", None)
+    _spin()
+    assert not any(p.endswith("segundo") for p in _all_prompts())           # a fila pausada não sai sozinha
+    assert view.queue == ["segundo"]
+
+
+def test_a_queued_item_is_kept_when_the_agent_cannot_receive_it(view):
+    view.send("primeiro")
+    _spin()
+    view.input.setPlainText("segundo")
+    _enter(view)
+    view.no_safe_mode = True
+    view._finish_turn("end_turn", None)
+    _spin()
+    assert view.queue == ["segundo"] and view.queue_paused
+
+
+def test_a_failed_queued_send_goes_back_to_the_queue_when_the_box_is_busy(view):
+    view.queue = ["da fila"]
+    view.send_next_queued()
+    _spin()
+    view.input.setPlainText("rascunho do usuário")
+    view._finish_turn(None, RuntimeError("falhou"))
+    assert view.input.toPlainText() == "rascunho do usuário"
+    assert view.queue[0] == "da fila" and view.queue_paused

@@ -393,6 +393,7 @@ class ChatView(QWidget):
         bottom.addLayout(side)
         self.queue: list[str] = []                                           # B-02: enviados pelo usuário durante um turno
         self.queue_paused = False                                            # erro ou Parar: a fila espera um clique
+        self._draft_origin_queue = False
         self.queue_box = QFrame()
         self.queue_box.setAccessibleName("Mensagens na fila")
         self.queue_box.setStyleSheet("QFrame{background:#1e1e23;border:1px solid #3a3a44;border-radius:6px}")
@@ -455,6 +456,8 @@ class ChatView(QWidget):
             QTimer.singleShot(0, self.scroll, self._scroll_to_end)
 
     def _set_busy(self, busy: bool) -> None:
+        if self.busy and not busy and getattr(self, "queue", None):           # B-02: todo fim de turno pausa a fila;
+            self.queue_paused = True                                         # só um end_turn limpo a libera (_finish_turn)
         self.busy = busy
         if not busy and self._phase:                                         # falhou antes do turno (ex.: conexão)
             self._phase = ""
@@ -702,6 +705,7 @@ class ChatView(QWidget):
         if self._refuse_execution_in_conversation(text):
             return
         self._draft = text                                                   # volta para a caixa se o envio falhar
+        self._draft_origin_queue = getattr(self, "_draft_from_queue", False)
         if from_box:
             self.input.clear()
             self.chat.draft = ""                                             # B-01: enviado deixa de ser rascunho
@@ -992,14 +996,27 @@ class ChatView(QWidget):
             self.queue_paused = False
         self._render_queue()
 
+    def _send_next_if_running(self) -> None:
+        if not self.queue_paused:                                            # algo pausou entre o fim do turno e agora
+            self.send_next_queued()
+
     def send_next_queued(self) -> None:
         """O próximo da fila. Automático só ao fim de um turno bem-sucedido; depois de erro ou Parar, só por clique."""
         if self.busy or not self.queue:
             return
+        if self.no_safe_mode:                                                # o envio seria recusado: o item fica
+            self.queue_paused = True
+            self._render_queue()
+            self.status.setText("fila pausada: este agente não anuncia um modo que peça permissão")
+            return
         self.queue_paused = False
         text = self.queue.pop(0)
         self._render_queue()
-        self.send(text, from_box=False)
+        self._draft_from_queue = True
+        try:
+            self.send(text, from_box=False)
+        finally:
+            self._draft_from_queue = False
 
     def _render_queue(self) -> None:
         while self.queue_lay.count():
@@ -1049,6 +1066,11 @@ class ChatView(QWidget):
         self._render_queue()
 
     def _restore_draft(self) -> None:
+        if self._draft and self._draft_origin_queue and self.input.toPlainText().strip():
+            self.queue.insert(0, self._draft)                                # a caixa está ocupada: volta para a fila
+            self.queue_paused = True
+            self._render_queue()
+            return
         if self._draft and not self.input.toPlainText().strip():
             self.input.setPlainText(self._draft)
             cursor = self.input.textCursor()
@@ -1063,6 +1085,7 @@ class ChatView(QWidget):
             log.warning("preferencia do Enter nao foi salva")
 
     def _finish_turn(self, stop_reason: str | None, exc: BaseException | None) -> None:
+        queue_was_running = bool(self.queue) and not self.queue_paused       # antes do _set_busy(False) pausar
         self._stop_wait()
         if self._turn_thought:
             self.chat.add("thought", "".join(self._turn_thought))
@@ -1092,8 +1115,9 @@ class ChatView(QWidget):
             self.status.setText(f"pronto · {stop_reason}")
         self._notify_turn(stop_reason, exc)
         if self.queue:                                                       # B-02
-            if exc is None and stop_reason == "end_turn" and not self.queue_paused:
-                QTimer.singleShot(0, self.send_next_queued)
+            if exc is None and stop_reason == "end_turn" and queue_was_running:
+                self.queue_paused = False
+                QTimer.singleShot(0, self._send_next_if_running)
             else:
                 self.queue_paused = True
                 self._render_queue()
