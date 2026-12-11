@@ -73,6 +73,9 @@ flowchart TD
 
 ## Codex (`collect_codex`)
 
+> **Aposentado em 2026-12-11 ([ADR 0015](../adr/0015-codex-aposentado.md)).** `collect_codex` saiu do código; a barra não
+> coleta nem mostra o Codex. Esta seção descreve o comportamento até essa data.
+
 **Entradas:** registro `codex/last_review.json`, processos, raízes (executor **e** laço de revisão), CLI instalada?, login.
 
 Processo "Codex": nome `codex`/`codex.exe`, ou `node` cuja linha de comando casa o *wrapper* do Codex. **Trabalho** = linha de comando com `exec` ou `review` (o app Codex aberto, `app-server`, **não** conta como trabalho).

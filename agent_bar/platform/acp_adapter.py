@@ -182,7 +182,9 @@ class AcpAdapter(ProviderAdapter):
             info = client.connect().result(timeout)
         except (AcpError, OSError, cf.TimeoutError) as exc:
             client.close()
-            raise ProviderUnavailable(f"o agente nao iniciou: {getattr(exc, 'code', type(exc).__name__)}") from None
+            code = getattr(exc, "code", type(exc).__name__)
+            why = f": {exc.message}" if code == "RETIRED" else ""                # motivo nosso (retired.py), sem dado do agente
+            raise ProviderUnavailable(f"o agente nao iniciou: {code}{why}") from None
         if info.get("safe_mode") is False:
             client.close()
             raise ProviderUnavailable("o agente nao anuncia um modo que peca permissao")

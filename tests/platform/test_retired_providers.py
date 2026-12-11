@@ -80,3 +80,13 @@ def test_an_old_governance_run_by_codex_still_projects(tmp_path):
     store.run_started(task_id, "codex", ["codex", "review"], gov, 4321, out, gov / "missing.stderr.log")
     o = collect_observation(db_path=gov / "event_store.db", now=1_800_000_010.0)
     assert o.source == "lido" and "old codex review" in o.terminal
+
+
+def test_the_platform_adapter_keeps_the_retirement_reason(tmp_path):
+    from agent_bar.platform.acp_adapter import AcpAdapter
+    from agent_bar.platform.adapter import ProviderUnavailable
+    exe = tmp_path / "codex-acp.cmd"
+    exe.write_text("@echo off\n", encoding="utf-8")
+    with pytest.raises(ProviderUnavailable) as ei:
+        AcpAdapter([str(exe)], tmp_path, provider_id="codex-acp", display_name="Codex (ACP)").connect(timeout=T)
+    assert "RETIRED" in str(ei.value) and "ADR 0015" in str(ei.value)
