@@ -77,7 +77,7 @@ def test_f_failures_and_recovery(tmp_path):
     v = _views(s)
     assert v["Rate limit"].state is Activity.RATE_LIMITED and v["Sem recurso"].state is Activity.FAILED
     assert v["Heartbeat perdido"].heartbeat_age_s == 900.0                      # o card rebaixa para vencido
-    assert v["Recuperada"].state is Activity.RUNNING and s.activity["Ollama"].state is Activity.STALE
+    assert v["Recuperada"].state is Activity.RUNNING
     assert s.gpu.age_s(100.0) == 60.0                                           # telemetria vencida (> 6 s)
     parts, tips = strip_parts(s.queues)
     assert "DLQ 2" in parts and "GPU fila —" in parts and "indisponível" in tips[-1]

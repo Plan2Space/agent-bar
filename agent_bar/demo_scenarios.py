@@ -221,8 +221,7 @@ def scenario_f(now: dt.datetime, now_s: float, _tmp: Path) -> Snapshot:
                            current_task="retomada após falha (DEMONSTRAÇÃO)", current_stage="tentativa 2 de 3"),
     }
     act = {"Claude": AgentActivity(Activity.RATE_LIMITED, running=1, waiting=1, at=t, lines=["DEMONSTRAÇÃO"]),
-           "GitHub": AgentActivity(Activity.FAILED, at=t, lines=["DEMONSTRAÇÃO: limite de API"]),
-           "Ollama": AgentActivity(Activity.STALE, at=t - 900, lines=["DEMONSTRAÇÃO: leitura vencida"])}
+           "GitHub": AgentActivity(Activity.FAILED, at=t, lines=["DEMONSTRAÇÃO: limite de API"])}
     q = QueueView(DEMO, "DEMONSTRAÇÃO", 3, 1, 2, 1, {"available": False, "reason": "árbitro sem resposta (DEMONSTRAÇÃO)"})
     return _snap(now, "F", obs=_obs("F", PENDING=3, RUNNING=1, DLQ=2), activity=act, heartbeats=hbs,
                  host=_host(now_s, 30.0, 17000.0), gpu=_gpu(now_s, 58.0, 3000.0, taken_ago=60.0), queues=q,
