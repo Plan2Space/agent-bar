@@ -11,6 +11,8 @@ uma com o seu agente, num so lugar.
 """
 from __future__ import annotations
 
+import json
+import logging
 from collections.abc import Callable
 from pathlib import Path
 
@@ -29,17 +31,21 @@ from agent_bar.cockpit import profiles as prof
 from agent_bar.cockpit.agent_registry import AgentRegistry
 from agent_bar.cockpit.permission_broker import PermissionBroker
 from agent_bar.cockpit.permission_inbox import PermissionInbox
-from agent_bar.cockpit.store import data_dir
+from agent_bar.cockpit.store import atomic_write_json, data_dir
 from agent_bar.cockpit.ui.chat import ChatView
 from agent_bar.platform.proc import same_process
 from agent_bar.platform.sessions import DEFAULT_LIMIT, DEFAULT_LIMITS, limits_from_env
+
+log = logging.getLogger("agent_bar.cockpit.chat_sessions")
+OPEN_TABS_NAME = "open-sessions.json"                                        # B-04: abas que voltam ao reabrir
 
 PROFILE_PROVIDER = {"claude": "claude-acp", "ollama": "ollama", "demo": "demo"}
 
 
 class ChatSessions(QWidget):
     def __init__(self, make_view: Callable[..., ChatView] = ChatView, *, inbox: PermissionInbox | None = None,
-                 limits: dict[str, int] | None = None, registry: AgentRegistry | None = None, **view_kwargs) -> None:
+                 limits: dict[str, int] | None = None, registry: AgentRegistry | None = None,
+                 tabs_path: Path | None = None, **view_kwargs) -> None:
         super().__init__()
         self.make_view = make_view
         self.view_kwargs = view_kwargs
@@ -84,7 +90,9 @@ class ChatSessions(QWidget):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._tick)
         self.timer.start(1000)
-        self.add_session()
+        self.tabs_path = tabs_path or data_dir() / OPEN_TABS_NAME
+        if not self.restore_sessions():
+            self.add_session()
 
     # ------------------------------------------------------------------------------------------------ abas
     def current(self) -> ChatView:
@@ -100,7 +108,46 @@ class ChatSessions(QWidget):
         self.tabs.setCurrentIndex(idx)
         return view
 
-    def close_session(self, index: int) -> None:
+    # ---------------------------------------------------------------------------------------- abas persistentes (B-04)
+    def _saved_tabs(self) -> list[str]:
+        try:
+            data = json.loads(self.tabs_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        ids = data.get("chats") if isinstance(data, dict) else None
+        return [str(i) for i in ids if isinstance(i, str)] if isinstance(ids, list) else []
+
+    def restore_sessions(self) -> int:
+        """Reabre as conversas que estavam em abas, na mesma ordem. Nenhum agente sobe aqui: a conexão acontece no 1º envio
+        (ou em "Nova conversa"). Conversa apagada ou ilegível é pulada, não derruba as outras."""
+        restored = 0
+        for chat_id in self._saved_tabs():
+            view = None
+            try:
+                view = self.add_session()
+                view.open_chat(chat_id, connect=False)
+                restored += 1
+            except (OSError, ValueError, TypeError):
+                log.warning("aba %s nao foi reaberta", chat_id)
+                if view is not None:
+                    self.close_session(self.tabs.indexOf(view), keep_one=False)
+        if restored:
+            self.tabs.setCurrentIndex(0)
+        return restored
+
+    def save_tabs(self) -> None:
+        """Só conversas que existem em disco (com mensagem ou rascunho): aba vazia não vira aba fantasma."""
+        ids = []
+        for i in range(self.tabs.count()):
+            view = self.tabs.widget(i)
+            if isinstance(view, ChatView) and view.store.path(view.chat.id).exists():
+                ids.append(view.chat.id)
+        try:
+            atomic_write_json(self.tabs_path, {"chats": ids})
+        except OSError:
+            log.warning("abas abertas nao foram salvas")
+
+    def close_session(self, index: int, keep_one: bool = True) -> None:
         view = self.tabs.widget(index)
         if not isinstance(view, ChatView):
             return
@@ -108,7 +155,7 @@ class ChatSessions(QWidget):
         self.views.remove(view)
         view.shutdown()                                                      # encerra o agente dela (obrigatorio)
         view.deleteLater()
-        if not self.views:                                                   # sempre ha uma conversa aberta
+        if not self.views and keep_one:                                      # sempre ha uma conversa aberta
             self.add_session()
 
     def live_count(self, profile_key: str, exclude: ChatView | None = None) -> int:
@@ -193,7 +240,8 @@ class ChatSessions(QWidget):
         agente encontrar o banco fechado (#75)."""
         self.timer.stop()
         for v in list(self.views):
-            v.shutdown()
+            v.shutdown()                                                     # salva o rascunho de cada aba (B-01)
+        self.save_tabs()
         self.registry.record([])                                             # saida limpa: nenhum agente desta execucao
         self.broker.cancel_all("o Studio foi fechado")
         if close_store:

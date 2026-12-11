@@ -1407,12 +1407,18 @@ class ChatView(QWidget):
         if cid:
             self.open_chat(str(cid))
 
-    def open_chat(self, chat_id: str) -> None:
+    def open_chat(self, chat_id: str, connect: bool = True) -> None:
+        """`connect=False` (abas reabertas, B-04): mostra a conversa e o agente dela sem subir processo; conecta no envio."""
         self._stash_draft()
         self._drop_client()
         self._set_busy(False)
         self.chat = self.store.load(chat_id)
         self._show_draft()
+        j = self.agent_box.findData(self.chat.agent) if self.chat.agent else -1
+        if j >= 0 and j != self.agent_box.currentIndex():                    # o agente da conversa, sem reiniciar nada
+            self.agent_box.blockSignals(True)
+            self.agent_box.setCurrentIndex(j)
+            self.agent_box.blockSignals(False)
         self._clear_transcript()
         self.empty.setVisible(False)
         self.render_messages(self.chat.messages)
@@ -1423,7 +1429,10 @@ class ChatView(QWidget):
         if i >= 0:
             self.workspace_box.setCurrentIndex(i)
         self._refresh_history()
-        self.ensure_client()
+        if connect:
+            self.ensure_client()
+        else:
+            self.status.setText("conversa reaberta · o agente conecta quando você enviar")
 
     def render_messages(self, messages: list[dict]) -> None:
         for m in messages:

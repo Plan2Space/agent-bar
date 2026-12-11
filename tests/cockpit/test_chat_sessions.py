@@ -215,3 +215,61 @@ def test_the_registry_follows_live_agents_and_is_cleared_on_a_clean_exit(tmp_pat
     s.shutdown()
     assert json.loads(path.read_text(encoding="utf-8"))["agents"] == []
     s.deleteLater()
+
+
+# ------------------------------------------------------------------------------------- B-04: abas voltam ao reabrir
+def _make(tmp_path, factory=None):
+    kw = {"client_factory": factory} if factory is not None else {}
+    return ChatSessions(store=ChatStore(tmp_path / "data"),
+                        profiles_fn=lambda: [AgentProfile("stub", "Stub", (sys.executable, STUB))],
+                        workspaces_fn=lambda: [tmp_path / "ws"], limits={"stub": 2}, **kw)
+
+
+def _close(s):
+    s.shutdown()
+    s.deleteLater()
+    from PySide6.QtCore import QCoreApplication, QEvent
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_tabs_come_back_in_order_with_their_drafts_and_no_agent_starts(tmp_path):
+    os.environ["AGENT_BAR_COCKPIT_DATA"] = str(tmp_path / "data")
+    (tmp_path / "ws").mkdir()
+    first = _make(tmp_path)
+    first.current().input.setPlainText("rascunho A")
+    b = first.add_session()
+    b.input.setPlainText("rascunho B")
+    first.add_session()                                                      # aba vazia: não volta
+    ids = [first.views[0].chat.id, b.chat.id]
+    _close(first)
+
+    made = []
+
+    def factory(*a, **kw):                                                   # qualquer agente subindo é falha
+        made.append(a)
+        raise AssertionError("nenhum agente pode subir ao reabrir abas")
+    again = _make(tmp_path, factory)
+    try:
+        assert [v.chat.id for v in again.views] == ids
+        assert [v.input.toPlainText() for v in again.views] == ["rascunho A", "rascunho B"]
+        assert made == [] and all(v.client is None for v in again.views)
+    finally:
+        _close(again)
+
+
+def test_a_deleted_conversation_does_not_break_the_others(tmp_path):
+    os.environ["AGENT_BAR_COCKPIT_DATA"] = str(tmp_path / "data")
+    (tmp_path / "ws").mkdir()
+    first = _make(tmp_path)
+    first.current().input.setPlainText("fica")
+    keep = first.current().chat.id
+    gone = first.add_session()
+    gone.input.setPlainText("some")
+    gone_id = gone.chat.id
+    _close(first)
+    (tmp_path / "data" / "chats" / f"{gone_id}.json").unlink()
+    again = _make(tmp_path)
+    try:
+        assert [v.chat.id for v in again.views] == [keep]
+    finally:
+        _close(again)
