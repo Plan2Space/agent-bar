@@ -304,15 +304,16 @@ def test_a_long_step_is_shortened_on_the_bar_and_whole_in_the_tooltip():
     assert len(f.step) <= 30 and f.step.endswith("…") and long in f.tooltip
 
 
-@pytest.mark.parametrize("running, stopped", [("Ollama", "Codex"), ("Codex", "Ollama")])
-def test_the_stopped_local_agent_leaves_before_the_running_one(gui, monkeypatch, tmp_path, running, stopped):  # noqa: F811
+@pytest.mark.parametrize("state", [Activity.RUNNING, Activity.IDLE])
+def test_the_local_agent_leaves_when_one_pixel_is_missing(gui, monkeypatch, tmp_path, state):  # noqa: F811
+    """Com o Codex aposentado (ADR 0015) o Ollama e o unico agente local; a ordem "parado sai antes" segue no codigo."""
     bar, app, _ = gui
     _narrow(bar, app, monkeypatch, 3840, tmp_path)
-    bar._local_live.update({running: True, stopped: True})
-    bar._agent_state.update({running: Activity.RUNNING, stopped: Activity.IDLE})
+    bar._local_live.update({"Ollama": True})
+    bar._agent_state.update({"Ollama": state})
     bar._apply_group_visibility()
-    bar._shed_agent_boxes(bar._needed_width() - 1)                                    # falta 1 px: sai exatamente um
-    assert bar._shed_agents == {stopped}
+    bar._shed_agent_boxes(bar._needed_width() - 1)                                    # falta 1 px: sai o unico
+    assert bar._shed_agents == {"Ollama"}
 
 
 def _steady(bar) -> set[str]:
@@ -439,15 +440,15 @@ def test_widening_the_screen_at_once_clears_the_mark(gui, monkeypatch, tmp_path)
 def test_a_hidden_agents_group_is_not_counted_as_omitted_for_lack_of_room(gui, monkeypatch, tmp_path):  # noqa: F811
     bar, app, _ = gui
     _narrow(bar, app, monkeypatch, 3840, tmp_path)
-    bar._local_live.update({"Ollama": True, "Codex": True})
-    bar._shed_agents = {"Ollama", "Codex"}
+    bar._local_live.update({"Ollama": True})
+    bar._shed_agents = {"Ollama"}
     bar._apply_group_visibility()
     assert "Ollama" in bar.shed_more.toolTip()
     prefs = bar._prefs()
     prefs.show["agents"] = False
     monkeypatch.setattr(bar, "_prefs", lambda: prefs)
     bar._apply_group_visibility()
-    assert "Ollama" not in bar.shed_more.toolTip() and "Codex" not in bar.shed_more.toolTip()
+    assert "Ollama" not in bar.shed_more.toolTip()
 
 
 @pytest.mark.parametrize("pref, never", [("sessions", {"resumo de sessões", "sessões"}), ("executors", {"executores", "progresso do workflow"}),

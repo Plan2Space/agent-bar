@@ -64,8 +64,6 @@ from agent_bar.bar_widgets import ResourceStack, WorkflowBlock, brand_cube, feat
 from agent_bar.cockpit.ui.mission import SessionChip, TitleIcon, glyph_icon
 from agent_bar.cockpit.ui.theme import catalog
 from agent_bar.cockpit.ui.theme.drawing import (
-    LOGO_CODEX_INK,
-    LOGO_CODEX_PLATE,
     LOGO_OLLAMA_EAR,
     LOGO_OLLAMA_FACE,
 )
@@ -97,7 +95,7 @@ BTN_CSS = ("QPushButton{background:#2a2a30;color:#ddd;border:0;border-radius:6px
            "QPushButton:hover{background:#3a3a44}QPushButton:disabled{color:#666}")
 
 
-AGENT_COLOR = {"Claude": "#d97757", "GitHub": "#e6e6e6", "Ollama": "steelblue", "Codex": "mediumpurple"}
+AGENT_COLOR = {"Claude": "#d97757", "GitHub": "#e6e6e6", "Ollama": "steelblue"}
 BAR_W = 640
 BAR_H = 78                                                                       # cabem 5 linhas de recursos empilhados
 BAR_PAD_V = 4                                                                    # folga de cima e de baixo: em Segoe UI as 5 linhas pedem 70
@@ -185,21 +183,9 @@ def _logo_ollama(p: QPainter, size: float, phase: int, color: str) -> None:     
     p.drawEllipse(QRectF(size * 0.465, size * 0.64, size * 0.07, size * 0.05))
 
 
-def _logo_codex(p: QPainter, size: float, phase: int, color: str) -> None:
-    """Terminal com prompt ">_": o Codex CLI não tem ícone de executável; o desenho diz o que ele é."""
-    p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(QColor(LOGO_CODEX_PLATE))
-    p.drawRoundedRect(QRectF(0, size * 0.08, size, size * 0.84), size * 0.22, size * 0.22)
-    p.setPen(_pen(LOGO_CODEX_INK, size * 0.11))
-    p.drawLine(QPointF(size * 0.26, size * 0.34), QPointF(size * 0.46, size * 0.50))
-    p.drawLine(QPointF(size * 0.46, size * 0.50), QPointF(size * 0.26, size * 0.66))
-    if phase % 8 < 5:                                                             # cursor piscando só enquanto trabalha
-        p.drawLine(QPointF(size * 0.54, size * 0.68), QPointF(size * 0.76, size * 0.68))
-
-
-LOGO_PAINTERS = {"Claude": _logo_claude, "GitHub": _logo_orbit, "Ollama": _logo_ollama, "Codex": _logo_codex}
-LOCAL_EXE = {"Ollama": lambda: Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama" / "ollama app.exe"}   # Codex: shim npm sem icone
-LOCAL_AGENTS = ("Ollama", "Codex")
+LOGO_PAINTERS = {"Claude": _logo_claude, "GitHub": _logo_orbit, "Ollama": _logo_ollama}
+LOCAL_EXE = {"Ollama": lambda: Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama" / "ollama app.exe"}
+LOCAL_AGENTS = ("Ollama",)                                                       # Codex aposentado em 2026-12-11 (ADR 0015)
 
 
 STALE_S = 120.0                                                                  # leitura de atividade mais velha que isso = STALE
@@ -1135,7 +1121,7 @@ class Bar(QWidget):
         self.agent_boxes: dict[str, QWidget] = {}
         self.sublabels: dict[str, QLabel] = {}
         self._agent_state: dict[str, Activity] = {}                              # para o corte de largura: o parado cede primeiro
-        self._local_live: dict[str, bool] = {}                                   # Ollama/Codex: conexao real vista no ultimo snapshot
+        self._local_live: dict[str, bool] = {}                                   # agentes locais: conexao real vista no ultimo snapshot
         for name in ("Claude", "GitHub", *LOCAL_AGENTS):
             icon = StatusIcon(name)
             lb = QLabel(name)

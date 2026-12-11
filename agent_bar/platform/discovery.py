@@ -3,6 +3,7 @@
 Executavel: `shutil.which` (mesma resolucao do `where.exe`/`Get-Command`, com PATHEXT: acha o shim `.cmd` do npm).
 HTTP local: so o endpoint configurado (OLLAMA_HOST ou o padrao `127.0.0.1:11434`); quem toca a rede e o health check.
 Ausente nao some da lista: aparece como `NOT_FOUND`, com o motivo, para a UI explicar em vez de esconder.
+Provedor APOSENTADO (`retired.py`, ADR 0015) nao e candidato: nao e procurado nem listado.
 """
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from agent_bar.platform.contracts import all_capabilities, validate_provider
+from agent_bar.platform.retired import retired_provider
 
 OLLAMA_DEFAULT = "http://127.0.0.1:11434"
 
@@ -31,8 +33,6 @@ class Candidate:
 CANDIDATES: tuple[Candidate, ...] = (
     Candidate("claude-acp", "Claude Code (ACP)", "ACP", "acp", "subscription_cli", executable="claude-agent-acp"),
     Candidate("claude-cli", "Claude Code (CLI)", "CLI", "claude-cli", "subscription_cli", executable="claude"),
-    Candidate("codex-cli", "Codex (CLI)", "CLI", "codex-cli", "subscription_cli", executable="codex"),
-    Candidate("codex-acp", "Codex (ACP)", "ACP", "acp", "subscription_cli", executable="codex-acp"),
     Candidate("ollama", "Ollama (local)", "LOCAL_HTTP", "ollama", "local",
               endpoint_env="OLLAMA_HOST", endpoint_default=OLLAMA_DEFAULT),
 )
@@ -54,6 +54,8 @@ def discover(which: Callable[[str], str | None] = shutil.which, env: Mapping[str
     env = os.environ if env is None else env
     out = []
     for c in candidates:
+        if retired_provider(c.provider_id):                                  # aposentado: fora da descoberta, mesmo se passado
+            continue
         path = which(c.executable) if c.executable else None
         if c.executable:
             status = "DISCONNECTED" if path else "NOT_FOUND"

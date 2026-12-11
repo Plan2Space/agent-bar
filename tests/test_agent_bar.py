@@ -134,7 +134,7 @@ def test_gui_is_frameless_topmost_with_claude_and_github_and_a_cockpit_button(tm
         assert f & Qt.WindowType.FramelessWindowHint and f & Qt.WindowType.WindowStaysOnTopHint
         assert (bar.width(), bar.height()) == (max(w.BAR_W, bar.layout().sizeHint().width()),
                                                max(w.BAR_H, bar.layout().minimumSize().height()))   # a fonte decide
-        assert set(bar.labels) == {"Claude", "GitHub", "Ollama", "Codex"} and set(w.LOGO_PAINTERS) == set(bar.labels)
+        assert set(bar.labels) == {"Claude", "GitHub", "Ollama"} and set(w.LOGO_PAINTERS) == set(bar.labels)
         assert bar.cockpit_btn.text() == "Cockpit" and not hasattr(bar, "play") and not hasattr(bar, "step_process")
     finally:
         w.screen_bounds = saved

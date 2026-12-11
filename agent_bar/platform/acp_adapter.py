@@ -1,4 +1,4 @@
-"""acp_adapter.py — agente ACP (Claude via claude-agent-acp, Codex via codex-acp) como `ProviderAdapter` da F1.
+"""acp_adapter.py — agente ACP (Claude via claude-agent-acp; o codex-acp foi aposentado e recusa, ADR 0015) como `ProviderAdapter` da F1.
 
 Reaproveita o `AcpClient` do cockpit (ambiente isolado, Job Object, encerramento so do que iniciou). UM processo de
 agente por adaptador e varias sessoes nele (`session/new` com `sessionId` explicito), como os editores ACP fazem:

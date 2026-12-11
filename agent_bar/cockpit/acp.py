@@ -28,6 +28,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from agent_bar.platform.retired import retired_executable
+
 log = logging.getLogger("agent_bar.cockpit.acp")
 
 PROTOCOL_VERSION = 1
@@ -38,7 +40,7 @@ CLOSE_GRACE_S = 4.0
 
 
 class AcpError(Exception):
-    """Falha tipada do cliente. `code` e um destes: ACP_DOWN, TIMEOUT, NOT_FOUND, RPC, CLOSED."""
+    """Falha tipada do cliente. `code` e um destes: ACP_DOWN, TIMEOUT, NOT_FOUND, RPC, CLOSED, RETIRED."""
 
     def __init__(self, code: str, message: str, data: Any = None, rpc_code: int | None = None):
         super().__init__(f"{code}: {message}")
@@ -49,8 +51,10 @@ class AcpError(Exception):
 
 
 def classify(exc: BaseException) -> str:
-    """Rotulo curto para o banner da UI (R19): auth | not_found | timeout | acp_down | error."""
+    """Rotulo curto para o banner da UI (R19): auth | not_found | timeout | acp_down | retired | error."""
     if isinstance(exc, AcpError):
+        if exc.code == "RETIRED":
+            return "retired"
         if exc.code == "NOT_FOUND":
             return "not_found"
         if exc.code == "TIMEOUT":
@@ -499,6 +503,9 @@ class AcpClient:
 
     def _resolve_argv(self) -> list[str]:
         exe = self.argv[0]
+        gone = retired_executable(exe)                                       # ADR 0015: recusa com o motivo, antes de procurar
+        if gone is not None:
+            raise AcpError("RETIRED", gone.reason, data={"agent": gone.family, "since": gone.since})
         found = exe if Path(exe).is_file() else shutil.which(exe, path=self.env.get("PATH") or self.env.get("Path"))
         if not found:
             raise AcpError("NOT_FOUND", f"executavel do agente nao encontrado: {exe}")

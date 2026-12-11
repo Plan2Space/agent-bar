@@ -9,7 +9,7 @@ heartbeats seguem `session_heartbeat/1.0`.
 | Cenário | O que mostra |
 |---|---|
 | A | Ociosa |
-| B | Engenharia paralela: Claude multi-sessão, Codex revisando, testes, GitHub |
+| B | Engenharia paralela: Claude multi-sessão, revisão local no Ollama, testes, GitHub |
 | C | Espera por recurso: SketchUp ocupado, outros esperando com motivo e tempo |
 | D | Layout Customization: Claude, Ollama, solver, Quality Harness (workflow marcado DEMONSTRAÇÃO, MC-R15) |
 | E | Render V-Ray com progresso real por câmera |
@@ -76,17 +76,16 @@ def _gpu(now_s: float, temp: float, vram: float, *, taken_ago: float = 0.0, hold
                    holder=holder, waiters=waiters)
 
 
-def _agents(level_gh: Level = Level.GREEN) -> tuple[AgentStatus, AgentStatus, AgentStatus, AgentStatus]:
+def _agents(level_gh: Level = Level.GREEN) -> tuple[AgentStatus, AgentStatus, AgentStatus]:
     return (AgentStatus("Claude", Level.GREEN, "Conectado", "DEMONSTRAÇÃO"),
             AgentStatus("GitHub", level_gh, "Conectado" if level_gh is Level.GREEN else "Limite de API", "DEMONSTRAÇÃO"),
-            AgentStatus("Ollama", Level.GREEN, "Conectado", "DEMONSTRAÇÃO"),
-            AgentStatus("Codex", Level.YELLOW, "Sessao viva", "DEMONSTRAÇÃO"))
+            AgentStatus("Ollama", Level.GREEN, "Conectado", "DEMONSTRAÇÃO"))
 
 
 def _snap(now: dt.datetime, key: str, *, obs: Observation, activity: dict, heartbeats: dict, locks=(), engines=(),
           host=None, gpu=None, queues=None, runs=None, gh_level: Level = Level.GREEN) -> Snapshot:
-    claude, github, ollama, codex = _agents(gh_level)
-    return Snapshot(at=now.isoformat(), claude=claude, github=github, observation=obs, ollama=ollama, codex=codex,
+    claude, github, ollama = _agents(gh_level)
+    return Snapshot(at=now.isoformat(), claude=claude, github=github, observation=obs, ollama=ollama,
                     p2s=P2SView(root=f"DEMONSTRAÇÃO {key}", locks=list(locks)), activity=activity,
                     heartbeats=heartbeats, engines=list(engines), host=host, gpu=gpu, queues=queues,
                     runs=runs or RunsView("sem_fonte", "DEMONSTRAÇÃO: sem execuções do motor"))
@@ -94,7 +93,7 @@ def _snap(now: dt.datetime, key: str, *, obs: Observation, activity: dict, heart
 
 def scenario_a(now: dt.datetime, now_s: float, _tmp: Path) -> Snapshot:
     idle = AgentActivity(Activity.IDLE, at=now.timestamp(), lines=["DEMONSTRAÇÃO"])
-    return _snap(now, "A", obs=_obs("A", DONE=12), activity={"Claude": idle, "GitHub": idle, "Ollama": idle, "Codex": idle},
+    return _snap(now, "A", obs=_obs("A", DONE=12), activity={"Claude": idle, "GitHub": idle, "Ollama": idle},
                  heartbeats={}, host=_host(now_s, 6.0, 9000.0), gpu=_gpu(now_s, 41.0, 900.0),
                  queues=QueueView(DEMO, "DEMONSTRAÇÃO", 0, 0, 0, 0, {"available": True, "lease": None, "hold": None,
                                                                      "waiters": [], "oom_cool_off": []}))
@@ -107,7 +106,7 @@ def scenario_b(now: dt.datetime, now_s: float, _tmp: Path) -> Snapshot:
                           current_task="implementar endpoint (DEMONSTRAÇÃO)", current_stage="testes"),
         "demo-b-ui": _hb("demo-b-ui", "UI", Activity.RUNNING, now, started_min=30, agents=["claude"], model="modelo-demo",
                          current_task="ajustar painel (DEMONSTRAÇÃO)"),
-        "demo-b-review": _hb("demo-b-review", "Revisão", Activity.BACKGROUND_RUNNING, now, agents=["codex"],
+        "demo-b-review": _hb("demo-b-review", "Revisão", Activity.BACKGROUND_RUNNING, now, agents=["ollama"],
                              current_task="revisar PR (DEMONSTRAÇÃO)"),
         "demo-b-tests": _hb("demo-b-tests", "Testes", Activity.RUNNING, now, started_min=4, agents=["claude"],
                             current_task="suíte inteira (DEMONSTRAÇÃO)", progress_current=812, progress_total=2210,
@@ -115,8 +114,7 @@ def scenario_b(now: dt.datetime, now_s: float, _tmp: Path) -> Snapshot:
     }
     act = {"Claude": AgentActivity(Activity.RUNNING, running=3, at=t, last_heartbeat=t, lines=["DEMONSTRAÇÃO"]),
            "GitHub": AgentActivity(Activity.RUNNING, running=1, at=t, lines=["DEMONSTRAÇÃO"]),
-           "Codex": AgentActivity(Activity.BACKGROUND_RUNNING, background=1, at=t, lines=["DEMONSTRAÇÃO"]),
-           "Ollama": AgentActivity(Activity.IDLE, at=t, lines=["DEMONSTRAÇÃO"])}
+           "Ollama": AgentActivity(Activity.BACKGROUND_RUNNING, background=1, at=t, lines=["DEMONSTRAÇÃO"])}
     eng = [EngineRun("tests", "Testes Python", 4242, t - 240)]
     return _snap(now, "B", obs=_obs("B", PENDING=2, RUNNING=3, DONE=40), activity=act, heartbeats=hbs, engines=eng,
                  host=_host(now_s, 62.0, 21000.0), gpu=_gpu(now_s, 47.0, 1200.0),
@@ -217,14 +215,14 @@ def scenario_f(now: dt.datetime, now_s: float, _tmp: Path) -> Snapshot:
                            blocked_reason="limite de API do provedor; nova tentativa em 4 min (DEMONSTRAÇÃO)"),
         "demo-f-res": _hb("demo-f-res", "Sem recurso", Activity.FAILED, now, agents=["claude"],
                           blocked_reason="SketchUp indisponível (DEMONSTRAÇÃO)"),
-        "demo-f-lost": _hb("demo-f-lost", "Heartbeat perdido", Activity.RUNNING, now, age_s=900.0, agents=["codex"],
+        "demo-f-lost": _hb("demo-f-lost", "Heartbeat perdido", Activity.RUNNING, now, age_s=900.0, agents=["ollama"],
                            current_task="última notícia há 15 min (DEMONSTRAÇÃO)"),
         "demo-f-back": _hb("demo-f-back", "Recuperada", Activity.RUNNING, now, agents=["claude"],
                            current_task="retomada após falha (DEMONSTRAÇÃO)", current_stage="tentativa 2 de 3"),
     }
     act = {"Claude": AgentActivity(Activity.RATE_LIMITED, running=1, waiting=1, at=t, lines=["DEMONSTRAÇÃO"]),
            "GitHub": AgentActivity(Activity.FAILED, at=t, lines=["DEMONSTRAÇÃO: limite de API"]),
-           "Codex": AgentActivity(Activity.STALE, at=t - 900, lines=["DEMONSTRAÇÃO: leitura vencida"])}
+           "Ollama": AgentActivity(Activity.STALE, at=t - 900, lines=["DEMONSTRAÇÃO: leitura vencida"])}
     q = QueueView(DEMO, "DEMONSTRAÇÃO", 3, 1, 2, 1, {"available": False, "reason": "árbitro sem resposta (DEMONSTRAÇÃO)"})
     return _snap(now, "F", obs=_obs("F", PENDING=3, RUNNING=1, DLQ=2), activity=act, heartbeats=hbs,
                  host=_host(now_s, 30.0, 17000.0), gpu=_gpu(now_s, 58.0, 3000.0, taken_ago=60.0), queues=q,

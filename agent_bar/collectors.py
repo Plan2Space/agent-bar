@@ -195,31 +195,12 @@ def collect_ollama(procs: list[Proc] | None, probe: Callable[[], bool] | None = 
     return AgentStatus("Ollama", Level.GRAY, "Desligado", "servidor local :11434 nao respondeu")
 
 
-def collect_codex(procs: list[Proc] | None, installed: Callable[[], bool] = lambda: bool(shutil.which("codex"))) -> AgentStatus:
-    """Codex CLI. Sem fonte de login: processo vivo = atencao (amarelo), nunca verde; conexao so com prova."""
-    if procs is None:
-        return AgentStatus("Codex", Level.GRAY, "Indisponivel", "tabela de processos nao observavel")
-    live = [p for p in procs if re.fullmatch(r"codex(\.exe)?", p.name, re.I)]
-    if not installed() and not live:
-        return AgentStatus("Codex", Level.GRAY, "Nao instalado", "CLI nao encontrada")
-    if live:
-        return AgentStatus("Codex", Level.YELLOW, "Sessao viva", f"{len(live)} processo(s) codex; login nao verificado")
-    return AgentStatus("Codex", Level.GRAY, "Login nao verificado", "CLI instalada; nenhum processo vivo")
-
-
-def local_activity(ollama: AgentStatus, codex: AgentStatus, procs: list[Proc] | None,
-                   read_ollama: Callable | None = None) -> dict:
-    """Atividade de Ollama/Codex (separada da conexao). Ollama: medida pela CPU do runner (ver `ollama_activity`).
-    Codex vivo sem fonte de atividade = UNKNOWN (nao se sabe o que faz); sem processo = IDLE."""
-    from agent_bar.activity import Activity, AgentActivity
-
+def local_activity(ollama: AgentStatus, procs: list[Proc] | None, read_ollama: Callable | None = None) -> dict:
+    """Atividade dos agentes locais (separada da conexao). Ollama: medida pela CPU do runner (ver `ollama_activity`).
+    O Codex foi aposentado em 2026-12-11 (ADR 0015): nao e mais coletado nem indicado."""
     out = {}
     if ollama.level is Level.GREEN:
         out["Ollama"] = (read_ollama or ollama_activity.read_activity)(procs)
-    if codex.label == "Sessao viva":
-        out["Codex"] = AgentActivity(Activity.UNKNOWN, lines=["processo codex vivo; o que ele faz nao e observavel"])
-    elif codex.level is not Level.GRAY or codex.label == "Login nao verificado":
-        out["Codex"] = AgentActivity(Activity.IDLE, lines=["nenhum processo codex vivo"])
     return out
 
 
@@ -496,7 +477,7 @@ def collect_snapshot(procs_fn=list_processes, gh=run_gh, cache: GithubCache | No
     store = Path(observation.db_path) if observation.db_path else None
     afetch = lambda: _approvals_for(pr_queue, runs, store, memo=approval_memo, gh=gh)  # noqa: E731
     approvals = approval_cache.get("approvals:" + ",".join(f"{a}#{b}" for a, b in refs), afetch) if approval_cache else afetch()
-    ollama, codex = collect_ollama(procs), collect_codex(procs)
+    ollama = collect_ollama(procs)
     from agent_bar import activity as act
 
     c_act = act.claude_activity(claude_projects_dir(), act.claude_background_dir(), p2s=p2s,
@@ -505,6 +486,6 @@ def collect_snapshot(procs_fn=list_processes, gh=run_gh, cache: GithubCache | No
     return Snapshot(at=n.isoformat(), claude=claude, github=github, backlog=counts, backlog_error=board.error,
                     backlog_synced=board.synced, observation=observation, pr_queue=pr_queue, runs=runs, board=board,
                     approvals=approvals, benchmark=benchmark, p2s=p2s,
-                    activity={"Claude": c_act, "GitHub": g_act, **local_activity(ollama, codex, procs)},
-                    engines=act.engine_runs(procs), host=host, ollama=ollama, codex=codex, gpu=gpu, heartbeats=read_heartbeats(store),
+                    activity={"Claude": c_act, "GitHub": g_act, **local_activity(ollama, procs)},
+                    engines=act.engine_runs(procs), host=host, ollama=ollama, gpu=gpu, heartbeats=read_heartbeats(store),
                     queues=queue_view(observation, read_gpu_queue()))

@@ -40,11 +40,11 @@ def test_a_is_idle(tmp_path):
     assert bar_sessions(s.p2s, NOW, s.heartbeats) == ([], 0)
 
 
-def test_b_parallel_engineering_with_codex_reviewing_and_tests(tmp_path):
+def test_b_parallel_engineering_with_a_local_review_and_tests(tmp_path):
     s = D.build("B", tmp_path, NOW, 100.0)
     v = _views(s)
     assert {"API", "UI", "Revisão", "Testes"} <= set(v)
-    assert v["Revisão"].agents == ("codex",) and v["Revisão"].state is Activity.BACKGROUND_RUNNING
+    assert v["Revisão"].agents == ("ollama",) and v["Revisão"].state is Activity.BACKGROUND_RUNNING
     assert v["Testes"].progress is not None                                    # unidade declarada: testes
     assert s.activity["Claude"].running == 3 and [e.kind for e in s.engines] == ["tests"]
 
@@ -77,7 +77,7 @@ def test_f_failures_and_recovery(tmp_path):
     v = _views(s)
     assert v["Rate limit"].state is Activity.RATE_LIMITED and v["Sem recurso"].state is Activity.FAILED
     assert v["Heartbeat perdido"].heartbeat_age_s == 900.0                      # o card rebaixa para vencido
-    assert v["Recuperada"].state is Activity.RUNNING and s.activity["Codex"].state is Activity.STALE
+    assert v["Recuperada"].state is Activity.RUNNING and s.activity["Ollama"].state is Activity.STALE
     assert s.gpu.age_s(100.0) == 60.0                                           # telemetria vencida (> 6 s)
     parts, tips = strip_parts(s.queues)
     assert "DLQ 2" in parts and "GPU fila —" in parts and "indisponível" in tips[-1]

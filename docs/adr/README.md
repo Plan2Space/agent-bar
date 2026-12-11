@@ -20,6 +20,7 @@ Status possíveis: **Aceito** (vale hoje), **Substituído** (há um ADR mais nov
 | [0012](0012-pacote-independente-extraido-do-sketchup-mcp.md) | Pacote independente extraído do `sketchup-mcp` | Aceito |
 | [0013](0013-limite-de-uso-do-revisor-e-atencao-nao-erro.md) | Limite de uso do revisor é atenção (âmbar), não erro | Aceito — **substituída em 2026-11-22** |
 | [0014](0014-chat-inicia-geracao-por-pedido-estruturado.md) | O Chat inicia geração, só por pedido estruturado e política explícita (emenda a 0001 para o fluxo de design) | Proposto |
+| [0015](0015-codex-aposentado.md) | Codex aposentado do escopo operacional: fora da seleção, da descoberta e da barra; lançar recusa com motivo; histórico legível | Aceito |
 
 ## Modelo para novos ADRs
 

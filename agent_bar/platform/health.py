@@ -48,7 +48,7 @@ def _run(argv: Sequence[str], run: Runner) -> tuple[int, str] | None:
                  creationflags=creation_flags())
     except (OSError, subprocess.TimeoutExpired):
         return None
-    parts = []                                                               # o codex escreve o status de login no stderr
+    parts = []                                                               # um CLI pode escrever o status no stderr
     for out in (cp.stdout, cp.stderr):
         out = out or b""
         parts.append(out.decode("utf-8", "replace") if isinstance(out, bytes) else str(out))
@@ -70,21 +70,11 @@ def claude_auth(code: int, out: str) -> str:
     return "AUTHENTICATED" if data["loggedIn"] is True else "AUTH_REQUIRED"
 
 
-def codex_auth(code: int, out: str) -> str:
-    low = out.lower()
-    if "not logged in" in low:
-        return "AUTH_REQUIRED"
-    if code == 0 and "logged in" in low:
-        return "AUTHENTICATED"
-    return "UNKNOWN"
-
-
 AUTH_COMMANDS.update({
     "claude-cli": (("auth", "status"), claude_auth),
-    "codex-cli": (("login", "status"), codex_auth),
 })
 # o adaptador ACP do Claude usa o mesmo login do Claude Code: o status vem do `claude`, nao do adaptador
-AUTH_VIA = {"claude-acp": ("claude-cli", "claude"), "codex-acp": ("codex-cli", "codex")}
+AUTH_VIA = {"claude-acp": ("claude-cli", "claude")}
 
 
 def check_process(provider: dict, run: Runner = subprocess.run, which: Callable[[str], str | None] = shutil.which) -> Health:

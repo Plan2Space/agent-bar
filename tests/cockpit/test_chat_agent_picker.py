@@ -1,7 +1,7 @@
 """Seletor de agente do Chat: só agentes reais e utilizáveis, com nome simples (pedido do Felipe, 2026-11-28).
 
 "Por que não coloca só o Claude, o Ollama e o outro que tiver?" — a lista padrão é "Claude", "Ollama · <modelo>" (um por
-modelo instalado) e "Codex" se estiver configurado. Executor de amostra, demonstração sem LLM e os rótulos de papel
+modelo instalado). O Codex foi aposentado em 2026-12-11 (ADR 0015) e não aparece nem instalado. Executor de amostra, demonstração sem LLM e os rótulos de papel
 ("Executor", "Conversa", "sem ferramenta", "amostra") saem da lista padrão; ficam só no modo avançado
 (AGENT_BAR_COCKPIT_ADVANCED_AGENTS=1). A capacidade de ferramenta do Ollama é decidida por baixo, não pelo usuário.
 """
@@ -41,9 +41,9 @@ def test_the_default_list_is_claude_and_one_ollama_entry_per_installed_model(mac
     assert len(set(keys)) == len(keys)                                        # sem duplicata
 
 
-def test_codex_appears_only_when_it_is_installed(machine):
+def test_retired_codex_is_not_offered_even_when_installed(machine):
     machine.setattr(prof.shutil, "which", lambda exe: f"C:/bin/{exe}.cmd" if exe in ("claude-agent-acp", "codex-acp") else None)
-    assert [p.label for p in prof.profiles()][-1] == "Codex"
+    assert all("codex" not in (p.key + p.label).lower() for p in prof.profiles())
 
 
 def test_ollama_off_means_no_ollama_entry_and_claude_stays_even_when_missing(machine):

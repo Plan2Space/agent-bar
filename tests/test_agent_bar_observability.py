@@ -254,7 +254,7 @@ def test_each_agent_has_its_own_logo_painter_and_the_animation_advances(gui):  #
     from agent_bar.activity import Activity, AgentActivity
     from agent_bar.models import Level
     bar, app, tmp = gui
-    assert set(w.LOGO_PAINTERS) == {"Claude", "GitHub", "Ollama", "Codex"}
+    assert set(w.LOGO_PAINTERS) == {"Claude", "GitHub", "Ollama"}
     icon = bar.icons["Claude"]
     icon.set_state(Level.GREEN, Activity.RUNNING)
     before = icon.phase
@@ -842,15 +842,14 @@ def test_bar_shows_render_progress_from_live_spans_and_hides_it_otherwise(gui, m
     bar.on_snapshot(s)
     assert bar.workflow.text() == ""
 
-def test_ollama_and_codex_icons_show_only_with_real_connection_and_keep_activity_separate(gui):  # noqa: F811
+def test_ollama_icon_shows_only_with_real_connection_and_keep_activity_separate(gui):  # noqa: F811
     from agent_bar.activity import Activity, AgentActivity
     from agent_bar.models import AgentStatus, Level
     bar, app, tmp = gui
     s = snap(tmp)
     s.ollama = AgentStatus("Ollama", Level.GRAY, "Desligado", "servidor local :11434 nao respondeu")
-    s.codex = AgentStatus("Codex", Level.GRAY, "Nao instalado", "CLI nao encontrada")
     bar.on_snapshot(s)
-    assert not bar.agent_boxes["Ollama"].isVisibleTo(bar) and not bar.agent_boxes["Codex"].isVisibleTo(bar)
+    assert not bar.agent_boxes["Ollama"].isVisibleTo(bar) and "Codex" not in bar.agent_boxes
     s.ollama = AgentStatus("Ollama", Level.GREEN, "Conectado", "servidor local :11434 respondeu")
     s.activity = {**s.activity, "Ollama": AgentActivity(Activity.IDLE, lines=["nenhum modelo carregado"])}
     bar.on_snapshot(s)
@@ -1092,11 +1091,11 @@ def test_a_brand_without_its_logo_keeps_its_text_even_when_compact(gui):  # noqa
     assert bar.brand.name.isVisibleTo(bar.brand) and bar.brand.sub.isVisibleTo(bar.brand)
 
 
-def test_ollama_and_codex_have_recognisable_logos_that_paint():
+def test_ollama_has_a_recognisable_logo_that_paints_and_codex_has_none():
     from PySide6.QtGui import QColor, QImage, QPainter
 
     from agent_bar import window as W
-    for name in ("Ollama", "Codex"):
+    for name in ("Ollama",):
         img = QImage(64, 64, QImage.Format.Format_ARGB32)
         img.fill(QColor(0, 0, 0, 0))
         p = QPainter(img)
@@ -1105,7 +1104,7 @@ def test_ollama_and_codex_have_recognisable_logos_that_paint():
         p.end()
         painted = sum(1 for x in range(64) for y in range(64) if img.pixelColor(x, y).alpha() > 0)
         assert painted > 600, (name, painted)                                      # a real glyph, not a monogram dot
-    assert W.LOGO_PAINTERS["Ollama"] is not W.LOGO_PAINTERS["Codex"]
+    assert "Codex" not in W.LOGO_PAINTERS and "Codex" not in W.AGENT_COLOR and "Codex" not in W.LOCAL_AGENTS
 
 
 def test_glyph_icons_carry_one_image_per_screen_scale(gui):  # noqa: F811

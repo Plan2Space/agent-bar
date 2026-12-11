@@ -5,8 +5,8 @@ os nomes `@zed-industries/*` estao depreciados e o `claude-agent-acp` sem escopo
 Enquanto ele nao estiver instalado, o perfil aparece como indisponivel com o motivo.
 
 Seletor do Chat (pedido do Felipe, 2026-11-28): so agentes reais e utilizaveis, com nome simples. "Claude" sempre (se
-faltar, aparece indisponivel com o motivo), "Ollama · <modelo>" um por modelo instalado e "Codex" se o `codex-acp`
-estiver no PATH. Se o modelo anuncia ferramentas e o motor do Studio esta pronto, a entrada do Ollama usa o executor;
+faltar, aparece indisponivel com o motivo) e "Ollama · <modelo>" um por modelo instalado. O Codex foi aposentado em
+2026-12-11 (ADR 0015) e nao e oferecido, mesmo com o `codex-acp` no PATH. Se o modelo anuncia ferramentas e o motor do Studio esta pronto, a entrada do Ollama usa o executor;
 senao conversa. Isso e decidido por baixo (adaptador "ollama-auto"), nao pelo usuario. O executor de amostra e a
 demonstracao sem LLM so aparecem no modo avancado (AGENT_BAR_COCKPIT_ADVANCED_AGENTS=1).
 """
@@ -78,8 +78,6 @@ def profiles() -> list[AgentProfile]:
     out = [AgentProfile("claude", "Claude", real)]
     out += [AgentProfile(f"ollama:{m}", f"Ollama · {m}", ("ollama",), adapter="ollama-auto", model=m)
             for m in _installed_ollama_models()]
-    if shutil.which("codex-acp"):
-        out.append(AgentProfile("codex", "Codex", ("codex-acp",)))
     if advanced_agents():
         out += [AgentProfile("ollama-executor", "Executor local (amostra)", ("ollama",), adapter="ollama-executor",
                              advanced=True),

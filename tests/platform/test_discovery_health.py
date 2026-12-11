@@ -25,13 +25,13 @@ def test_discovery_lists_found_and_missing_providers_without_running_anything():
         calls.append(name)
         return FOUND.get(name)
     got = _by_id(discover(which=which, env={}))
-    assert set(got) == {"claude-acp", "claude-cli", "codex-cli", "codex-acp", "ollama"}
+    assert set(got) == {"claude-acp", "claude-cli", "ollama"}                  # codex-* aposentados (ADR 0015)
     assert got["claude-acp"]["executable_path"] == FOUND["claude-agent-acp"]
     assert got["claude-acp"]["connection_status"] == "DISCONNECTED"
-    assert got["codex-acp"]["connection_status"] == "NOT_FOUND" and "nao encontrado" in got["codex-acp"]["discovery_source"]
+    assert got["claude-cli"]["connection_status"] == "DISCONNECTED"
     assert got["ollama"]["endpoint"] == "http://127.0.0.1:11434" and got["ollama"]["cost_class"] == "local"
     assert got["claude-cli"]["cost_class"] == "subscription_cli"
-    assert sorted(calls) == sorted(["claude-agent-acp", "claude", "codex", "codex-acp"])
+    assert sorted(calls) == sorted(["claude-agent-acp", "claude"])            # aposentado nem e procurado
     for p in got.values():
         validate_provider(p)
         assert p["version"] is None and p["auth_status"] == "UNKNOWN" and p["last_verified_at"] is None
@@ -87,24 +87,22 @@ def test_the_acp_adapter_takes_the_login_status_from_the_claude_cli():
     assert run.calls[1][0][0] == FOUND["claude"]
 
 
-@pytest.mark.parametrize("code,text,expected", [
-    (0, "Logged in using ChatGPT", "AUTHENTICATED"),
-    (1, "Not logged in", "AUTH_REQUIRED"),
-    (2, "???", "UNKNOWN"),
-])
-def test_codex_login_status_is_classified(code, text, expected):
-    run = FakeRun({"--version": (0, "codex-cli 0.164.0"), "login status": (code, text)})
-    got = h.check(_provider("codex-cli"), run=run)
-    assert got.version == "0.164.0" and got.auth_status == expected
+def test_a_retired_provider_is_not_discovered_even_when_passed_as_candidate_and_found():
+    from agent_bar.platform.discovery import Candidate
+    retired = Candidate("codex-acp", "Codex (ACP)", "ACP", "acp", "subscription_cli", executable="codex-acp")
+    got = discover(which=lambda n: f"C:\\npm\\{n}.cmd", env={}, candidates=(retired,))
+    assert got == []
 
 
-def test_codex_login_status_on_stderr_is_read_too():
-    run = FakeRun({"--version": (0, "codex-cli 0.164.0"), "login status": (0, "", "Logged in using ChatGPT")})
-    assert h.check(_provider("codex-cli"), run=run).auth_status == "AUTHENTICATED"
+def test_health_has_no_login_probe_left_for_a_retired_provider():
+    from agent_bar.platform.retired import RETIRED
+    gone = {pid for r in RETIRED for pid in r.provider_ids}
+    assert not gone & set(h.AUTH_COMMANDS) and not gone & set(h.AUTH_VIA) and not hasattr(h, "codex_auth")
 
 
 def test_missing_executable_timeout_and_bad_version_are_explicit_not_hidden():
-    assert h.check(_provider("codex-acp")).connection_status == "NOT_FOUND"
+    missing = _by_id(discover(which=lambda n: None, env={}))["claude-acp"]
+    assert h.check(missing).connection_status == "NOT_FOUND"
     hung = FakeRun({"--version": subprocess.TimeoutExpired("claude", 15)})
     assert h.check(_provider("claude-cli"), run=hung).connection_status == "ERROR"
     broken = FakeRun({"--version": (1, "boom")})
