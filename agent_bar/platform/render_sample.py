@@ -86,11 +86,15 @@ class RenderSampleTool:
         return True, ""
 
     def specs(self) -> list[dict]:
-        cams = sorted({c for f in self.renderable_fixtures() for c in self._cameras(self._spec(f))})
+        per = {f: self._cameras(self._spec(f)) for f in self.renderable_fixtures()}
+        cams = sorted({c for v in per.values() for c in v})
+        # o enum e a uniao; a descricao diz quais camaras sao de qual fixture (camara de outra fixture e recusada)
+        by_fixture = "; ".join(f"{f}: {v}" for f, v in per.items())
         return [{"type": "function", "function": {
             "name": RENDER_TOOL,
             "description": ("Renderiza com V-Ray um build SEU ja concluido (run_id devolvido por build_room_sample de "
                             f"uma fixture renderizavel: {self.renderable_fixtures()}), so nas camaras pedidas (1 ou 2). "
+                            f"Use so camaras da fixture do build: {by_fixture}. "
                             "So roda com o slot de SketchUp/V-Ray concedido; pede permissao antes."),
             "parameters": {"type": "object", "properties": {
                 "run_id": {"type": "string", "description": "run_id de um build completed deste executor"},

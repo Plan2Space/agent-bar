@@ -395,6 +395,8 @@ def test_suite_01_is_published_and_renders_only_its_own_cameras(engine_root, tmp
     enum = next(s for s in box.specs() if s["function"]["name"] == TOOL_NAME)["function"]["parameters"]
     assert "suite_01" in enum["properties"]["fixture_ref"]["enum"]
     assert "suite_01" in render.renderable_fixtures()
+    desc = next(s for s in box.specs() if s["function"]["name"] == RENDER_TOOL)["function"]["description"]
+    assert f"suite_01: {SUITE_CAMS}" in desc                                  # o 8B ve as camaras DA fixture
     b = box.run(call(TOOL_NAME, {"fixture_ref": "suite_01"}), ctx(Perm(), "s1"))
     assert b["status"] == "completed" and engine.calls[-1][3] == str((engine_root / SUITE).resolve())
     n = len(engine.calls)
