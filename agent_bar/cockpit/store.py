@@ -51,6 +51,7 @@ class Chat:
     created_at: float = 0.0
     updated_at: float = 0.0
     messages: list[dict] = field(default_factory=list)
+    draft: str = ""                                    # B-01: o que estava na caixa e nao foi enviado
 
     def add(self, role: str, text: str = "", **extra: Any) -> dict:
         msg = {"role": role, "text": text, **extra}
