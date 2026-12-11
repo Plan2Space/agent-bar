@@ -141,8 +141,10 @@ class ChatSessions(QWidget):
                 log.warning("aba %s nao foi reaberta", chat_id)
                 if view is not None:
                     self.close_session(self.tabs.indexOf(view), keep_one=False)
-        if restored:
-            self.tabs.setCurrentIndex(current if 0 <= current < self.tabs.count() else 0)
+        if restored:                                                         # pelo id: aba que falhou não desloca
+            front = ids[current] if 0 <= current < len(ids) else None
+            view = next((v for v in self.views if v.chat.id == front), self.views[0])
+            self.tabs.setCurrentWidget(view)
         return restored
 
     def save_tabs(self) -> None:

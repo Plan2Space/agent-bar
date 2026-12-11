@@ -607,8 +607,9 @@ class ChatView(QWidget):
             stderr_path=data_dir() / "logs" / f"agent-{p.key}.stderr.log")
         # Bypass NÃO usa o bypassPermissions do agente: nele o Claude não manda session/request_permission e nada seria
         # registrado. A sessão fica sempre no modo que pede; quem aprova sozinho, e registra, é o nosso broker.
-        same_agent = not self.chat.agent or self.chat.agent == p.key             # sessão de outro agente nunca é
-        fut = self.client.connect((self.chat.session_id or None) if same_agent else None)   # retomada por este
+        if self.chat.agent and self.chat.agent != p.key:                     # sessão de outro agente nunca é retomada:
+            self.chat.agent, self.chat.session_id = p.key, ""                # a conversa passa a ser deste agente
+        fut = self.client.connect(self.chat.session_id or None)
         fut.add_done_callback(lambda f, g=gen: self._emit_done(g, "connect", f))
 
     def _emit_done(self, gen: int, tag: str, fut) -> None:

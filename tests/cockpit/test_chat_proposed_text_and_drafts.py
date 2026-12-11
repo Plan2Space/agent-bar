@@ -214,6 +214,8 @@ def test_a_conversation_file_with_wrong_types_still_loads(tmp_path):
                                          encoding="utf-8")
     c = store.load("abc")
     assert (c.title, c.draft, c.messages) == ("7", "", [])
+    (store.root / "def.json").write_text(json.dumps({"id": "def", "updated_at": "ontem"}), encoding="utf-8")
+    assert {x.id for x in store.list()} == {"abc", "def"}                    # data ilegível não quebra a lista
 
 
 # ------------------------------------------------------------------------------------------------- B-02: fila

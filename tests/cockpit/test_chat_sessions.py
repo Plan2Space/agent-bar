@@ -340,5 +340,6 @@ def test_a_conversation_whose_agent_is_gone_says_so_and_never_reuses_its_session
         assert resumed == []                                                 # não conectou calado em outro agente
         v.ensure_client()                                                    # o usuário envia com o agente atual
         assert resumed == [None]                                             # sessão do outro agente não é retomada
+        assert v.chat.agent == v.profile().key and v.chat.session_id == ""   # a conversa passou a ser do agente atual
     finally:
         _close(s)

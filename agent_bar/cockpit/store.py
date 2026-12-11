@@ -69,6 +69,9 @@ class Chat:
         for name in ("title", "draft", "workspace", "agent", "mode", "session_id"):   # arquivo com tipo errado nao
             value = getattr(chat, name)                                             # derruba busca nem abas (B-01)
             setattr(chat, name, value if isinstance(value, str) else ("" if value is None else str(value)))
+        for name in ("created_at", "updated_at"):                             # data ilegivel nao quebra a ordenacao
+            value = getattr(chat, name)
+            setattr(chat, name, float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0)
         return chat
 
 
