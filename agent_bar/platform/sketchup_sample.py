@@ -38,6 +38,8 @@ ALLOWED_FIXTURES = {                                                         # r
     "room_001": "tests/fixtures/rooms/room_001.json",
     "room_alt_5x3": "tests/fixtures/rooms/room_alt_5x3.json",
     "plan_alt_5x3_e3a": "tests/fixtures/furnishing/plan_alt_5x3.e3a.furnishing.json",   # LAB E3a: + cama (render)
+    # Fase 1 §10 (Frente A): a Suite 01 do piloto, a mesma furnishing do caminho do Claude (MODEL-TOOLS-SUITE01 §1)
+    "suite_01": "tests/fixtures/furnishing/planta_74_suite_01.rc7b.furnishing.json",
 }
 CORE_FIXTURES = ("room_001", "room_alt_5x3")                                 # sem elas o executor nao esta pronto
 OPTIONS = ({"optionId": "allow_once", "name": "Permitir uma vez", "kind": "allow_once"},
@@ -262,7 +264,7 @@ class SketchUpSampleTool:
             "parameters": {"type": "object", "properties": {"fixture_ref": {
                 "type": "string", "enum": self.available_fixtures(),
                 "description": ("fixture permitida (room_001 = sala 4x4 m com porta e janela; plan_alt_5x3_e3a = "
-                                "sala 5x3 com cama, renderizavel)")}},
+                                "sala 5x3 com cama, renderizavel; suite_01 = Suite 01 da planta 74 mobiliada, renderizavel)")}},
                 "required": ["fixture_ref"]}}}]
 
     def names(self) -> set[str]:

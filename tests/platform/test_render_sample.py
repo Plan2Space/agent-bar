@@ -371,3 +371,41 @@ def test_an_engine_that_rendered_another_skp_is_failed(engine_root, tmp_path):  
     b = built(build)
     res = render.run(call(RENDER_TOOL, {"run_id": b["run_id"], "cameras": CAMS[:1]}), ctx(Perm(), "r1"))
     assert res["status"] == "failed" and res["error"]["code"] == "SKP_HASH_MISMATCH"
+
+
+SUITE = "tests/fixtures/furnishing/planta_74_suite_01.rc7b.furnishing.json"
+SUITE_SPEC = "tests/fixtures/render/planta_74_suite_01.rc8.render.json"
+SUITE_CAMS = ["frente", "perspectiva", "close_cama"]
+
+
+def _suite_in_engine(root):
+    for rel, body in ((SUITE, {"furnishing_id": "planta_74_suite_01"}),
+                      (SUITE_SPEC, {"render_id": "rc8", "cameras": [{"name": c} for c in SUITE_CAMS]})):
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(json.dumps(body), encoding="utf-8")
+
+
+def test_suite_01_is_published_and_renders_only_its_own_cameras(engine_root, tmp_path):
+    """Fase 1 §10 (Frente A): a Suite 01 do piloto entra pelo MESMO executor, com a furnishing rc7b e a render_spec
+    rc8 do motor; a camera de outra spec (amostra) e recusada antes de abrir o SketchUp."""
+    _suite_in_engine(engine_root)
+    engine = FakeEngine()
+    build, render = tools(engine_root, tmp_path, engine)
+    box = ToolBox([build, render])
+    enum = next(s for s in box.specs() if s["function"]["name"] == TOOL_NAME)["function"]["parameters"]
+    assert "suite_01" in enum["properties"]["fixture_ref"]["enum"]
+    assert "suite_01" in render.renderable_fixtures()
+    b = box.run(call(TOOL_NAME, {"fixture_ref": "suite_01"}), ctx(Perm(), "s1"))
+    assert b["status"] == "completed" and engine.calls[-1][3] == str((engine_root / SUITE).resolve())
+    n = len(engine.calls)
+    wrong = box.run(call(RENDER_TOOL, {"run_id": b["run_id"], "cameras": ["amostra_perspectiva"]}), ctx(Perm(), "s2"))
+    assert wrong["status"] != "completed" and len(engine.calls) == n           # nada abriu
+    ok = box.run(call(RENDER_TOOL, {"run_id": b["run_id"], "cameras": SUITE_CAMS[:2]}), ctx(Perm(), "s3"))
+    assert ok["status"] == "completed"
+    assert engine.calls[-1][2] == "p2s_engine.render" and engine.calls[-1][3] == str((engine_root / SUITE_SPEC).resolve())
+
+
+def test_suite_01_absent_from_the_engine_is_not_published(engine_root, tmp_path):
+    build, render = tools(engine_root, tmp_path, FakeEngine())
+    enum = build.specs()[0]["function"]["parameters"]["properties"]["fixture_ref"]["enum"]
+    assert "suite_01" not in enum and "suite_01" not in render.renderable_fixtures()

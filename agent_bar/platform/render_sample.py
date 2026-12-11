@@ -42,6 +42,7 @@ from agent_bar.platform.sketchup_sample import (
 RENDER_TOOL = "render_room_sample"
 RENDER_SPECS = {                                                             # fixture do build -> render_spec do motor
     "plan_alt_5x3_e3a": "tests/fixtures/render/plan_alt_5x3.sample.render.json",
+    "suite_01": "tests/fixtures/render/planta_74_suite_01.rc8.render.json",   # 8 cameras, ate 2 por chamada
 }
 MAX_CAMERAS = 2
 _RUN_ID = re.compile(r"^lx-[0-9A-Za-z_-]+$")
