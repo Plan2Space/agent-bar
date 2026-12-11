@@ -334,8 +334,8 @@ class ChatView(QWidget):
         self.history_search.setPlaceholderText("Buscar nas conversas…")
         self.history_search.setAccessibleName("Buscar nas conversas salvas")
         self.history_search.setClearButtonEnabled(True)
-        self.history_search.setStyleSheet("QLineEdit{background:#1e1e23;color:#e6e6e6;border:1px solid #3a3a44;"
-                                          "border-radius:6px;font-size:12px;padding:2px 6px}")
+        style(self.history_search, "QLineEdit{background:@surface_alt;color:@text;border:1px solid @border;"
+                                   "border-radius:6px;font-size:12px;padding:2px 6px}")
         cfg.addWidget(self.history_search, 2)
         lay.addLayout(cfg)
         self.usage: UsageSnapshot | None = None                                # F6: o que o provedor informou, com estado
