@@ -9,6 +9,7 @@ import os
 import re
 import tempfile
 import time
+import unicodedata
 import uuid
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
@@ -108,3 +109,20 @@ class ChatStore:
             except (OSError, ValueError, TypeError):
                 continue
         return sorted(out, key=lambda c: (-c.updated_at, c.id))
+
+    def search(self, term: str) -> list[Chat]:
+        """B-03: conversas com `term` no título, no texto de alguma mensagem ou no rascunho. Sem diferença de maiúsculas
+        nem de acentos ("cozinha" acha "Cozinha", "suite" acha "suíte"). Mesma ordem de `list()`."""
+        needle = fold(term)
+        if not needle:
+            return self.list()
+
+        def hit(c: Chat) -> bool:
+            texts = [c.title, c.draft, *(str(m.get("text", "")) for m in c.messages)]
+            return any(needle in fold(t) for t in texts)
+        return [c for c in self.list() if hit(c)]
+
+
+def fold(text: str) -> str:
+    """minúsculas sem acento, para busca."""
+    return "".join(ch for ch in unicodedata.normalize("NFKD", text.casefold()) if not unicodedata.combining(ch))

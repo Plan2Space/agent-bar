@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QPushButton,
     QScrollArea,
@@ -329,6 +330,13 @@ class ChatView(QWidget):
             cfg.addWidget(cap)
             cfg.addWidget(w, stretch)
         cfg.addWidget(self.confirmed, 3)
+        self.history_search = QLineEdit()                                     # B-03: busca no título e no texto
+        self.history_search.setPlaceholderText("Buscar nas conversas…")
+        self.history_search.setAccessibleName("Buscar nas conversas salvas")
+        self.history_search.setClearButtonEnabled(True)
+        self.history_search.setStyleSheet("QLineEdit{background:#1e1e23;color:#e6e6e6;border:1px solid #3a3a44;"
+                                          "border-radius:6px;font-size:12px;padding:2px 6px}")
+        cfg.addWidget(self.history_search, 2)
         lay.addLayout(cfg)
         self.usage: UsageSnapshot | None = None                                # F6: o que o provedor informou, com estado
         self.usage_label = QLabel(usage_line(None))
@@ -429,6 +437,7 @@ class ChatView(QWidget):
         self.model_box.activated.connect(lambda _i: self._config_activated("model", self.model_box))
         self.effort_box.activated.connect(lambda _i: self._config_activated("thought_level", self.effort_box))
         self.history_box.activated.connect(self._history_activated)
+        self.history_search.textChanged.connect(lambda _t: self._refresh_history())
         self.chat.workspace = self.workspace()
         self.chat.agent = self.profile().key
         self._show_folder_state()
@@ -1301,14 +1310,18 @@ class ChatView(QWidget):
 
     # ---------------------------------------------------------------------------------------------- historico
     def _refresh_history(self) -> None:
+        term = self.history_search.text().strip() if hasattr(self, "history_search") else ""
+        chats = [c for c in (self.store.search(term) if term else self.store.list()) if c.messages]  # só rascunho: fora
         self.history_box.blockSignals(True)
         self.history_box.clear()
-        self.history_box.addItem("(conversa atual)", "")
-        for c in self.store.list()[:50]:
-            if c.id != self.chat.id and c.messages:                          # só rascunho não é conversa no histórico
+        self.history_box.addItem("(conversa atual)" if not term else f"{len(chats)} encontrada(s) para “{term}”", "")
+        for c in chats[:50]:
+            if c.id != self.chat.id:
                 self.history_box.addItem(c.title, c.id)
         self.history_box.setCurrentIndex(0)
         self.history_box.blockSignals(False)
+        if term:
+            self.history_box.setToolTip(f"Conversas com “{term}” no título, no texto ou no rascunho")
 
     def _clear_transcript(self) -> None:
         while self.tlay.count() > 1:

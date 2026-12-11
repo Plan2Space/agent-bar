@@ -316,3 +316,31 @@ def test_a_failed_queued_send_goes_back_to_the_queue_when_the_box_is_busy(view):
     view._finish_turn(None, RuntimeError("falhou"))
     assert view.input.toPlainText() == "rascunho do usuário"
     assert view.queue[0] == "da fila" and view.queue_paused
+
+
+# ------------------------------------------------------------------------------------------- B-03: busca no histórico
+def test_store_search_finds_text_only_in_the_body_ignoring_case_and_accents(tmp_path):
+    store = ChatStore(tmp_path / "data")
+    a = store.new()
+    a.add("user", "oi")
+    a.add("agent", "A Suíte 01 ficou com a cama queen")
+    store.save(a)
+    b = store.new()
+    b.add("user", "cozinha")
+    store.save(b)
+    assert [c.id for c in store.search("SUITE")] == [a.id]
+    assert [c.id for c in store.search("cozinha")] == [b.id]
+    assert store.search("inexistente") == []
+
+
+def test_typing_in_the_search_filters_the_history(view, tmp_path):
+    store = view.store
+    for text in ("render da sala", "cama da suíte"):
+        c = store.new()
+        c.add("user", text)
+        store.save(c)
+    view.history_search.setText("suite")
+    titles = [view.history_box.itemText(i) for i in range(1, view.history_box.count())]
+    assert titles == ["cama da suíte"]
+    view.history_search.setText("")
+    assert view.history_box.count() == 3
