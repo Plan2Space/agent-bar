@@ -118,9 +118,10 @@ def test_enter_in_the_chat_sends_once_and_empty_is_ignored(view):
     QTest.keyClick(view.input, Qt.Key.Key_Return)
     assert view.busy
     QTest.keyClicks(view.input, "proxima")
-    QTest.keyClick(view.input, Qt.Key.Key_Return)                            # turno em curso: nem 2o envio, nem Parar
+    QTest.keyClick(view.input, Qt.Key.Key_Return)                            # turno em curso: vai para a fila, nem Parar
     assert [m["text"] for m in view.chat.messages if m["role"] == "user"] == ["echo 3"]
-    assert view.input.toPlainText() == "proxima" and "rascunho" in view.status.text()
+    assert view.queue == ["proxima"] and view.input.toPlainText() == "" and "fila" in view.status.text()
+    assert wait(lambda: [m["text"] for m in view.chat.messages if m["role"] == "user"] == ["echo 3", "proxima"])
     assert wait(lambda: not view.busy)
     assert view.status.text().endswith("end_turn")                           # o turno nao foi cancelado pelo Enter
 

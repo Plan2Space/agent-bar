@@ -173,3 +173,69 @@ def test_a_conversation_file_with_wrong_types_still_loads(tmp_path):
                                          encoding="utf-8")
     c = store.load("abc")
     assert (c.title, c.draft, c.messages) == ("7", "", [])
+
+
+# ------------------------------------------------------------------------------------------------- B-02: fila
+def _enter(view) -> None:
+    ev = QtGui.QKeyEvent(QtCore.QEvent.Type.KeyPress, QtCore.Qt.Key.Key_Return, QtCore.Qt.KeyboardModifier.NoModifier)
+    view.input.keyPressEvent(ev)
+
+
+def test_enter_during_a_turn_queues_and_the_queue_leaves_after_a_good_turn(view):
+    view.send("primeiro")
+    _spin()
+    view.input.setPlainText("segundo")
+    _enter(view)
+    assert view.queue == ["segundo"] and view.input.toPlainText() == ""
+    assert _all_prompts() == ["primeiro"]
+    view._finish_turn("end_turn", None)
+    _spin()
+    assert _all_prompts()[-1].endswith("segundo")
+
+
+def test_a_stopped_or_failed_turn_pauses_the_queue(view):
+    view.send("primeiro")
+    _spin()
+    view.input.setPlainText("segundo")
+    _enter(view)
+    view._finish_turn("cancelled", None)
+    _spin()
+    assert _all_prompts() == ["primeiro"] and view.queue_paused and view.queue == ["segundo"]
+    view.send_next_queued()                                                  # o clique em "Enviar próximo"
+    _spin()
+    assert _all_prompts()[-1].endswith("segundo")
+
+
+def test_removed_item_never_leaves(view):
+    view.send("primeiro")
+    _spin()
+    for t in ("a", "b"):
+        view.input.setPlainText(t)
+        _enter(view)
+    view.remove_queued(0)
+    assert view.queue == ["b"]
+
+
+def test_proposed_text_never_joins_the_queue(view):
+    view.send("primeiro")
+    _spin()
+    view.input.setPlainText("enfileirado")
+    _enter(view)
+    view.propose_text("ditado", "voz")
+    view._finish_turn("end_turn", None)
+    _spin()
+    assert not any(p.endswith("ditado") for p in _all_prompts())
+    assert view.input.toPlainText() == "ditado"
+
+
+def test_switching_conversation_puts_the_queue_back_in_the_box(view):
+    view.send("primeiro")
+    _spin()
+    view.input.setPlainText("na fila")
+    _enter(view)
+    first = view.chat.id
+    view.new_chat()
+    assert view.queue == []
+    view.open_chat(first)
+    assert view.input.toPlainText() == "na fila"
+    assert not any(p.endswith("na fila") for p in _all_prompts())

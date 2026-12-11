@@ -391,6 +391,16 @@ class ChatView(QWidget):
         side.addWidget(self.enter_box)
         bottom.addWidget(self.input, 1)
         bottom.addLayout(side)
+        self.queue: list[str] = []                                           # B-02: enviados pelo usuário durante um turno
+        self.queue_paused = False                                            # erro ou Parar: a fila espera um clique
+        self.queue_box = QFrame()
+        self.queue_box.setAccessibleName("Mensagens na fila")
+        self.queue_box.setStyleSheet("QFrame{background:#1e1e23;border:1px solid #3a3a44;border-radius:6px}")
+        self.queue_lay = QVBoxLayout(self.queue_box)
+        self.queue_lay.setContentsMargins(8, 4, 8, 4)
+        self.queue_lay.setSpacing(2)
+        self.queue_box.setVisible(False)
+        lay.addWidget(self.queue_box)
         lay.addLayout(bottom)
         self.status = QLabel("desconectado")
         self.status.setStyleSheet("color:#8f8f98;font-size:11px")
@@ -451,6 +461,8 @@ class ChatView(QWidget):
             self._wait_timer.stop()
         self.send_btn.setText("Parar" if busy else "Enviar")
         self._enable_config()
+        if getattr(self, "queue", None):
+            self._render_queue()                                             # "Enviar próximo" só sem turno em curso
 
     # ---------------------------------------------------------------------------------------- modelo e esforco
     CONFIG_BOXES = (("model", "model_box", "model_label"), ("thought_level", "effort_box", "effort_label"))
@@ -673,18 +685,26 @@ class ChatView(QWidget):
         else:
             self.send(self.input.toPlainText())
 
-    def send(self, text: str) -> None:
+    def send(self, text: str, *, from_box: bool = True) -> None:
+        """`from_box=False`: o texto veio da fila (B-02); o que está na caixa (rascunho, texto proposto) fica intacto."""
         text = text.strip()
         if not text or self.busy:
             return
         if self.no_safe_mode:
             self._add(Notice("envio bloqueado: o agente não anuncia um modo que peça permissão", "#ff6b6b"))
             return
+        if not from_box and self.input.toPlainText().strip() and self._wants_refusal(text):
+            self.queue.insert(0, text)                                       # a recusa usaria a caixa: a fila espera
+            self.queue_paused = True
+            self._render_queue()
+            self.status.setText("fila pausada: o próximo pede execução e esta conversa não executa")
+            return
         if self._refuse_execution_in_conversation(text):
             return
         self._draft = text                                                   # volta para a caixa se o envio falhar
-        self.input.clear()
-        self.chat.draft = ""                                                 # B-01: enviado deixa de ser rascunho
+        if from_box:
+            self.input.clear()
+            self.chat.draft = ""                                             # B-01: enviado deixa de ser rascunho
         self.empty.setVisible(False)
         self._add(UserBubble(text))
         raw = self.context_provider() if self.context_provider else ""
@@ -736,13 +756,16 @@ class ChatView(QWidget):
             return R.EXECUTOR_LOCAL if host is not None else R.CONVERSA
         return R.role_of(p)
 
+    def _wants_refusal(self, text: str) -> bool:
+        return not (getattr(self, "_as_conversation", False) or self._effective_role(self.profile()) != R.CONVERSA
+                    or not R.wants_execution(text))
+
     def _refuse_execution_in_conversation(self, text: str) -> bool:
         """UX-11: pedido de execução (SketchUp, build, render) numa Conversa não vai ao modelo como se ele pudesse. A
         recusa diz o motivo e oferece os Executores disponíveis; "Enviar só como conversa" é escolha explícita."""
-        p = self.profile()
-        if (getattr(self, "_as_conversation", False) or self._effective_role(p) != R.CONVERSA
-                or not R.wants_execution(text)):
+        if not self._wants_refusal(text):
             return False
+        p = self.profile()
         executors = [q for q in self.profiles if R.role_of(q) in (R.EXECUTOR_CLAUDE, R.EXECUTOR_LOCAL) and q.available()[0]]
         self.input.setPlainText(text)                                        # o texto volta para a caixa
         choices = [(f"Usar {q.label if not q.advanced else R.role_of(q)}", lambda k=q.key: self._use_agent(k))
@@ -944,11 +967,86 @@ class ChatView(QWidget):
         bar.setValue(bar.maximum())
 
     def _submit_from_keyboard(self) -> None:
-        """Enter nunca para o agente: com turno em curso, o texto fica na caixa como rascunho (so o botao Parar para)."""
+        """Enter nunca para o agente (so o botao Parar para). Com turno em curso, o envio vai para a fila (B-02)."""
         if self.busy:
-            self.status.setText("agente trabalhando… o rascunho fica na caixa (Parar interrompe o turno)")
+            self.enqueue(self.input.toPlainText())
             return
         self.send(self.input.toPlainText())
+
+    # ------------------------------------------------------------------------------------------- fila (B-02)
+    def enqueue(self, text: str) -> None:
+        """Só entra na fila o que o usuário mandou com um gesto de envio. Texto proposto (voz, ajudante) fica na caixa."""
+        text = text.strip()
+        if not text:
+            return
+        self.queue.append(text)
+        self.input.clear()
+        self.chat.draft = ""
+        self.status.setText(f"agente trabalhando… {len(self.queue)} na fila (sai quando o turno terminar)")
+        self._render_queue()
+
+    def remove_queued(self, index: int) -> None:
+        if 0 <= index < len(self.queue):
+            del self.queue[index]
+        if not self.queue:
+            self.queue_paused = False
+        self._render_queue()
+
+    def send_next_queued(self) -> None:
+        """O próximo da fila. Automático só ao fim de um turno bem-sucedido; depois de erro ou Parar, só por clique."""
+        if self.busy or not self.queue:
+            return
+        self.queue_paused = False
+        text = self.queue.pop(0)
+        self._render_queue()
+        self.send(text, from_box=False)
+
+    def _render_queue(self) -> None:
+        while self.queue_lay.count():
+            item = self.queue_lay.takeAt(0)
+            if item.widget() is not None:
+                item.widget().deleteLater()
+        self.queue_box.setVisible(bool(self.queue))
+        if not self.queue:
+            return
+        head = QHBoxLayout()
+        title = QLabel(f"Na fila ({len(self.queue)})" + (" — pausada: o último turno não terminou bem" if self.queue_paused
+                                                          else ""))
+        title.setStyleSheet("color:#8f8f98;font-size:11px;border:0")
+        head.addWidget(title, 1)
+        if not self.busy:
+            go = QPushButton("Enviar próximo")
+            go.setStyleSheet(BTN_CSS)
+            go.clicked.connect(self.send_next_queued)
+            head.addWidget(go)
+        holder = QWidget()
+        holder.setLayout(head)
+        self.queue_lay.addWidget(holder)
+        for i, text in enumerate(self.queue):
+            row = QHBoxLayout()
+            row.setContentsMargins(0, 0, 0, 0)
+            line = QLabel(" ".join(text.split())[:120])
+            line.setToolTip(text)
+            line.setStyleSheet("color:#e6e6e6;font-size:12px;border:0")
+            rm = QPushButton("✕")
+            rm.setToolTip("Tirar da fila")
+            rm.setAccessibleName(f"Tirar da fila a mensagem {i + 1}")
+            rm.setFixedWidth(28)
+            rm.clicked.connect(lambda _c=False, k=i: self.remove_queued(k))
+            row.addWidget(line, 1)
+            row.addWidget(rm)
+            w = QWidget()
+            w.setLayout(row)
+            self.queue_lay.addWidget(w)
+
+    def _unqueue_into_box(self) -> None:
+        """Trocar de conversa ou fechar: a fila volta para a caixa (vira rascunho), nunca é enviada nem perdida."""
+        if not self.queue:
+            return
+        current = self.input.toPlainText().strip()
+        self.input.setPlainText("\n\n".join([*self.queue, *([current] if current else [])]))
+        self.queue, self.queue_paused = [], False
+        self._render_queue()
 
     def _restore_draft(self) -> None:
         if self._draft and not self.input.toPlainText().strip():
@@ -993,6 +1091,12 @@ class ChatView(QWidget):
         if exc is None:
             self.status.setText(f"pronto · {stop_reason}")
         self._notify_turn(stop_reason, exc)
+        if self.queue:                                                       # B-02
+            if exc is None and stop_reason == "end_turn" and not self.queue_paused:
+                QTimer.singleShot(0, self.send_next_queued)
+            else:
+                self.queue_paused = True
+                self._render_queue()
 
     def _notify_turn(self, stop_reason: str | None, exc: BaseException | None) -> None:
         """Erro sempre vira notificacao; fim de turno so quando o Felipe nao esta olhando o Chat."""
@@ -1209,6 +1313,7 @@ class ChatView(QWidget):
 
     def _stash_draft(self) -> None:
         """B-01: o texto não enviado fica salvo NESTA conversa (trocar de conversa ou fechar o Studio não perde)."""
+        self._unqueue_into_box()
         draft = self.input.toPlainText()
         if draft == self.chat.draft:
             return
