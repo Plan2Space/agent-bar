@@ -19,6 +19,7 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 from agent_bar.cockpit import design_context as DC  # noqa: E402
 from agent_bar.cockpit import gallery as G  # noqa: E402
 from agent_bar.cockpit.library import compose_prompt  # noqa: E402
+from tests.cockpit.qt_wait import settle  # noqa: E402
 
 _APP = QApplication.instance() or QApplication([])
 STUB = Path(__file__).with_name("fake_acp_agent.py")
@@ -92,14 +93,10 @@ def win(tmp_path, monkeypatch):
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
-def _wait(cond, timeout=15.0):
-    end = time.monotonic() + timeout
-    while time.monotonic() < end:
-        _APP.processEvents()
-        if cond():
-            return True
-        time.sleep(0.01)
-    return False
+def _wait(win, cond):
+    """Espera o turno do agente falso (subprocesso) terminar, não um prazo fixo (#321): sob carga ele passava dos 15 s.
+    Turno acabou sem a condição → falha logo."""
+    return settle(_APP, cond, lambda: win.chat.busy)
 
 
 def test_nothing_is_attached_unless_felipe_chooses(win):
@@ -117,7 +114,7 @@ def test_the_attached_text_is_exactly_the_preview_and_it_reaches_the_agent(win):
     assert d.breadcrumb.text().startswith(f"{PLANT} ▸ {ROOM} ▸ ")
     assert win.design_context() == preview                                         # o anexado é o do preview
     win.chat.send("ECHO-PROMPT melhora a luz")
-    assert _wait(lambda: not win.chat.busy and any(m["role"] == "agent" for m in win.chat.chat.messages))
+    assert _wait(win, lambda: not win.chat.busy and any(m["role"] == "agent" for m in win.chat.chat.messages))
     got = next(m["text"] for m in win.chat.chat.messages if m["role"] == "agent")
     assert got == compose_prompt(preview, "ECHO-PROMPT melhora a luz")             # o agente recebeu exatamente isso
     from agent_bar.cockpit.ui.widgets import Notice
@@ -152,10 +149,10 @@ def test_the_choice_is_consumed_by_the_send_so_a_second_send_carries_no_design_c
     d.attach_box.setChecked(True)
     preview = d.attach_preview.toPlainText()
     win.chat.send("ECHO-PROMPT primeiro")
-    assert _wait(lambda: not win.chat.busy and sum(m["role"] == "agent" for m in win.chat.chat.messages) == 1)
+    assert _wait(win, lambda: not win.chat.busy and sum(m["role"] == "agent" for m in win.chat.chat.messages) == 1)
     assert not d.attach_box.isChecked() and d.attach_preview.isHidden()           # consumida pelo envio
     win.chat.send("ECHO-PROMPT segundo")
-    assert _wait(lambda: not win.chat.busy and sum(m["role"] == "agent" for m in win.chat.chat.messages) == 2)
+    assert _wait(win, lambda: not win.chat.busy and sum(m["role"] == "agent" for m in win.chat.chat.messages) == 2)
     first, second = [m["text"] for m in win.chat.chat.messages if m["role"] == "agent"]
     assert first == compose_prompt(preview, "ECHO-PROMPT primeiro")
     assert second == "ECHO-PROMPT segundo"                                         # sem contexto do Design

@@ -21,19 +21,21 @@ QtWidgets = pytest.importorskip("PySide6.QtWidgets")
 from agent_bar.cockpit import evidence as E  # noqa: E402
 from agent_bar.cockpit import gallery as G  # noqa: E402
 from tests.cockpit.gallery_fixture import OK_RENDER, PLANT, ROOM, build_all  # noqa: E402
+from tests.cockpit.qt_wait import FutureTracker, settle  # noqa: E402
 from tests.platform.fake_ollama import IMAGE_TOKENS, FakeOllama  # noqa: E402
 
 _APP = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
 
+_tracker: FutureTracker | None = None                                         # trabalho da aba de revisão (fixture studio)
+
+
 def wait(cond, timeout=20.0):
-    end = time.monotonic() + timeout
-    while time.monotonic() < end:
-        _APP.processEvents()
-        if cond():
-            return True
-        time.sleep(0.01)
-    return False
+    """Espera o trabalho da aba (galeria, modelos, envio), não o relógio (#321): sob carga a thread leva mais que
+    qualquer prazo fixo. Acabou o trabalho sem a condição → falha logo. Fora do studio, prazo antigo."""
+    if _tracker is None:
+        return settle(_APP, cond, lambda: True, ceiling=timeout)
+    return settle(_APP, cond, _tracker.pending)
 
 
 @pytest.fixture
@@ -54,10 +56,16 @@ def studio(tmp_path, monkeypatch):
                                                                                      rooms=[(PLANT, ROOM)])})
         try:
             tab = win.review
+            global _tracker
+            _tracker = FutureTracker()                                       # tudo que a aba manda para thread
+            monkeypatch.setattr(tab.pool, "submit", _tracker.wrap(tab.pool.submit))
+            vpool = tab._vpool()
+            monkeypatch.setattr(vpool, "submit", _tracker.wrap(vpool.submit))
             tab.reload()
             assert wait(lambda: tab.gallery is not None and tab.gallery_tree.topLevelItemCount() > 0)
             yield win, srv
         finally:
+            _tracker = None
             win.shutdown()
             win.deleteLater()
             QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
