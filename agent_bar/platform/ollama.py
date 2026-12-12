@@ -346,6 +346,19 @@ class OllamaAdapter(ProviderAdapter):
             raise CapabilityUnsupported("model_digest", f"{model_id}: /api/tags sem digest")
         return d
 
+    def loaded_context(self, model_id: str) -> int | None:
+        """`context_length` com que o servidor carregou o modelo (/api/ps): o contexto EFETIVO, nao o pedido.
+        None = nao carregado ou nao deu para ler. Leitura local e barata; nao carrega modelo."""
+        try:
+            data = self._get("/api/ps")
+        except (OSError, ValueError):
+            return None
+        for m in data.get("models") or []:
+            if model_id in (m.get("name"), m.get("model")):
+                v = m.get("context_length")
+                return v if isinstance(v, int) and v > 0 else None
+        return None
+
     def unload(self, model_id: str) -> bool:
         """Descarrega o modelo da VRAM agora (`keep_alive: 0`). Sem isto o Ollama o mantem residente por 5 min depois
         do ultimo pedido, e o arbitro de GPU (GPU-RESOURCE-SAFETY) segura a lease seguinte ate a VRAM voltar.

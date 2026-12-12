@@ -36,6 +36,10 @@ SCHEMA = "p2s.mcp_compat.run.v1"
 AXES = ("operation", "planning", "layout")
 STATUSES = ("PASS", "FAIL", "INFRA_ERROR", "BLOCKED", "NOT_RUN", "NOT_SUPPORTED")
 INFERENCE = {"temperature": 0, "seed": 42}                                   # iguais para todos os modelos
+# Contexto pedido ao Ollama em toda conversa do benchmark e do job local. Sem `num_ctx` o Ollama usa 4096 e corta o
+# comeco do prompt EM SILENCIO (sistema + ferramentas primeiro): o modelo deixa de ver as ferramentas sem erro nenhum.
+# 8192 cabe com folga o prompt do executor e o resultado de uma rodada; o modelo que anuncia menos usa o que anuncia.
+NUM_CTX = 8192
 PERMISSION = "auto allow_once pelo runner (equivale ao modo bypass do produto); igual para todos os modelos"
 # erros que vem do que o MODELO mandou (argumento, nome, repeticao); o resto e do motor/maquina/provedor
 MODEL_CODES = frozenset({"UNKNOWN_TOOL", "MALFORMED", "DUPLICATE", "TURN_LIMIT", "ARGUMENT_NOT_ALLOWED",
@@ -253,7 +257,8 @@ def run_case(adapter: Any, host: RecordingHost, model: str, case: Case, ctx: dic
     if ctx["model_tools"] != "SUPPORTED":
         return {**base, "status": "NOT_SUPPORTED", "reasons": [f"{model} nao anuncia tools no /api/show"]}
     n = len(host.calls)
-    sess = adapter.create_session(SessionRequest(model_id=model, workspace=ctx.get("workspace")))
+    sess = adapter.create_session(SessionRequest(model_id=model, workspace=ctx.get("workspace"),
+                                                 context_tokens=context_for(adapter, model)))
     sid = sess["session_id"]
     try:
         turns = [run_turn(adapter, sid, p, timeout_s, clock) for p in case.prompts]
@@ -293,7 +298,17 @@ def conditions(adapter: Any, host: RecordingHost, model: str) -> dict:
     info = adapter._models.get(model) or {}
     return {"tools": names, "tools_sha256": _sha(specs), "system_prompt_sha256": _sha(system) if system else None,
             "vocabulary": sorted(vocab), "inference": dict(adapter.inference_options),
+            "num_ctx": context_for(adapter, model),
             "permission": PERMISSION, "model_tools": info.get("tools"), "workspace": None}
+
+
+def context_for(adapter: Any, model: str) -> int:
+    """`num_ctx` desta conversa: NUM_CTX, ou o que o modelo anuncia no /api/show se for menor."""
+    try:
+        limit = adapter.model_identity(model)["announced"]["context_tokens"]
+    except Exception:                                                         # noqa: BLE001 - modelo ausente: o turno diz
+        limit = None
+    return min(NUM_CTX, limit) if limit else NUM_CTX
 
 
 def versions(adapter: Any, host: RecordingHost, model: str) -> dict:

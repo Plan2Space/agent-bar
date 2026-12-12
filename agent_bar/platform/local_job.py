@@ -50,10 +50,7 @@ _SHA40 = re.compile(r"^[0-9a-f]{40}$")
 _RUN_ID = re.compile(r"^lx-[0-9A-Za-z_-]+$")
 _CLOUD_MODEL = re.compile(r"(?:^|[:-])cloud$")                             # gpt-oss:120b-cloud, qwen3-coder:cloud
 PROTOCOL_CODES = frozenset({"UNKNOWN_TOOL", "MALFORMED", "DUPLICATE", "TURN_LIMIT"})
-# Contexto pedido ao Ollama em todo job local. Sem `num_ctx` o Ollama usa 4096 e corta o comeco do prompt EM SILENCIO
-# (sistema + ferramentas primeiro): o modelo deixa de ver as ferramentas sem erro nenhum. 8192 cabe com folga o prompt
-# do executor e o resultado de uma rodada; o modelo que anuncia menos usa o que anuncia.
-NUM_CTX = 8192
+NUM_CTX = 8192                    # o mesmo do benchmark (compat_bench.NUM_CTX): mesmas condicoes, mesma regua
 
 
 # ------------------------------------------------------------------------------------------------ job
@@ -250,20 +247,18 @@ def run_local(job: dict, adapter: Any, perms: list[dict], timeout_s: float,
               clock: Callable[[], float]) -> tuple[list[dict], list[dict], str | None, dict]:
     """Um turno do modelo pelo MESMO adapter e ferramentas do Studio. Devolve (chamadas, recusas, erro, turno)."""
     from agent_bar.platform.adapter import SessionRequest
-    from agent_bar.platform.compat_bench import _refusals
+    from agent_bar.platform.compat_bench import _refusals, context_for
     host = adapter.tool_host if isinstance(adapter.tool_host, RecordingHost) else RecordingHost(adapter.tool_host)
     adapter.tool_host = host
     adapter.on_permission = _auto_allow(perms, "local_job (autorizado pelo job)")
     n = len(host.calls)
     model = job["executor"]["model_id"]
-    try:
-        limit = adapter.model_identity(model)["announced"]["context_tokens"]
-    except Exception:                                                         # noqa: BLE001 - modelo ausente: o turno diz
-        limit = None
-    ctx = min(NUM_CTX, limit) if limit else NUM_CTX
+    ctx = context_for(adapter, model)
     sid = adapter.create_session(SessionRequest(model_id=model, context_tokens=ctx))["session_id"]
     try:
         turn = run_turn(adapter, sid, prompt_for(job), timeout_s, clock)
+        # o PEDIDO nao prova o que o servidor carregou: o /api/ps diz o contexto EFETIVO (None = nao deu para ler)
+        turn["context_length_loaded"] = adapter.loaded_context(model) if hasattr(adapter, "loaded_context") else None
     finally:
         adapter.close_session(sid)
     turn["num_ctx"] = ctx
@@ -326,8 +321,11 @@ def run_job(job: dict, *, build_host: Callable[[], Any], local_adapter: Callable
                 digest = None
             calls, refusals, terr, turn = run_local(job, adapter, perms, timeout_s, clock)
         finally:
-            unloaded = adapter.unload(job["executor"]["model_id"]) if hasattr(adapter, "unload") else False
-            adapter.disconnect()
+            adapter.disconnect()                                              # corta stream ainda aberto antes
+            try:                                                              # descarregar e higiene: nunca mascara
+                unloaded = bool(adapter.unload(job["executor"]["model_id"])) if hasattr(adapter, "unload") else False
+            except Exception:                                                 # noqa: BLE001 - o erro do turno, se houver
+                unloaded = False
         tokens = _tokens(turn)
         if job.get("feedback"):
             base["assistance"].append({"kind": "structured_feedback", "from": "roteador (agent-runtime)",
@@ -352,7 +350,7 @@ def run_job(job: dict, *, build_host: Callable[[], Any], local_adapter: Callable
            "refusals": refusals, "failure": failure, "finished_at": wall()}
     if turn is not None:
         out["turn"] = {k: turn[k] for k in ("prompt", "stop_reason", "model_confirmed", "latency_s", "model_text",
-                                            "num_ctx")}
+                                            "num_ctx", "context_length_loaded")}
         out["turn"]["model_unloaded"] = unloaded
     return out
 

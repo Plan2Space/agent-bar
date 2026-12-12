@@ -132,7 +132,7 @@ def test_a_local_model_builds_through_the_same_tools(server, engine_root, tmp_pa
     check(out, contract("p2s.local_outcome.v1"))
 
 
-def test_a_local_job_asks_an_explicit_context_and_never_the_silent_4096(server, engine_root, tmp_path):
+def test_a_local_job_asks_an_explicit_context_and_never_the_silent_4096(server, engine_root, tmp_path, monkeypatch):
     """Sem num_ctx o Ollama usa 4096 e corta o prompt em silencio: todo pedido do job leva o contexto, e o desfecho
     registra o que foi pedido. Modelo que anuncia menos que NUM_CTX recebe o que anuncia."""
     server.tool_script = {"calls": [raw()]}
@@ -140,9 +140,51 @@ def test_a_local_job_asks_an_explicit_context_and_never_the_silent_4096(server, 
     out = rig.run(job(executor=local()))
     assert all(c["options"]["num_ctx"] == lj.NUM_CTX for c in rig.chats()) and len(rig.chats()) >= 1
     assert out["turn"]["num_ctx"] == lj.NUM_CTX
-    server.models["tool-a"]["model_info"]["llama.context_length"] = 2048
+    monkeypatch.setitem(server.models["tool-a"]["model_info"], "llama.context_length", 2048)   # MODELS e global
     again = rig.run(job(executor=local(), job_id="j-small"))
     assert again["turn"]["num_ctx"] == 2048 and rig.chats()[-1]["options"]["num_ctx"] == 2048
+
+
+def test_a_local_job_records_the_context_the_server_actually_loaded(server, engine_root, tmp_path):
+    """O pedido nao prova o efetivo: o desfecho traz o `context_length` lido no /api/ps antes de descarregar."""
+    server.tool_script = {"calls": [raw()]}
+    rig = Rig(server, engine_root, tmp_path)
+    out = rig.run(job(executor=local()))
+    assert out["turn"]["context_length_loaded"] == lj.NUM_CTX and server.loaded == {}   # lido, depois descarregado
+
+
+@pytest.mark.parametrize("broken", ["create_session", "close_session"])   # send_prompt vira erro do turno
+def test_a_local_job_unloads_the_model_even_when_the_turn_raises(server, engine_root, tmp_path, broken):
+    server.tool_script = {"calls": [raw()]}
+    rig = Rig(server, engine_root, tmp_path)
+
+    def adapter():
+        a = OllamaAdapter(server.endpoint, tool_host=rig.box)
+
+        def boom(*_a, **_k):
+            raise RuntimeError("quebrou no meio do turno")
+        setattr(a, broken, boom)
+        return a
+    rig.adapter = adapter
+    with pytest.raises(RuntimeError):                                        # record_outcome faz disto RUNNER_ERROR
+        rig.run(job(executor=local()))
+    assert [b for p, b in server.requests if p == "/api/generate"] == [{"model": "tool-a", "keep_alive": 0}]
+
+
+def test_an_unload_that_raises_never_masks_the_outcome(server, engine_root, tmp_path):
+    server.tool_script = {"calls": [raw()]}
+    rig = Rig(server, engine_root, tmp_path)
+
+    def adapter():
+        a = OllamaAdapter(server.endpoint, tool_host=rig.box)
+
+        def boom(_model):
+            raise OSError("adaptador de outro provedor levantou")
+        a.unload = boom
+        return a
+    rig.adapter = adapter
+    out = rig.run(job(executor=local()))
+    assert out["status"] == "SUCCEEDED" and out["turn"]["model_unloaded"] is False
 
 
 def test_a_local_job_unloads_the_model_at_the_end_so_the_gpu_lease_can_move_on(server, engine_root, tmp_path):

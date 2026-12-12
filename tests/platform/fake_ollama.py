@@ -34,6 +34,7 @@ class FakeOllama:
     def __init__(self, models: dict | None = None):
         self.models = MODELS if models is None else models
         self.requests: list[tuple[str, dict]] = []
+        self.loaded: dict[str, int] = {}                                      # /api/ps: modelo -> context_length
         self.aborted = 0
         self.no_digest = False                                                # /api/tags sem digest
         self.no_counts = False                                                # nenhum turno manda os contadores
@@ -68,6 +69,9 @@ class FakeOllama:
                     tags = [{"name": n, "model": n, **({} if outer.no_digest else {"digest": outer.digests.get(n) or fake_digest(n)})}
                             for n in outer.models]
                     return self._json({"models": tags})
+                if self.path == "/api/ps":                                    # carregados: contexto do ultimo chat
+                    return self._json({"models": [{"name": n, "model": n, "context_length": c}
+                                                  for n, c in outer.loaded.items()]})
                 return self._json({"error": "not found"}, 404)
 
             def do_POST(self):
@@ -81,11 +85,14 @@ class FakeOllama:
                 if self.path == "/api/generate" and body.get("keep_alive") == 0:     # descarregar o modelo
                     if body.get("model") not in outer.models:
                         return self._json({"error": "model not found"}, 404)
+                    outer.loaded.pop(body["model"], None)
                     return self._json({"model": body["model"], "done": True, "done_reason": "unload"})
                 return self._json({"error": "not found"}, 404)
 
             def _chat(self, body):
                 model = body.get("model")
+                if model in outer.models:                                     # o Ollama carrega com num_ctx ou 4096
+                    outer.loaded[model] = (body.get("options") or {}).get("num_ctx") or 4096
                 if model in outer.models and outer.reply_model:
                     model_reply = outer.reply_model
                 else:

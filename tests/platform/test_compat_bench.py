@@ -88,7 +88,9 @@ def test_the_same_conditions_go_to_every_model(server, engine_root, tmp_path):
     keys = ("tools", "tools_sha256", "system_prompt_sha256", "inference", "permission")
     assert {k: ra["conditions"][k] for k in keys} == {k: rb["conditions"][k] for k in keys}
     chats = [b for p, b in server.requests if p == "/api/chat"]
-    assert {json.dumps(b.get("options"), sort_keys=True) for b in chats} == {json.dumps(cb.INFERENCE, sort_keys=True)}
+    want = {**cb.INFERENCE, "num_ctx": cb.NUM_CTX}                          # contexto explicito, nunca o 4096 calado
+    assert {json.dumps(b.get("options"), sort_keys=True) for b in chats} == {json.dumps(want, sort_keys=True)}
+    assert ra["conditions"]["num_ctx"] == rb["conditions"]["num_ctx"] == cb.NUM_CTX
     assert len({json.dumps(b["tools"], sort_keys=True) for b in chats if "tools" in b}) == 1
     assert ra["versions"]["model"]["id"] == "tool-a" and rb["versions"]["model"]["id"] == "tool-b"
     assert ra["versions"]["model"]["digest"] != rb["versions"]["model"]["digest"]
