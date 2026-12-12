@@ -47,3 +47,42 @@ def test_a_busy_database_skips_this_expiry_round_and_the_next_round_expires(tmp_
     assert broker.expire() == [entry.id]                                      # próxima volta: vence e responde
     assert inbox.get(entry.id).status == "EXPIRED" and answers and broker.last_expire_skip == ""
     inbox.close()
+
+
+def test_the_permissions_tab_skips_a_refresh_while_the_database_is_busy_and_catches_up_next(tmp_path):
+    """#340: o mesmo `database is locked`, agora no timer da aba Permissões (refresh → pending → expire_due).
+    Com o banco ocupado, a aba não levanta dentro do slot: mantém o que mostrava, diz por quê e atualiza na próxima."""
+    import os
+
+    import pytest
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    QtWidgets = pytest.importorskip("PySide6.QtWidgets")
+    from agent_bar.cockpit.ui.permissions_tab import PermissionsTab
+    _ = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    clock = Clock()
+    db = tmp_path / "permissions.sqlite"
+    inbox = PermissionInbox(db, clock=clock, ttl_s=60, busy_timeout=0.2)
+    tc = {"toolCallId": "t", "title": "Write a.py", "kind": "edit", "rawInput": {"file_path": "a.py"}}
+    entry = inbox.record(tc, provider="p", session_id="s1")
+    tab = PermissionsTab(inbox, refresh_ms=60_000)
+    try:
+        assert "1 pendente" in tab.summary.text()
+        clock.t += 61                                                         # o prazo venceu
+        other = sqlite3.connect(db, isolation_level=None)
+        other.execute("BEGIN IMMEDIATE")                                      # outra conexão segura a escrita
+        try:
+            tab.refresh()                                                     # antes: OperationalError no slot
+            assert "ocupado" in tab.last_refresh_skip
+            assert tab.tree.topLevelItemCount() == 1                          # a lista anterior continua na tela
+        finally:
+            other.execute("ROLLBACK")
+            other.close()
+        tab.refresh()                                                         # próxima volta: vence e atualiza
+        assert tab.last_refresh_skip == ""
+        assert inbox.get(entry.id).status == "EXPIRED"
+        assert "nenhum pedido pendente" in tab.summary.text()
+    finally:
+        tab.shutdown()
+        tab.deleteLater()
+        inbox.close()

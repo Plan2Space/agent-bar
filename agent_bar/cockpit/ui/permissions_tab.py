@@ -6,6 +6,8 @@ botao para desativar. So le o banco a cada 2 s (barato); a decisao de um pedido 
 """
 from __future__ import annotations
 
+import logging
+import sqlite3
 import time
 from collections.abc import Callable
 
@@ -27,6 +29,8 @@ from PySide6.QtWidgets import (
 
 from agent_bar.cockpit.permission_inbox import Entry, PermissionInbox
 
+log = logging.getLogger("agent_bar.cockpit.ui.permissions_tab")
+
 COLS = ["Quando", "Agente", "Ferramenta", "Operação", "Risco", "Política", "Status", "Decisão", "Resultado"]
 STATUS_COLOR = {"PENDING": "#ffc233", "ALLOWED": "#3ddc84", "DENIED": "#ff9a9b", "EXPIRED": "#8f8f98", "CANCELLED": "#8f8f98"}
 RISK_COLOR = {"IRREVERSIBLE": "#ff6b6d", "HIGH": "#ff9a9b", "MEDIUM": "#ffc233", "LOW": "#8f8f98"}
@@ -41,6 +45,7 @@ class PermissionsTab(QWidget):
                  is_open_fn: Callable[[str], bool] = lambda _id: False) -> None:
         super().__init__()
         self.inbox = inbox
+        self.last_refresh_skip = ""                                          # motivo da última volta pulada (banco ocupado)
         self.answer_fn = answer_fn                                           # F4b: responder daqui (via Chat/broker)
         self.is_open_fn = is_open_fn
         lay = QVBoxLayout(self)
@@ -98,9 +103,21 @@ class PermissionsTab(QWidget):
         self.refresh()
 
     def refresh(self) -> None:
-        pending = self.inbox.pending()                                      # tambem vence os prazos
-        status = self.status_box.currentData()
-        hist = self.inbox.history(status=[status] if status else [], text=self.search.text().strip())
+        """Roda no timer. Com o SQLite ocupado por outra conexão (Inbox, broker, NotificationCenter e ImageLedger dividem
+        o arquivo), pula esta volta, mantém a lista na tela e diz por quê em `last_refresh_skip`; a próxima atualiza.
+        Antes, o `database is locked` estourava dentro do slot do timer (#340), como no broker.expire."""
+        try:
+            pending = self.inbox.pending()                                  # tambem vence os prazos
+            status = self.status_box.currentData()
+            hist = self.inbox.history(status=[status] if status else [], text=self.search.text().strip())
+            rules = self.inbox.rules()
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc) and "busy" not in str(exc):
+                raise
+            self.last_refresh_skip = f"banco ocupado, a lista atualiza na proxima volta ({exc})"
+            log.warning("permissoes: %s", self.last_refresh_skip)
+            return
+        self.last_refresh_skip = ""
         keep = self.tree.currentItem().data(0, Qt.ItemDataRole.UserRole) if self.tree.currentItem() else None
         self.tree.clear()
         rows = ([e for e in hist if e.pending] + [e for e in hist if not e.pending])
@@ -120,7 +137,6 @@ class PermissionsTab(QWidget):
         n = len(pending)
         self.summary.setText(f"{n} pendente(s) — responda no diálogo do Chat" if n else "nenhum pedido pendente")
         self.summary.setStyleSheet(f"font-weight:bold;color:{'#ffc233' if n else '#8f8f98'}")
-        rules = self.inbox.rules()
         self.rules_box.clear()
         for r in rules:
             self.rules_box.addItem(f"{r['kind']} · “{r['title_prefix']}…” · {r['workspace'] or 'qualquer workspace'}", r["id"])
