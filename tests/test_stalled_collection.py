@@ -466,3 +466,18 @@ def test_a_lock_that_was_held_is_not_shown_as_held_after_the_stop(gui, monkeypat
     assert "ocupado" in locks()
     _stall(bar, monkeypatch, 120)
     assert "ocupado" not in locks() and "sem leitura" in locks()
+
+
+def test_changing_the_panel_timeout_while_stalled_brings_nothing_back(gui, monkeypatch, tmp_path):  # noqa: F811
+    bar, app, _ = gui
+    monkeypatch.setattr(W, "views_from_p2s", lambda *_a, **_k: [_session()])
+    monkeypatch.setattr(W.cfg, "save", lambda _settings: None)
+    snap = _live_bar(bar, app, monkeypatch, tmp_path)
+    held = P2SView(root="x", locks=[LockRow("sketchup.lock", "alguem", NOW)])
+    bar.on_snapshot(dataclasses.replace(snap, p2s=held))
+    _stall(bar, monkeypatch, 120)
+    bar.set_auto_collapse(30)                                                  # neste caminho só o painel reaplica
+    _flush(app)
+    assert [v.state for v in bar.details.sessions_panel._last[0]] == [Activity.STALE]
+    locks = " | ".join(lb.text() for lb in bar.details.locks_card.findChildren(QLabel) if not lb.isHidden())
+    assert "ocupado" not in locks and "sem leitura" in locks, locks
