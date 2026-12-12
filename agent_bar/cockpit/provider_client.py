@@ -93,9 +93,8 @@ class ProviderClient:
         rec = self.adapter.create_session(request)
         self.session, self.session_id = rec, rec["session_id"]
         dropped = self._count(rec.get("model_accepted"))                   # trocou de modelo: o antigo sai da VRAM
-        unload = getattr(self.adapter, "unload", None)                       # (roda na thread do pool, nunca na UI)
-        if dropped and callable(unload):
-            unload(dropped)
+        if dropped:                                                          # (roda na thread do pool, nunca na UI)
+            self._unload_if_unused(dropped)
         self.config_options = self._build_config()
 
     def _build_config(self) -> list[dict]:
@@ -201,9 +200,8 @@ class ProviderClient:
 
         def finish() -> None:                                                # HTTP fora da thread da UI
             try:
-                unload = getattr(self.adapter, "unload", None)
-                if last and callable(unload):
-                    unload(last)
+                if last:
+                    self._unload_if_unused(last)
                 self.adapter.disconnect()
             except Exception:                                                # noqa: BLE001 - fechar nunca falha
                 log.exception("falha ao fechar o provedor")
@@ -212,10 +210,31 @@ class ProviderClient:
         threading.Thread(target=finish, name="provider-close", daemon=True).start()
         return f
 
+    def _unload_if_unused(self, model: str) -> None:
+        """Descarrega só se nenhuma conversa voltou a usar o modelo enquanto o pedido esperava (rechecado na hora).
+        Falha de unload só é registrada: trocar de modelo ou fechar a conversa não pode quebrar por causa dela."""
+        unload = getattr(self.adapter, "unload", None)
+        if not callable(unload):
+            return
+        with self._models_lock:
+            if self._models_in_use[model] > 0:
+                return
+        try:
+            unload(model)
+        except Exception:                                                    # noqa: BLE001 - VRAM é melhor-esforço
+            log.exception("falha ao descarregar %s", model)
+
     def _count(self, model: object) -> str | None:
         """Troca o modelo contado por esta conversa; devolve o anterior se ele ficou sem nenhuma conversa."""
         new = str(model) if model else None
         with self._models_lock:
+            if self._closed and new:                                         # fechou durante o connect/troca: não conta
+                old, self._counted_model = self._counted_model, None
+                if old:
+                    self._models_in_use[old] -= 1
+                    if self._models_in_use[old] <= 0:
+                        del self._models_in_use[old]
+                return None if self._models_in_use[new] > 0 else new
             old, self._counted_model = self._counted_model, new
             if new:
                 self._models_in_use[new] += 1
