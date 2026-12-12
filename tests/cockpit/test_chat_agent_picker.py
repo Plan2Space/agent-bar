@@ -155,3 +155,4 @@ def test_an_ollama_entry_uses_tools_when_the_model_has_them_and_falls_back_to_pl
     assert no_tools.adapter is plain and plain.requests == ["qwen2.5-coder:7b"]  # mesmo modelo, sem ferramenta
     for c in (with_tools, no_tools):
         c._pool.shutdown(wait=True)
+        c.close().result(timeout=5)                                          # devolve a contagem de modelos em uso

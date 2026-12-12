@@ -41,7 +41,10 @@ class FakeAdapter:
 
 @pytest.fixture(autouse=True)
 def _fresh_counts():
+    """A contagem é do processo: zera antes e depois, para nenhum outro teste vazar nela (nem receber vazamento)."""
+    ProviderClient._models_in_use.clear()
     yield
+    ProviderClient._models_in_use.clear()
 
 
 class SlowOpenAdapter(FakeAdapter):
