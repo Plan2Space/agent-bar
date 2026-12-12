@@ -684,6 +684,7 @@ class ChatView(QWidget):
             return
         self._draft = text                                                   # volta para a caixa se o envio falhar
         self.input.clear()
+        self.chat.draft = ""                                                 # B-01: enviado deixa de ser rascunho
         self.empty.setVisible(False)
         self._add(UserBubble(text))
         raw = self.context_provider() if self.context_provider else ""
@@ -1190,10 +1191,46 @@ class ChatView(QWidget):
         self.tlay.insertWidget(0, self.empty)
         self.cards, self.plan_card, self.text_block, self.thought_block = {}, None, None, None
 
+    # ------------------------------------------------------------------------------- rascunho e texto proposto
+    def propose_text(self, text: str, source: str) -> None:
+        """B-06 (regra dura da Fase 1): texto de voz ou do ajudante de prompts SÓ preenche a caixa. Nunca envia, nem com
+        "Enter envia" ligado, nem com turno em curso: enviar continua sendo um gesto do usuário (botão, Enter, Ctrl+Enter).
+        Se já havia texto na caixa, o proposto entra depois dele; nada do que o usuário escreveu é apagado."""
+        text = (text or "").strip()
+        if not text:
+            return
+        current = self.input.toPlainText().rstrip()
+        self.input.setPlainText(f"{current}\n\n{text}" if current else text)
+        cursor = self.input.textCursor()
+        cursor.movePosition(cursor.MoveOperation.End)
+        self.input.setTextCursor(cursor)
+        self.input.setFocus()
+        self.status.setText(f"texto proposto por {source}: revise e envie você mesmo")
+
+    def _stash_draft(self) -> None:
+        """B-01: o texto não enviado fica salvo NESTA conversa (trocar de conversa ou fechar o Studio não perde)."""
+        draft = self.input.toPlainText()
+        if draft == self.chat.draft:
+            return
+        self.chat.draft = draft
+        if draft.strip() or self.store.path(self.chat.id).exists():           # conversa vazia sem rascunho: nada a salvar
+            try:
+                self.store.save(self.chat)
+            except OSError:
+                log.warning("rascunho nao foi salvo")
+
+    def _show_draft(self) -> None:
+        self.input.setPlainText(self.chat.draft)
+        cursor = self.input.textCursor()
+        cursor.movePosition(cursor.MoveOperation.End)
+        self.input.setTextCursor(cursor)
+
     def new_chat(self) -> None:
+        self._stash_draft()
         self._drop_client()
         self._set_busy(False)
         self.chat = self.store.new(self.workspace(), self.profile().key)
+        self._show_draft()
         self._clear_transcript()
         self.empty.setVisible(True)
         self._refresh_history()
@@ -1216,9 +1253,11 @@ class ChatView(QWidget):
             self.open_chat(str(cid))
 
     def open_chat(self, chat_id: str) -> None:
+        self._stash_draft()
         self._drop_client()
         self._set_busy(False)
         self.chat = self.store.load(chat_id)
+        self._show_draft()
         self._clear_transcript()
         self.empty.setVisible(False)
         self.render_messages(self.chat.messages)
@@ -1254,7 +1293,8 @@ class ChatView(QWidget):
 
     def shutdown(self) -> None:
         """Encerra os clientes que esta aba iniciou (e so eles) e o runtime proprio."""
-        self.gen += 1                       # #75: o que o agente ainda tem na fila vira geracao velha e e descartado
+        self._stash_draft()
+        self.gen += 1                      # #75: o que o agente ainda tem na fila vira geracao velha e e descartado
         self.pending_prompt = None          # (permissao velha recebe None = cancelled; nada toca o inbox fechado)
         if self.client is not None:
             self._closing.append(self.client.close())

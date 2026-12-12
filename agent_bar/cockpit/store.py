@@ -51,6 +51,7 @@ class Chat:
     created_at: float = 0.0
     updated_at: float = 0.0
     messages: list[dict] = field(default_factory=list)
+    draft: str = ""                                    # B-01: o que estava na caixa e nao foi enviado
 
     def add(self, role: str, text: str = "", **extra: Any) -> dict:
         msg = {"role": role, "text": text, **extra}
@@ -63,7 +64,10 @@ class Chat:
     def from_dict(cls, d: dict) -> Chat:
         known = {f: d[f] for f in cls.__dataclass_fields__ if f in d}
         chat = cls(**known)
-        chat.messages = [m for m in chat.messages if isinstance(m, dict)]
+        chat.messages = [m for m in chat.messages if isinstance(m, dict)] if isinstance(chat.messages, list) else []
+        for name in ("title", "draft", "workspace", "agent", "mode", "session_id"):   # arquivo com tipo errado nao
+            value = getattr(chat, name)                                             # derruba busca nem abas (B-01)
+            setattr(chat, name, value if isinstance(value, str) else ("" if value is None else str(value)))
         return chat
 
 
