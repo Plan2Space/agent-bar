@@ -160,9 +160,50 @@ def test_sending_clears_the_saved_draft(view, tmp_path):
     assert ChatStore(tmp_path / "data").load(view.chat.id).draft == ""
 
 
-def test_empty_new_conversation_is_not_written_to_disk(view, tmp_path):
+def test_empty_new_conversation_is_not_written_to_disk(view):
+    first = view.chat.id
+    view.new_chat()                                                          # salva o rascunho (vazio) da primeira
+    view.new_chat()                                                          # e o da segunda
+    view.shutdown()
+    view.shutdown = lambda: None                                             # a fixture nao fecha de novo
+    root = view.store.root
+    assert first != view.chat.id
+    assert sorted(root.glob("*.json")) == []                                 # nenhum arquivo, nem a pasta com lixo
+
+
+def test_a_draft_only_conversation_is_not_listed_in_history(view):
+    view.input.setPlainText("só rascunho")
+    draft_only = view.chat.id
     view.new_chat()
-    assert not any((tmp_path / "data" / "chats").glob("*.json")) if (tmp_path / "data" / "chats").exists() else True
+    assert view.store.load(draft_only).draft == "só rascunho"               # o rascunho está salvo...
+    ids = [view.history_box.itemData(i) for i in range(view.history_box.count())]
+    assert draft_only not in ids                                             # ...mas não vira conversa no histórico
+    view.send("pedido de verdade")
+    _spin()
+    real = view.chat.id
+    view.new_chat()
+    ids = [view.history_box.itemData(i) for i in range(view.history_box.count())]
+    assert real in ids
+
+
+@pytest.mark.parametrize("how", ["open_chat", "new_chat"])
+def test_restoring_a_draft_never_sends_it(view, how):
+    view.input.setPlainText("rascunho guardado")
+    saved = view.chat.id
+    view.new_chat()
+    if how == "open_chat":
+        view.open_chat(saved)
+        assert view.input.toPlainText() == "rascunho guardado"
+    _spin()
+    assert _all_prompts() == []
+    assert not view.busy
+
+
+def test_proposed_text_does_not_take_the_focus(view, monkeypatch):
+    called: list[bool] = []
+    monkeypatch.setattr(view.input, "setFocus", lambda *a: called.append(True))
+    view.propose_text("texto ditado", "voz")
+    assert called == []
 
 
 def test_a_conversation_file_with_wrong_types_still_loads(tmp_path):

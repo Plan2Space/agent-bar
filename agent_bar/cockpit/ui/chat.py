@@ -1305,7 +1305,7 @@ class ChatView(QWidget):
         self.history_box.clear()
         self.history_box.addItem("(conversa atual)", "")
         for c in self.store.list()[:50]:
-            if c.id != self.chat.id:
+            if c.id != self.chat.id and c.messages:                          # só rascunho não é conversa no histórico
                 self.history_box.addItem(c.title, c.id)
         self.history_box.setCurrentIndex(0)
         self.history_box.blockSignals(False)
@@ -1323,7 +1323,8 @@ class ChatView(QWidget):
     def propose_text(self, text: str, source: str) -> None:
         """B-06 (regra dura da Fase 1): texto de voz ou do ajudante de prompts SÓ preenche a caixa. Nunca envia, nem com
         "Enter envia" ligado, nem com turno em curso: enviar continua sendo um gesto do usuário (botão, Enter, Ctrl+Enter).
-        Se já havia texto na caixa, o proposto entra depois dele; nada do que o usuário escreveu é apagado."""
+        Se já havia texto na caixa, o proposto entra depois dele; nada do que o usuário escreveu é apagado. O foco fica
+        onde estava: um Enter dado noutro lugar logo depois da proposta não pode virar o envio do texto proposto."""
         text = (text or "").strip()
         if not text:
             return
@@ -1331,8 +1332,7 @@ class ChatView(QWidget):
         self.input.setPlainText(f"{current}\n\n{text}" if current else text)
         cursor = self.input.textCursor()
         cursor.movePosition(cursor.MoveOperation.End)
-        self.input.setTextCursor(cursor)
-        self.input.setFocus()
+        self.input.setTextCursor(cursor)                                      # sem setFocus: o foco não pula para a caixa
         self.status.setText(f"texto proposto por {source}: revise e envie você mesmo")
 
     def _stash_draft(self) -> None:
