@@ -591,7 +591,18 @@ def test_dragging_the_right_edge_sets_the_width_and_double_click_resets_it(gui):
     assert bar.settings.bar_w == 0
 
 
-def test_locked_or_minimized_bar_has_no_resize_edge_and_narrow_width_sheds_low_priority_groups(gui):  # noqa: F811
+def _sheds(bar, width: int, group: str) -> bool:
+    """Ajusta a barra a uma largura manual e diz se ela abriu mão de `group` ali."""
+    bar.settings.bar_w = width
+    bar._fit_width()
+    return group in bar._shed
+
+
+def test_locked_or_minimized_bar_has_no_resize_edge_and_narrow_width_sheds_low_priority_groups(screen_font, gui):  # noqa: F811
+    """A largura em que um grupo sai da barra depende da fonte (em Arial os recursos saem em 418 px; sem fonte nenhuma,
+    com cada glifo virando caixa, saíam bem antes): por isso ela é MEDIDA, numa fonte de tela de verdade. Os recursos
+    saem na primeira largura em que não cabem mais, depois dos grupos de menor prioridade, e nem um pixel antes."""
+    from agent_bar import geometry as geo
     from agent_bar import host_telemetry as H
     bar, app, tmp = gui
     s = snap(tmp)
@@ -601,11 +612,14 @@ def test_locked_or_minimized_bar_has_no_resize_edge_and_narrow_width_sheds_low_p
     bar.set_locked(True)
     assert bar._edge_at(0) is None
     bar.set_locked(False)
-    bar.settings.bar_w = 420
-    bar._fit_width()
+    narrow = next((w for w in range(bar.width(), geo.MIN_BAR_W - 1, -1) if _sheds(bar, w, "resources")), None)
+    assert narrow is not None, "nenhuma largura até a mínima faz a barra abrir mão dos recursos"
     assert "resources" in bar._shed and bar.resources.isHidden()
-    assert bar.width() == max(420, bar.layout().sizeHint().width())                # nada cortado: omite grupos e, esgotados, cresce
+    assert {"prs", "strip"} <= bar._shed                                           # os de menor prioridade saíram antes
+    assert bar.width() == max(narrow, bar.layout().sizeHint().width())             # nada cortado: omite grupos e, esgotados, cresce
     assert bar.shed_more.text().startswith("+") and "recursos" in bar.shed_more.toolTip()    # o que sumiu e avisado
+    assert not _sheds(bar, narrow + 1, "resources") and not bar.resources.isHidden()
+    assert bar.layout().sizeHint().width() == narrow + 1 == bar.width()            # com eles a barra pede 1 px a mais: saíram só quando não couberam
     bar.settings.bar_w = 0
     bar._fit_width()
     assert bar._shed == set() and not bar.resources.isHidden()
@@ -1040,10 +1054,13 @@ def test_footer_buttons_carry_a_vector_icon(gui):  # noqa: F811
 
 @pytest.mark.parametrize("ollama", [True, False], ids=["ollama-live", "ollama-off"])
 @pytest.mark.parametrize("monitor_w", [864, 600])
-def test_the_visible_bar_fits_narrow_monitors_with_its_irreducible_content(gui, monkeypatch, monitor_w, ollama):  # noqa: F811
+def test_the_visible_bar_fits_narrow_monitors_with_its_irreducible_content(screen_font, gui, monkeypatch, monitor_w, ollama):  # noqa: F811
     """The minimum content (Claude, GitHub, "para você" badge, Cockpit, gear, the "+N" of what was shed) must fit the narrow
     monitor: 864 logical px is the 1080p@125% second monitor. The badge shortens to "⚑ ?" (full text stays in the tooltip),
-    the brand drops to its logo, and live local agents (even the first) go to "+N" before the bar would leave the monitor."""
+    the brand drops to its logo, and live local agents (even the first) go to "+N" before the bar would leave the monitor.
+
+    Measured in a real screen font: what the bar asks for depends on it (836 px in Arial, 802 px in Segoe UI, against the
+    824 px the 864 px monitor gives), so the badge is expected short exactly when the bar would not fit as it is."""
     import agent_bar.collectors as col
     from agent_bar import geometry as geo
     from agent_bar import window as W
@@ -1053,16 +1070,46 @@ def test_the_visible_bar_fits_narrow_monitors_with_its_irreducible_content(gui, 
     bar.on_snapshot(snap(tmp))
     bar.show()
     app.processEvents()
-    assert bar.width() > 800                                                       # natural width on the big monitor
+    natural = bar.width()                                                          # natural width on the big monitor:
+    assert natural == bar.layout().sizeHint().width() and not bar._compact and not bar._shed   # all of it, nothing cut
+    assert natural > 600 - W.SCREEN_MARGIN                                         # and the narrowest monitor here always costs something
     monkeypatch.setattr(W, "screen_bounds", lambda: [geo.Rect(0, 0, monitor_w, 900)])
     bar.settings.bar_w = 0
     bar._reclamp()
     app.processEvents()
-    cap = max(W.BAR_W, monitor_w - W.SCREEN_MARGIN)
+    cap = max(geo.MIN_BAR_W, monitor_w - W.SCREEN_MARGIN)                          # the bar's own limit: the monitor less the margin
     assert bar.width() <= cap, (bar.width(), cap, bar.layout().sizeHint().width())
     assert bar.minimumWidth() <= cap                                               # no stale minimum left behind
-    assert "badge" in bar._compact and bar.human_badge.isVisible() and "para você" not in bar.human_badge.text()
+    short = natural > cap
+    assert ("badge" in bar._compact) is short and bar.human_badge.isVisible()
+    assert ("para você" not in bar.human_badge.text()) is short                    # shortened when it has to be, and only then
     assert "para você" in bar.human_badge.toolTip() or "indisponível" in bar.human_badge.toolTip()   # nothing is lost, only moved
+
+
+def test_the_badge_is_the_first_cut_and_happens_only_when_the_bar_would_not_fit(screen_font, gui, monkeypatch):  # noqa: F811
+    """The monitor is sized from the measured bar, so the cut is exercised in any font: with exactly the room the bar asks
+    for nothing is cut; one pixel short, the "para você" badge shortens and nothing else does."""
+    from agent_bar import geometry as geo
+    from agent_bar import window as W
+    bar, app, tmp = gui
+    bar.on_snapshot(snap(tmp))
+    bar.show()
+    app.processEvents()
+    natural = bar.width()
+
+    def on_monitor(width: int) -> None:
+        monkeypatch.setattr(W, "screen_bounds", lambda: [geo.Rect(0, 0, width, 900)])
+        bar.settings.bar_w = 0
+        bar._reclamp()
+        app.processEvents()
+
+    on_monitor(natural + W.SCREEN_MARGIN)
+    assert bar.width() == natural and bar._compact == set() and bar._shed == set() and bar._shed_agents == set()
+    assert "para você" in bar.human_badge.text()
+    on_monitor(natural + W.SCREEN_MARGIN - 1)
+    assert bar._compact == {"badge"} and bar._shed == set() and bar._shed_agents == set()
+    assert bar.width() < natural and bar.human_badge.isVisible() and "para você" not in bar.human_badge.text()
+    assert "para você" in bar.human_badge.toolTip() or "indisponível" in bar.human_badge.toolTip()
 
 
 def test_a_wide_monitor_again_restores_the_full_badge_and_brand(gui, monkeypatch):  # noqa: F811

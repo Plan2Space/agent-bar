@@ -106,6 +106,8 @@ uv sync --locked --extra dev                            # mesmas versoes do loca
 $env:QT_QPA_PLATFORM = "offscreen"; .venv\Scripts\python -m pytest -q
 ```
 
+A suíte roda com as fontes do Windows: `tests/conftest.py` define `QT_QPA_FONTDIR` quando a variável não existe. Sem ela o Qt *offscreen* não acha fonte nenhuma, cada glifo vira uma caixa e as larguras medidas não valem.
+
 As dependências ficam travadas no `uv.lock`; o local-gate reprova se o lock estiver desatualizado (`uv lock --check`). GitHub Actions está desligado (2026-12-05): validação = `agent-runtime` `local_gate` no SHA exato (status `p2s/local-gate`) + revisão independente antes do merge; `.github/workflows/ci.yml` é só receita.
 Mudou dependência no `pyproject.toml`? Rode `uv lock` e commite o `uv.lock` junto.
 
