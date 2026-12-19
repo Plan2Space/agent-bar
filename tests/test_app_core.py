@@ -15,6 +15,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6.QtWidgets")
 
+from PySide6.QtCore import QCoreApplication  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from agent_bar import core as C  # noqa: E402
@@ -63,7 +64,9 @@ def core(tmp_path, monkeypatch):
     c.tray.showMessage = lambda *a: shown.append(a)                             # o aviso do Windows, registrado
     c.windows_before = before
     yield c, inboxes, shown, center, quits, collected
-    c.worker.stop()
+    c.worker.stop()                                                            # a coleta parou: nada mais é publicado
+    QCoreApplication.removePostedEvents(c)                                     # e a que ficou na fila não cai no teste seguinte,
+                                                                               # já sem o `human_inbox` e a coleta de mentira
     if not center.closed:
         center.close()
 
