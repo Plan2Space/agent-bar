@@ -8,7 +8,7 @@ São **fixtures sintéticas**, não execução real: todo painel tem "DEMONSTRA�
 
 ## Como foram geradas
 
-- Código: as barras (`A.png` a `F.png`) são do commit `4b5a9469f79987138bcc8e54c5845cd6a0916565` (PR [#302](https://github.com/Plan2Space/agent-bar/pull/302)). Os painéis (`*_panel.png`) foram regenerados no commit `ad62fc68b50b4940764588c591a8b3823dd0f2c4`, que corrige os dois cortes da [#308](https://github.com/Plan2Space/agent-bar/issues/308).
+- Código: as doze capturas são do commit `15a0fd6a28ddd20e10ed10a8ea423b235d2c88de` (`main` em 2026-12-13), geradas em 2026-12-13. Substituem as anteriores (barras do commit `4b5a9469`, painéis do `ad62fc68`), que já não mostravam o app: depois delas a barra e o painel mudaram (logo, estado de cada agente, recursos em grade, GPU °C, rodapé).
 - Comando, na raiz do repositório:
 
   ```powershell
@@ -16,9 +16,9 @@ São **fixtures sintéticas**, não execução real: todo painel tem "DEMONSTRA�
   ```
 
 - A variável `QT_QPA_FONTDIR` só é necessária em máquina onde o Qt offscreen não encontra fontes (sem ela o texto sai como quadrados). Com ela, a fonte das capturas é a Arial. O tema do app usa a Segoe UI, que é um pouco mais estreita.
-- Ambiente: Windows 11, Python 3.12, Qt offscreen, tela simulada de 2560×1440 para a barra, configurações em pasta temporária (MC-R22).
+- Ambiente: Windows 11, Python 3.12.10, PySide6 6.12.0, Qt offscreen, tela simulada de 2560×1440 para a barra, configurações em pasta temporária (MC-R22).
 - O painel sai com 720 px de largura: ele se mede pela tela do Qt offscreen, que tem 800 px. Num monitor com 980 px ou mais de largura útil o painel tem 900 px.
-- Os seis painéis saíram idênticos byte a byte em três execuções seguidas no commit dos painéis. As barras não foram regeneradas: são as do commit original. As de C e D têm o logo animado de agente trabalhando (um quadro a cada 90 ms) e, em duas dessas três execuções, com a máquina ocupada por outra suíte de testes, saíram num quadro diferente do registrado aqui.
+- As doze saíram idênticas byte a byte em quatro execuções seguidas no mesmo commit e na mesma máquina. Entre máquinas os bytes não se repetem: o código de `ad62fc68` gerado nesta máquina difere dos arquivos que estavam aqui (0,3% a 0,6% dos pixels nas barras), então o hash prova o arquivo, não o desenho.
 
 ## Cenários
 
@@ -33,7 +33,7 @@ São **fixtures sintéticas**, não execução real: todo painel tem "DEMONSTRA�
 
 ## Defeitos visuais vistos nas capturas
 
-Os dois foram vistos nas capturas do commit original e corrigidos na [#308](https://github.com/Plan2Space/agent-bar/issues/308). Os painéis desta pasta já são os corrigidos. O veredito visual continua sendo da MC-09.
+Histórico das capturas anteriores. Os dois foram vistos nas capturas do commit original e corrigidos na [#308](https://github.com/Plan2Space/agent-bar/issues/308). Os painéis desta pasta já são os corrigidos. O veredito visual continua sendo da MC-09.
 
 - **A, B, E e F, card "Uso de recursos":** o valor do disco aparecia cortado à esquerda ("00,4 / 976,6 GB (41%)" em vez de "400,4 / 976,6 GB (41%)"). O valor ficava numa coluna fixa de 52% da largura do medidor: pedia 127 px e tinha 120. Em D a coluna era ainda menor (109 px), mas a linha do disco fica fora da área visível da captura. Em C o valor aparecia inteiro. Agora a coluna do valor cresce até o texto caber e a barra encolhe; se nem assim couber, o valor sai com reticências.
 - **C, coluna direita inteira:** o detalhe do lock do SketchUp ficava na mesma linha do selo, sem quebra, e deixava a coluna mais larga que a área visível (772 px para 706 px). A borda direita cortava o detalhe do lock ("Build SKP (DEMONSTRAÇÃO) ·" e o resto sumia), o rodapé do card "Agentes & papéis" e a borda direita de todos os cards da coluna. Agora o detalhe fica na linha de baixo, com quebra, como no card "Filas".
@@ -44,15 +44,15 @@ Com os dados destes cenários, os dois cortes só apareciam com o painel mais es
 
 | Arquivo | SHA-256 |
 |---|---|
-| `A.png` | `5c9e023762349f1d675ee8a6d18191587edbb6838c2faf04f8ee18fb67dbf1ce` |
-| `A_panel.png` | `ad6ee25c99411356c6490e5c0d5ca55ed3b47c56d7a317bb2d4fcb5f4d525fa2` |
-| `B.png` | `c096ae98e3e4ef49d4001a8b6c9d4be049c025551ac638a36a563e0a69eeae17` |
-| `B_panel.png` | `bee50637c9d29d66b6df5b675b452be982b153d3b999015ab62c8016c4708113` |
-| `C.png` | `f991f02c5560b25a6ef10ba1003822268992a71a4ca06108ee3b4e1e82eed895` |
-| `C_panel.png` | `464c69c477d46265f090515d689a4d6727efd5978be558df37ee5ace32425843` |
-| `D.png` | `ce527b299386ce45f55d348c2e3f08e6ec4de2a930ad425c12df1b4d583d9ddf` |
-| `D_panel.png` | `06ae2ba39e4884b9d57881df5e709ed06ccd2415da1e7c5814a5ac6faccc899b` |
-| `E.png` | `c5e8826be26fdb1f787bd4b959fbc5dbfd5414a641318e4763fbe55a13ef8268` |
-| `E_panel.png` | `bbfa2d9a2b1d970ed636788b8a5bab76cbae55433be8649931d7f6e7a6a9de55` |
-| `F.png` | `9ad6c336959f4f5caf52169825935c485e868a5dbe0820d8369b0fc73f25d740` |
-| `F_panel.png` | `5ba0408cac21ed15a452f753ae57125938df10c0ada729fe5bfb46633a5a5ea8` |
+| `A.png` | `cf396104c5067743c55233e07cd671b36f027a2f536eb12fa52ff97789b1e467` |
+| `A_panel.png` | `0d95f05c1a674e327a322d16b44e21e429b1b4d2f78fbb9cc161916c753915b2` |
+| `B.png` | `315c9c464baa3c2ca91702d978e8d7eace7b60d34cccd5e37bb32239926fc3ea` |
+| `B_panel.png` | `e2317e3a13eeef212e931f379c6e5da0317bcd148a78e16590b7a81f083b28bf` |
+| `C.png` | `0d1a1c4ec5f5e2e13ecafecd7a7e5a546792e3821b7fea6912c0cb171c2c424b` |
+| `C_panel.png` | `206a4832de2852c84a6a8974a45fe47519f1ec34f898318d4150f49788f5fc50` |
+| `D.png` | `bac6cdc86e85bf00a378ca1fd078def2f18160d629688b3d62e248367390439d` |
+| `D_panel.png` | `6bd5e4e4380df7fb08a7ca4f63982733a692c016ba0fc9073b82e7f0d6063907` |
+| `E.png` | `c32bdbdebc479ab23abf1430cfb66404bfdc6aa29b8d484480fa64bf2faec393` |
+| `E_panel.png` | `4a36181491d3ceceef1810329236ab021b663bb5007ac33907e8bf3378ed9933` |
+| `F.png` | `3d289364a6cc1ef22053d612da2b8b470d1083ec6f5578d9f228c6c3582f1f5d` |
+| `F_panel.png` | `3b0aae6e5c2e6dadc2d5d8e006dc1f4fb7bf564ec91ed239e5d7af508873e3fd` |
