@@ -131,17 +131,26 @@ def engine_alive(pid: int, created: float | None) -> bool:
 
 
 def git_head(root: Path) -> dict | None:
-    try:
-        head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, timeout=20,
+    """Commit e sujeira do checkout; None quando algum comando git falha (o que nao se conferiu nao e limpo).
+
+    Suja: mudanca em arquivo rastreado, arquivo nao rastreado (e nao ignorado) sob `src/`, que pode sombrear um modulo
+    do commit, ou arquivo marcado assume-unchanged/skip-worktree, que o git deixa de comparar."""
+    def git(*args: str) -> bytes:
+        done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, timeout=20, check=True,
                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        dirty = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "--untracked-files=no"],
-                               capture_output=True, timeout=20, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return done.stdout
+
+    try:
+        sha = git("rev-parse", "HEAD").decode("ascii", "replace").strip()
+        status = git("status", "--porcelain", "-z", "--untracked-files=all").split(b"\0")
+        flags = git("ls-files", "-v", "-z").split(b"\0")
     except (OSError, subprocess.SubprocessError):
         return None
-    sha = head.stdout.decode("ascii", "replace").strip()
-    if head.returncode != 0 or len(sha) != 40:
+    if len(sha) != 40:
         return None
-    return {"commit": sha, "dirty": bool(dirty.stdout.strip())}
+    changed = any(e and (not e.startswith(b"?? ") or e.startswith(b"?? src/")) for e in status)
+    hidden = any(e[:1].islower() or e[:1] == b"S" for e in flags)
+    return {"commit": sha, "dirty": changed or hidden}
 
 
 # ------------------------------------------------------------------------------------------------ registro duravel
