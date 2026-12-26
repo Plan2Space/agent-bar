@@ -130,27 +130,44 @@ def engine_alive(pid: int, created: float | None) -> bool:
     return same_process(pid, created)
 
 
+_IMPORTABLE = (".py", ".pyw", ".pyc", ".pyd")
+
+
+def _shadows(path: str) -> bool:
+    """Um arquivo fora do commit que o Python do motor importaria: sob `src/`, ou na raiz (o `cwd` do `python -m`, antes
+    de `src/`) como modulo ou pacote. Pasta terminada em "/" e um repositorio aninhado, que o git nao abre."""
+    parts = path.rstrip("/").split("/")
+    if path.endswith("/"):
+        return len(parts) == 1 or parts[0] == "src"
+    name = parts[-1].lower()
+    if not name.endswith(_IMPORTABLE) or "__pycache__" in parts:
+        return False
+    return parts[0] == "src" or len(parts) == 1 or (len(parts) == 2 and name.startswith("__init__."))
+
+
 def git_head(root: Path) -> dict | None:
     """Commit e sujeira do checkout; None quando algum comando git falha (o que nao se conferiu nao e limpo).
 
-    Suja: mudanca em arquivo rastreado, arquivo nao rastreado (e nao ignorado) sob `src/`, que pode sombrear um modulo
-    do commit, ou arquivo marcado assume-unchanged/skip-worktree, que o git deixa de comparar."""
-    def git(*args: str) -> bytes:
+    Suja: mudanca em arquivo rastreado; arquivo nao rastreado (e nao ignorado) sob `src/`; arquivo fora do commit, mesmo
+    ignorado, que o Python importaria (`_shadows`); ou arquivo marcado assume-unchanged/skip-worktree, que o git deixa
+    de comparar."""
+    def git(*args: str) -> list[str]:
         done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, timeout=20, check=True,
                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        return done.stdout
+        return [e for e in done.stdout.decode("utf-8", "replace").split("\0") if e]
 
     try:
-        sha = git("rev-parse", "HEAD").decode("ascii", "replace").strip()
-        status = git("status", "--porcelain", "-z", "--untracked-files=all").split(b"\0")
-        flags = git("ls-files", "-v", "-z").split(b"\0")
+        sha = "".join(git("rev-parse", "HEAD")).strip()
+        changed = git("status", "--porcelain", "-z", "--untracked-files=no")
+        new_in_src = git("ls-files", "-z", "--others", "--exclude-standard", "--", "src")
+        outside_the_commit = git("ls-files", "-z", "--others")
+        flags = git("ls-files", "-v", "-z")
     except (OSError, subprocess.SubprocessError):
         return None
     if len(sha) != 40:
         return None
-    changed = any(e and (not e.startswith(b"?? ") or e.startswith(b"?? src/")) for e in status)
-    hidden = any(e[:1].islower() or e[:1] == b"S" for e in flags)
-    return {"commit": sha, "dirty": changed or hidden}
+    hidden = any(e[0].islower() or e[0] == "S" for e in flags)
+    return {"commit": sha, "dirty": bool(changed or new_in_src or hidden or any(map(_shadows, outside_the_commit)))}
 
 
 # ------------------------------------------------------------------------------------------------ registro duravel
