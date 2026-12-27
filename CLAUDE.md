@@ -12,7 +12,7 @@ uv lock --check           # mudou dependência no pyproject.toml: rode `uv lock`
 Os testes marcados `real_agent`, `local_env`, `real_network` e `real_github` ficam fora por padrão (custam tokens ou dependem da máquina).
 
 ## Regras
-- A UI é só Windows (CIM/PowerShell, Win32). Parte dos testes falha fora dele: compare com a `main` antes de atribuir à sua mudança.
+- A UI é só Windows (CIM/PowerShell, Win32) e a suíte é validada nele; no Linux a suíte completa não terminou em 15 min (2026-12-27).
 - A barra só observa: não faz merge, push, commit nem abre PR, e não inicia nem para agentes.
 - Agentes do cockpit rodam com o ambiente filtrado (sem `ANTHROPIC_*`, `GH_*`, `TOKEN`, `SECRET`, `KEY`). Fechar uma permissão é recusar.
 - O Agent Bar nunca grava no EventStore do `agent-runtime` (`docs/contracts/READER_CONTRACT.md`).
